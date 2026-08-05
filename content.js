@@ -55,12 +55,76 @@ const translationStyles = `
     opacity: 0.88;
     margin-top: 2px;
   }
+
+  .tsn-user-toast {
+    position: fixed;
+    left: 50%;
+    bottom: 22px;
+    transform: translateX(-50%);
+    background: rgba(0, 0, 0, 0.85);
+    color: #fff;
+    padding: 10px 14px;
+    border-radius: 10px;
+    font-size: 13px;
+    line-height: 1.3;
+    z-index: 9999999;
+    max-width: 86vw;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    opacity: 1;
+    pointer-events: none;
+    white-space: pre-line;
+  }
+
+  .tsn-user-toast strong {
+    font-weight: 700;
+  }
 `;
 
  
 const styleSheet = document.createElement('style');
 styleSheet.id = 'chat-translator-styles';
 styleSheet.textContent = translationStyles;
+
+function getFallbackToastText() {
+  const lang = String(navigator?.language || '').toLowerCase();
+  const isZhTw = lang.includes('zh-tw') || lang.includes('zh-hant') || lang.includes('zh-hk') || lang.includes('zh-mo');
+  const isZhCn = lang.includes('zh-cn') || lang.includes('zh-hans') || lang.includes('zh-sg');
+
+  if (isZhTw) return '翻譯服務提供商 翻譯服務暫時無法使用，已切換至 Google 翻譯。';
+  if (isZhCn) return '翻译服务提供商 翻译服务暂时无法使用，已切换至 Google 翻译。';
+  if (lang.startsWith('ja')) return '翻訳サービス提供者：翻訳サービスを一時的に利用できません。Google 翻訳に切り替えました。';
+  if (lang.startsWith('ko')) return '번역 서비스 제공업체: 번역 서비스가 일시적으로 사용할 수 없습니다. Google 번역으로 전환했습니다.';
+
+  return 'Translation service provider: Translation service is temporarily unavailable. Switched to Google Translate.';
+}
+
+function showUserToast(message, durationMs = 5000) {
+  try {
+    const existing = document.getElementById('tsn-user-toast');
+    if (existing) {
+      existing.textContent = message;
+      existing.style.display = 'block';
+      clearTimeout(existing._tsnToastTimer);
+    } else {
+      const toast = document.createElement('div');
+      toast.id = 'tsn-user-toast';
+      toast.className = 'tsn-user-toast';
+      toast.textContent = message;
+      document.body.appendChild(toast);
+      toast._tsnToastTimer = null;
+      return setTimeout(() => {
+        toast.style.display = 'none';
+      }, durationMs);
+    }
+
+    const node = document.getElementById('tsn-user-toast');
+    if (node) {
+      node._tsnToastTimer = setTimeout(() => {
+        node.style.display = 'none';
+      }, durationMs);
+    }
+  } catch (_) {}
+}
 
 const SHARED_CHAT_SOURCE_STYLE_ID = 'shared-chat-source-styles';
 const SHARED_CHAT_GQL_ENDPOINT = 'https://gql.twitch.tv/gql';
@@ -805,8 +869,8 @@ const TRANSLATION_QUEUE_DELAY_MS = 40;
 const MUTATION_DEBOUNCE_MS = 350;
 const API_BATCH_SIZE = 20;
 const API_BATCH_MAX_CHARS = 6000;
-const MAX_TRANSLATION_QUEUE_SIZE = 120;
-const KEEP_RECENT_TRANSLATION_QUEUE_SIZE = 80;
+const MAX_TRANSLATION_QUEUE_SIZE = 500;
+const KEEP_RECENT_TRANSLATION_QUEUE_SIZE = 400;
 const BATCH_TEXT_SEPARATOR = '\uE000';
 const CACHE_STORAGE_KEY = 'chatTranslationCache';
 const CHAT_CONTAINER_RETRY_MS = 800;
@@ -819,11 +883,14 @@ const CHAT_NAV_OBSERVER_MAX_MS = 20000;
 const CHAT_CONTAINER_SELECTORS = [
   '[data-test-selector="chat-scrollable-area__message-container"]',
   '.chat-scrollable-area__message-container',
+  '[data-a-target="chat-scroller"] [data-test-selector="chat-scrollable-area__message-container"]',
+  '.chat-list [data-test-selector="chat-scrollable-area__message-container"]',
   '.video-chat__message-list-wrapper ul',
   '.video-chat__message-list-wrapper',
   '[data-a-target="chat-messages"]',
   'section[data-test-selector="chat-room-component"] [role="log"]'
 ];
+const CHAT_FRAGMENT_SELECTOR = 'span.text-fragment, [data-a-target="chat-message-text"]';
 
 const STREAM_TITLE_SELECTOR = 'p[data-a-target="stream-title"]';
 const ABOUT_PANEL_SELECTOR = '[data-a-target="about-panel"], #live-channel-about-panel';
@@ -834,7 +901,7 @@ const STREAM_TITLE_MAX_RETRIES = 80;
 const STREAM_TITLE_CONTENT_POLL_MS = 600;
 const STREAM_TITLE_CONTENT_MAX_ATTEMPTS = 60;
 const TRANSLATOR_REINIT_MS = 8000;
-const CHAT_BACKLOG_TRANSLATE_MAX = 40;
+const CHAT_BACKLOG_TRANSLATE_MAX = 400;
 const STREAM_TITLE_PLACEHOLDER_RE = /^(loading|載入|加载|讀取|读取|\.\.\.)$/i;
 
 const EMOJI_REGEX = /[\u{1F300}-\u{1F6FF}\u{1F900}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F680}-\u{1F6FF}\u{1F1E0}-\u{1F1FF}]/u;
@@ -1069,6 +1136,8 @@ const translationService = {
   _msToken: null,
   _msTokenExpiry: 0,
   _cacheSaveTimer: null,
+  _microsoftAuthBroken: false,
+  _fallbackToastShown: false,
 
   cacheKey(text, targetLang, provider) {
     return `${provider}\0${targetLang}\0${text}`;
@@ -1335,12 +1404,28 @@ const translationService = {
     }
     
     if (provider === 'microsoft') {
-      const arr = await this.translateBatchMicrosoft(chunks, targetLang);
-      return arr.join('');
-    } else {
-      const arr = await this.translateBatchGoogle(chunks, targetLang);
-      return arr.join('');
+      if (this._microsoftAuthBroken) {
+        const arr = await this.translateBatchGoogle(chunks, targetLang);
+        return arr.join('');
+      }
+
+      try {
+        const arr = await this.translateBatchMicrosoft(chunks, targetLang);
+        return arr.join('');
+      } catch (e) {
+        // Microsoft auth endpoint may be broken (e.g. 404). Fallback to Google.
+        this._microsoftAuthBroken = true;
+        if (!this._fallbackToastShown) {
+          this._fallbackToastShown = true;
+          showUserToast(getFallbackToastText());
+        }
+        const arr = await this.translateBatchGoogle(chunks, targetLang);
+        return arr.join('');
+      }
     }
+
+    const arr = await this.translateBatchGoogle(chunks, targetLang);
+    return arr.join('');
   },
 
   async translateWithEmojis(text, targetLang, provider = 'microsoft') {
@@ -1361,10 +1446,23 @@ const translationService = {
 
   async translateChunk(chunk, targetLang, provider = 'microsoft') {
     if (provider === 'microsoft') {
-      return await this.translateChunkMicrosoft(chunk, targetLang);
-    } else {
-      return await this.translateChunkGoogle(chunk, targetLang);
+      if (this._microsoftAuthBroken) {
+        return await this.translateChunkGoogle(chunk, targetLang);
+      }
+
+      try {
+        return await this.translateChunkMicrosoft(chunk, targetLang);
+      } catch (e) {
+        this._microsoftAuthBroken = true;
+        if (!this._fallbackToastShown) {
+          this._fallbackToastShown = true;
+          showUserToast(getFallbackToastText());
+        }
+        return await this.translateChunkGoogle(chunk, targetLang);
+      }
     }
+
+    return await this.translateChunkGoogle(chunk, targetLang);
   },
 
   async translateBatchGoogle(chunks, targetLang) {
@@ -1509,6 +1607,13 @@ const translationService = {
       });
       
       if (!response.ok) {
+        if (response.status === 404) {
+          this._microsoftAuthBroken = true;
+          if (!this._fallbackToastShown) {
+            this._fallbackToastShown = true;
+            showUserToast(getFallbackToastText());
+          }
+        }
         throw new Error(`Microsoft auth API error: ${response.status} ${response.statusText}`);
       }
       
@@ -2797,17 +2902,23 @@ const chatMonitor = {
   _navObserver: null,
   _navObserverDebounceTimer: null,
   _attachedContainer: null,
+  _scrollRoot: null,
+  _scrollHandler: null,
+  _scrollDebounceTimer: null,
 
   findChatContainer() {
     for (const selector of CHAT_CONTAINER_SELECTORS) {
       const nodes = document.querySelectorAll(selector);
+      let fallbackNode = null;
       for (const node of nodes) {
         if (!node?.isConnected) continue;
+        if (!fallbackNode) fallbackNode = node;
         const rect = node.getBoundingClientRect();
         if (rect.width > 0 && rect.height > 0) {
           return node;
         }
       }
+      if (fallbackNode) return fallbackNode;
     }
     return null;
   },
@@ -2823,10 +2934,47 @@ const chatMonitor = {
     }
   },
 
+  unbindScrollHandler() {
+    if (this._scrollDebounceTimer) {
+      clearTimeout(this._scrollDebounceTimer);
+      this._scrollDebounceTimer = null;
+    }
+    if (this._scrollRoot && this._scrollHandler) {
+      this._scrollRoot.removeEventListener('scroll', this._scrollHandler);
+    }
+    this._scrollRoot = null;
+    this._scrollHandler = null;
+  },
+
+  bindScrollHandler(chatContainer) {
+    this.unbindScrollHandler();
+    if (!chatContainer?.isConnected) return;
+
+    const scrollRoot =
+      chatContainer.closest('.scrollable-area') ||
+      chatContainer.closest('[data-a-target="chat-scroller"]') ||
+      chatContainer.parentElement;
+    if (!scrollRoot) return;
+
+    this._scrollRoot = scrollRoot;
+    this._scrollHandler = () => {
+      if (!translatorState.enabled) return;
+      if (this._scrollDebounceTimer) clearTimeout(this._scrollDebounceTimer);
+      this._scrollDebounceTimer = setTimeout(() => {
+        this._scrollDebounceTimer = null;
+        if (!translatorState.enabled || document.hidden) return;
+        this.processExistingMessages();
+        messageQueue.scheduleDrain();
+      }, 250);
+    };
+    scrollRoot.addEventListener('scroll', this._scrollHandler, { passive: true });
+  },
+
   attachToContainer(chatContainer) {
     if (!chatContainer?.isConnected) return false;
 
     if (this._attachedContainer === chatContainer && translatorState.watcher) {
+      this.bindScrollHandler(chatContainer);
       this.processExistingMessages();
       messageQueue.scheduleDrain();
       return true;
@@ -2840,6 +2988,7 @@ const chatMonitor = {
     this._attachedContainer = chatContainer;
     this.stopNavObserver();
     this.setupChatObserver(chatContainer);
+    this.bindScrollHandler(chatContainer);
     this.processExistingMessages();
     messageQueue.scheduleDrain();
     return true;
@@ -2847,6 +2996,7 @@ const chatMonitor = {
 
   resetForNavigation() {
     this.stopNavObserver();
+    this.unbindScrollHandler();
     this._attachedContainer = null;
     this._containerRetries = 0;
 
@@ -2884,10 +3034,23 @@ const chatMonitor = {
     this._visibilityBound = true;
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && translatorState.enabled) {
-        messageQueue.scheduleDrain();
-        if (!translatorState.watcher) {
-    this.waitForChatContainer();
+        const container = this.findChatContainer();
+        if (
+          container &&
+          (
+            !translatorState.watcher ||
+            !this._attachedContainer?.isConnected ||
+            this._attachedContainer !== container
+          )
+        ) {
+          this.attachToContainer(container);
+        } else if (!container && !translatorState.watcher) {
+          this.waitForChatContainer();
+        } else if (container) {
+          this.processExistingMessages();
         }
+
+        messageQueue.scheduleDrain();
         pageTextTranslators.waitForAll();
       }
     });
@@ -2966,7 +3129,7 @@ const chatMonitor = {
 
       mutations.forEach((mutation) => {
         if (mutation.type === 'characterData') {
-          const host = mutation.target?.parentElement?.closest?.('span.text-fragment');
+          const host = mutation.target?.parentElement?.closest?.(CHAT_FRAGMENT_SELECTOR);
           if (host && !messageProcessor.restoreTranslationIfCached(host)) {
             this.processNewMessage(host);
           }
@@ -2979,7 +3142,7 @@ const chatMonitor = {
             return;
           }
           if (node.nodeType === Node.TEXT_NODE) {
-            const host = node.parentElement?.closest?.('span.text-fragment');
+            const host = node.parentElement?.closest?.(CHAT_FRAGMENT_SELECTOR);
             if (host && !messageProcessor.restoreTranslationIfCached(host)) {
               this.processNewMessage(host);
             }
@@ -2993,10 +3156,10 @@ const chatMonitor = {
           const fragments = [];
           const collectFragments = (root) => {
             if (!root || root.nodeType !== Node.ELEMENT_NODE) return;
-            if (root.matches?.('span.text-fragment, .translated-message')) {
+            if (root.matches?.(`${CHAT_FRAGMENT_SELECTOR}, .translated-message`)) {
               fragments.push(root);
             }
-            root.querySelectorAll?.('span.text-fragment, .translated-message')?.forEach((el) => {
+            root.querySelectorAll?.(`${CHAT_FRAGMENT_SELECTOR}, .translated-message`)?.forEach((el) => {
               fragments.push(el);
             });
           };
@@ -3134,10 +3297,16 @@ const chatMonitor = {
   processExistingMessages() {
     const container = this.findChatContainer();
     if (!container) return;
-    const messages = container.querySelectorAll('span.text-fragment');
-    const backlogStart = Math.max(0, messages.length - CHAT_BACKLOG_TRANSLATE_MAX);
-    for (let i = backlogStart; i < messages.length; i++) {
-      messageQueue.enqueue(messages[i]);
+    const messages = container.querySelectorAll(CHAT_FRAGMENT_SELECTOR);
+    // Translate all currently loaded past messages (oldest first), not only the newest few.
+    const start = Math.max(0, messages.length - CHAT_BACKLOG_TRANSLATE_MAX);
+    for (let i = start; i < messages.length; i++) {
+      const el = messages[i];
+      if (!el || el.classList.contains('translated-message')) continue;
+      if (el.dataset?.tsnTranslation && messageProcessor.restoreTranslationIfCached(el)) {
+        continue;
+      }
+      messageQueue.enqueue(el);
     }
     this.reconcileVisibleTranslations();
   },
@@ -3146,7 +3315,7 @@ const chatMonitor = {
     const container = this.findChatContainer();
     if (!container) return;
 
-    container.querySelectorAll('span.text-fragment[data-tsn-translation]').forEach((el) => {
+    container.querySelectorAll(`${CHAT_FRAGMENT_SELECTOR}[data-tsn-translation]`).forEach((el) => {
       if (!el.classList.contains('translated-message')) {
         messageProcessor.restoreTranslationIfCached(el);
         return;
@@ -3175,14 +3344,14 @@ const chatMonitor = {
   },
 
   processNewMessage(node) {
-    if (node.matches?.('span.text-fragment')) {
+    if (node.matches?.(CHAT_FRAGMENT_SELECTOR)) {
       if (!messageProcessor.restoreTranslationIfCached(node)) {
         messageQueue.enqueue(node);
       }
       return;
     }
 
-    const fragments = node.querySelectorAll?.('span.text-fragment');
+    const fragments = node.querySelectorAll?.(CHAT_FRAGMENT_SELECTOR);
     if (!fragments?.length) return;
     fragments.forEach((msg) => {
       if (!messageProcessor.restoreTranslationIfCached(msg)) {
@@ -3549,6 +3718,15 @@ const appBootstrap = {
     });
   }
 };
+
+if (chrome?.storage?.onChanged) {
+  chrome.storage.onChanged.addListener((changes, namespace) => {
+    if (namespace !== 'local') return;
+    if (!changes.chatTranslationSettings) return;
+    const next = changes.chatTranslationSettings.newValue || {};
+    appBootstrap.applySettings(next);
+  });
+}
 
 function onPageFullyLoaded() {
   if (!translatorState.enabled) return;
