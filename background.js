@@ -814,6 +814,7 @@ class StreamStateManager {
             chrome.notifications.create(`live_${login}_${Date.now()}`, {
               type: 'basic',
               iconUrl: 'icons/icon128.png',
+              requireInteraction: true,
               title: chrome.i18n.getMessage('streamStartedNotification', [s.channel.display_name]),
               message: `${s.channel.status} — ${s.game}`
             });
@@ -883,6 +884,7 @@ class StreamStateManager {
         chrome.notifications.create(`kick_live_${slugLower}_${Date.now()}`, {
           type: 'basic',
           iconUrl: 'icons/icon128.png',
+              requireInteraction: true,
           title: chrome.i18n.getMessage('streamStartedNotification', [s.channel.display_name]),
           message
         });
@@ -906,6 +908,7 @@ class StreamStateManager {
       chrome.notifications.create(`live_${id}_${Date.now()}`, {
         type: 'basic',
         iconUrl: 'icons/icon128.png',
+              requireInteraction: true,
         title: chrome.i18n.getMessage('streamStartedNotification', [s.channel.display_name]),
         message
       });
@@ -2054,6 +2057,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         chrome.notifications.create('test_notification', {
           type: 'basic',
           iconUrl: 'icons/icon128.png',
+              requireInteraction: true,
             title: chrome.i18n.getMessage('testNotificationTitle'),
             message: chrome.i18n.getMessage('testNotificationMessage')
         });
@@ -2204,6 +2208,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
               chrome.notifications.create(`kick_immediate_${slugLower}_${Date.now()}`, {
                 type: 'basic',
                 iconUrl: 'icons/icon128.png',
+              requireInteraction: true,
                 title: chrome.i18n.getMessage('streamLiveNotification', [kickStream.channel.display_name || slugLower]),
                 message: kickMessage
               });
@@ -2230,6 +2235,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           chrome.notifications.create(`immediate_${channelId}_${Date.now()}`, {
             type: 'basic',
             iconUrl: 'icons/icon128.png',
+              requireInteraction: true,
             title: chrome.i18n.getMessage('streamLiveNotification', [stream.channel.display_name]),
             message: `${stream.channel.status} — ${stream.game}`
           });

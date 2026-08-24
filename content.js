@@ -1133,8 +1133,6 @@ const textUtils = {
 
  
 const translationService = {
-  _msToken: null,
-  _msTokenExpiry: 0,
   _cacheSaveTimer: null,
   _microsoftAuthBroken: false,
   _fallbackToastShown: false,
@@ -1246,7 +1244,8 @@ const translationService = {
       }
     }
 
-    for (const batch of this.splitTextsIntoApiBatches(needNetwork)) {
+    const apiBatches = this.splitTextsIntoApiBatches(needNetwork);
+    await this.mapWithConcurrency(apiBatches, async (batch) => {
       const inflightKey = `batch:${provider}:${targetLang}:${batch.join(BATCH_TEXT_SEPARATOR)}`;
       let translated;
 
@@ -1265,7 +1264,7 @@ const translationService = {
         this.setCached(text, targetLang, provider, value);
         results.set(text, value);
       });
-    }
+    }, 3);
 
     for (const text of needEmoji) {
       if (results.has(text)) continue;
@@ -1282,10 +1281,41 @@ const translationService = {
       return [await this.translateSimple(texts[0], targetLang, provider)];
     }
 
-    if (provider === 'microsoft') {
-      return await this.translateBatchMicrosoft(texts, targetLang);
+    if (provider === 'microsoft' && !this._microsoftAuthBroken) {
+      try {
+        return await this.translateBatchMicrosoft(texts, targetLang);
+      } catch (error) {
+        // Do not recursively split a failed Microsoft batch. Switch the whole
+        // batch to Google once, then retain normal cache and queue behavior.
+        this.markMicrosoftUnavailable(error);
+        return await this.translateBatchGoogleMessages(texts, targetLang);
+      }
     }
+
     return await this.translateBatchGoogleMessages(texts, targetLang);
+  },
+
+  markMicrosoftUnavailable(error) {
+    this._microsoftAuthBroken = true;
+    if (!this._fallbackToastShown) {
+      this._fallbackToastShown = true;
+      showUserToast(getFallbackToastText());
+    }
+    if (error) console.warn('Microsoft Translator unavailable; using Google Translate:', error);
+  },
+
+  async mapWithConcurrency(items, worker, concurrency = 6) {
+    const results = new Array(items.length);
+    let nextIndex = 0;
+    const run = async () => {
+      while (true) {
+        const index = nextIndex++;
+        if (index >= items.length) return;
+        results[index] = await worker(items[index], index);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, run));
+    return results;
   },
 
   async translateBatchTextsSafe(texts, targetLang, provider = 'microsoft') {
@@ -1312,42 +1342,14 @@ const translationService = {
   },
 
   async translateBatchGoogleMessages(texts, targetLang) {
-    const joined = texts.join(BATCH_TEXT_SEPARATOR);
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${targetLang}&dt=t&q=${encodeURIComponent(joined)}`;
-
-    try {
-      const response = await fetch(url, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(10000)
-      });
-
-      if (!response.ok) {
-        throw new Error(`Translation API error: ${response.status} ${response.statusText}`);
-      }
-
-      const data = await response.json();
-      if (!data || !data[0] || !Array.isArray(data[0])) {
-        throw new Error('Invalid translation response format');
-      }
-
-      const full = data[0].map((item) => item[0]).join('');
-      const parts = full.split(BATCH_TEXT_SEPARATOR);
-
-      if (parts.length === texts.length) {
-        return parts;
-      }
-
-      return await Promise.all(texts.map((t) => this.translateChunkGoogle(t, targetLang)));
-    } catch (error) {
-      if (error.name === 'AbortError') {
-        throw new Error('Translation request timeout');
-      }
-      if (error.name === 'TypeError' && error.message.includes('fetch')) {
-        throw new Error('Network error: Unable to connect to translation service');
-      }
-      throw error;
-    }
+    // Google GTX may merge or normalize private-use separators, which forces a
+    // slow fallback. One request per message, with bounded parallelism, keeps
+    // ordering deterministic without waiting for requests serially.
+    return await this.mapWithConcurrency(
+      texts,
+      (text) => this.translateChunkGoogle(text, targetLang),
+      6
+    );
   },
 
   async translateText(text, targetLang, provider = 'microsoft', options = {}) {
@@ -1466,52 +1468,49 @@ const translationService = {
   },
 
   async translateBatchGoogle(chunks, targetLang) {
-    const sep = BATCH_TEXT_SEPARATOR;
-    const joined = chunks.join(sep);
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${targetLang}&dt=t&q=${encodeURIComponent(joined)}`;
-    try {
-      const response = await fetch(url, { method: 'GET', headers: { 'Accept': 'application/json' }, signal: AbortSignal.timeout(10000) });
-      if (!response.ok) {
-        throw new Error(`Translation API error: ${response.status} ${response.statusText}`);
-      }
-      const data = await response.json();
-      if (!data || !data[0] || !Array.isArray(data[0])) {
-        throw new Error('Invalid translation response format');
-      }
-      const full = data[0].map(item => item[0]).join('');
-      const parts = full.split(sep);
-      if (parts.length === chunks.length) {
-        return parts;
-      }
-      const fallback = await Promise.all(chunks.map(c => this.translateChunkGoogle(c, targetLang)));
-      return fallback;
-    } catch (error) {
-      if (error.name === 'AbortError') {
-        throw new Error('Translation request timeout');
-      }
-      if (error.name === 'TypeError' && error.message.includes('fetch')) {
-        throw new Error('Network error: Unable to connect to translation service');
-      }
-      throw error;
-    }
+    return await this.mapWithConcurrency(
+      chunks,
+      (chunk) => this.translateChunkGoogle(chunk, targetLang),
+      6
+    );
   },
 
   async translateBatchMicrosoft(chunks, targetLang) {
-    const [token] = await this.msAuth();
-    const params = { to: targetLang, 'api-version': '3.0' };
-    const queryString = new URLSearchParams(params).toString();
-    const url = `https://api-edge.cognitive.microsofttranslator.com/translate?${queryString}`;
-    const body = chunks.map(t => ({ Text: t }));
-    const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000) });
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Microsoft Translation API error: ${response.status} ${response.statusText}: ${errorText}`);
+    const params = new URLSearchParams({
+      from: '',
+      to: targetLang,
+      isEnterpriseClient: 'false'
+    });
+    const url = `https://edge.microsoft.com/translate/translatetext?${params.toString()}`;
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(chunks),
+        signal: AbortSignal.timeout(10000)
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`Microsoft Translation API error: ${response.status} ${response.statusText}: ${errorText}`);
+      }
+
+      const data = await response.json();
+      if (!Array.isArray(data) || data.length !== chunks.length) {
+        throw new Error('Invalid Microsoft translation response format');
+      }
+
+      return data.map((item) => item?.translations?.[0]?.text ?? '');
+    } catch (error) {
+      if (error.name === 'AbortError') {
+        throw new Error('Microsoft translation request timeout');
+      }
+      if (error.name === 'TypeError' && error.message.includes('fetch')) {
+        throw new Error('Network error: Unable to connect to Microsoft translation service');
+      }
+      throw error;
     }
-    const data = await response.json();
-    if (!data || !Array.isArray(data)) {
-      throw new Error('Invalid Microsoft translation response format');
-    }
-    return data.map(item => (item.translations || []).map(x => x.text).join(' '));
   },
 
   async translateChunkGoogle(chunk, targetLang) {
@@ -1550,113 +1549,8 @@ const translationService = {
   },
 
   async translateChunkMicrosoft(chunk, targetLang) {
-    try {
-      const [token] = await this.msAuth();
-      
-      const params = {
-        to: targetLang,
-        'api-version': '3.0'
-      };
-      
-      const queryString = new URLSearchParams(params).toString();
-      const url = `https://api-edge.cognitive.microsofttranslator.com/translate?${queryString}`;
-      
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify([{ Text: chunk }]),
-        signal: AbortSignal.timeout(10000)
-      });
-      
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.error('Microsoft API Error Response:', errorText);
-        throw new Error(`Microsoft Translation API error: ${response.status} ${response.statusText}`);
-      }
-      
-      const data = await response.json();
-      
-      if (!data || !Array.isArray(data) || !data[0] || !data[0].translations) {
-        throw new Error('Invalid Microsoft translation response format');
-      }
-      
-      return data[0].translations.map(item => item.text).join(' ');
-    } catch (error) {
-      if (error.name === 'AbortError') {
-        throw new Error('Translation request timeout');
-      }
-      if (error.name === 'TypeError' && error.message.includes('fetch')) {
-        throw new Error('Network error: Unable to connect to Microsoft translation service');
-      }
-      throw error;
-    }
-  },
-
-  async msAuth() {
-    if (this._msToken && Date.now() < this._msTokenExpiry) {
-      return [this._msToken];
-    }
-
-    try {
-      const response = await fetch('https://edge.microsoft.com/translate/auth', {
-        method: 'GET',
-        signal: AbortSignal.timeout(5000)
-      });
-      
-      if (!response.ok) {
-        if (response.status === 404) {
-          this._microsoftAuthBroken = true;
-          if (!this._fallbackToastShown) {
-            this._fallbackToastShown = true;
-            showUserToast(getFallbackToastText());
-          }
-        }
-        throw new Error(`Microsoft auth API error: ${response.status} ${response.statusText}`);
-      }
-      
-      const token = (await response.text()).trim();
-      this._msToken = token;
-      this._msTokenExpiry = Date.now() + 9 * 60 * 1000;
-      return [token];
-    } catch (error) {
-      if (error.name === 'AbortError') {
-        throw new Error('Microsoft auth request timeout');
-      }
-      if (error.name === 'TypeError' && error.message.includes('fetch')) {
-        throw new Error('Network error: Unable to connect to Microsoft auth service');
-      }
-      throw error;
-    }
-  },
-
-  async detectLanguageMicrosoft(text, token) {
-    try {
-      const url = 'https://api-edge.cognitive.microsofttranslator.com/detect?api-version=3.0';
-      
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify([{ Text: text }]),
-        signal: AbortSignal.timeout(5000)
-      });
-      
-      if (!response.ok) {
-        console.warn('Language detection failed, using auto-detect');
-        return null;
-      }
-      
-      const data = await response.json();
-      return data[0]?.language || null;
-    } catch (error) {
-      console.warn('Language detection error:', error);
-      return null;
-    }
+    const [translation] = await this.translateBatchMicrosoft([chunk], targetLang);
+    return translation;
   },
 
   isSameLanguageCode(detectedLang, targetLang) {
