@@ -53,11 +53,22 @@ function getAuthToken(interactive) {
   });
 }
 
-async function driveApiFetch(path, options = {}) {
+async function driveFetchWithTimeout(url, init = {}, timeoutMs = 20000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try { return await fetch(url, { ...init, signal: controller.signal }); }
+  finally { clearTimeout(timer); }
+}
+async function driveApiFetch(path, options = {}, retried = false) {
   const token = await getAuthToken(options.interactive !== false);
   const url = path.startsWith('http') ? path : `https://www.googleapis.com/drive/v3${path}`;
   const headers = { ...(options.headers || {}), Authorization: `Bearer ${token}` };
-  const res = await fetch(url, { ...options, headers });
+  const { interactive, ...fetchOptions } = options;
+  const res = await driveFetchWithTimeout(url, { ...fetchOptions, headers });
+  if (res.status === 401 && !retried) {
+    await new Promise((resolve) => chrome.identity.removeCachedAuthToken({ token }, () => resolve()));
+    return driveApiFetch(path, options, true);
+  }
   if (!res.ok) {
     let detail = res.statusText || `HTTP ${res.status}`;
     try {
@@ -107,7 +118,7 @@ async function uploadTsnDriveBackup(json, fileName) {
   if (!bodyText) throw new Error(tsnI18n('driveBackupEmpty'));
 
   const token = await getAuthToken(true);
-  const boundary = `tsnbackup${Date.now()}`;
+  const boundary = `tsnbackup${crypto.randomUUID().replace(/-/g, '')}`;
   const meta = JSON.stringify({
     name,
     mimeType: 'application/json',
@@ -145,7 +156,7 @@ async function uploadTsnDriveBackup(json, fileName) {
   }
 
   const file = await res.json();
-  await pruneTsnDriveBackups(MAX_DRIVE_BACKUPS);
+  try { await pruneTsnDriveBackups(MAX_DRIVE_BACKUPS); } catch (_) {}
   return file;
 }
 
@@ -206,7 +217,9 @@ async function downloadTsnDriveBackup(fileId) {
   const res = await driveApiFetch(`/files/${encodeURIComponent(id)}?alt=media`, {
     interactive: false
   });
-  return res.text();
+  const text = await res.text();
+  if (text.length > 5 * 1024 * 1024) throw new Error(tsnI18n('driveImportInvalidFormat'));
+  return text;
 }
 
 async function deleteTsnDriveBackup(fileId) {
@@ -232,7 +245,7 @@ async function revokeGoogleDriveAccess() {
 
   if (token) {
     try {
-      await fetch(`https://accounts.google.com/o/oauth2/revoke?token=${encodeURIComponent(token)}`);
+      await driveFetchWithTimeout('https://oauth2.googleapis.com/revoke', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token }) });
     } catch (_) {}
     await new Promise((resolve) => {
       chrome.identity.removeCachedAuthToken({ token }, () => resolve());

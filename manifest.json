@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extensionName__",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "__MSG_extensionDescription__",
   "default_locale": "en",
   "icons": {
@@ -19,7 +19,6 @@
     "notifications",
     "alarms",
     "identity",
-    "identity.email",
     "offscreen"
   ],
   "oauth2": {
@@ -47,25 +46,40 @@
   ],
   "content_scripts": [
     {
-      "matches": ["https://www.twitch.tv/*"],
-      "js": ["content.js"],
+      "matches": [
+        "https://www.twitch.tv/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_end"
     },
     {
-      "matches": ["https://www.twitch.tv/*"],
-      "js": ["chatters-count.js", "auto-bonus.js"],
+      "matches": [
+        "https://www.twitch.tv/*"
+      ],
+      "js": [
+        "chatters-count.js",
+        "auto-bonus.js"
+      ],
       "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [
     {
-      "resources": ["authorization-success.html", "authorization-success.js", "chatters-count.page.js", "irc-tap.page.js"],
-      "matches": ["https://www.twitch.tv/*"]
+      "resources": [
+        "authorization-success.html",
+        "authorization-success.js",
+        "chatters-count.page.js",
+        "irc-tap.page.js"
+      ],
+      "matches": [
+        "https://www.twitch.tv/*"
+      ]
     }
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'; media-src 'self' blob: https://usher.ttvnw.net https://*.ttvnw.net; connect-src 'self' https://api.twitch.tv https://id.twitch.tv https://gql.twitch.tv https://usher.ttvnw.net https://*.ttvnw.net https://api.kick.com https://id.kick.com https://translate.googleapis.com https://api-edge.cognitive.microsofttranslator.com https://edge.microsoft.com https://www.googleapis.com https://accounts.google.com; frame-ancestors 'none'; base-uri 'self';"
-  }
+  },
+  "minimum_chrome_version": "116"
 }
-
-

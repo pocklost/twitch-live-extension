@@ -139,6 +139,8 @@ const sharedChatSourceState = {
   reidentifyTimers: new WeakMap(),
   iconCache: new Map(),
   iconInflight: new Map(),
+  roomMetaInflight: new Map(),
+  roomMetaFailedAt: new Map(),
   userSourceCache: new Map(),
   roomIdByLogin: new Map(),
   loginByRoomId: new Map(),
@@ -577,14 +579,21 @@ const sharedChatSource = {
     const lower = String(login || '').toLowerCase();
     if (!lower) return;
     if (sharedChatSourceState.roomIdByLogin.has(lower)) return;
+    if (sharedChatSourceState.roomMetaInflight.has(lower)) return sharedChatSourceState.roomMetaInflight.get(lower);
+    const failedAt = sharedChatSourceState.roomMetaFailedAt.get(lower) || 0;
+    if (Date.now() - failedAt < 60000) return;
+    const task = (async () => {
     const meta = await this.fetchUserMetaByLogin(lower);
-    if (!meta?.roomId) return;
+    if (!meta?.roomId) { sharedChatSourceState.roomMetaFailedAt.set(lower, Date.now()); return; }
     sharedChatSourceState.roomIdByLogin.set(lower, meta.roomId);
     sharedChatSourceState.loginByRoomId.set(meta.roomId, lower);
     if (meta.icon) {
       const info = this.getStreamerInfo(lower);
       info.icon = meta.icon;
     }
+    })().finally(() => sharedChatSourceState.roomMetaInflight.delete(lower));
+    sharedChatSourceState.roomMetaInflight.set(lower, task);
+    return task;
   },
 
   getStreamerInfo(name) {
@@ -669,15 +678,23 @@ const sharedChatSource = {
     host.insertBefore(badge, host.firstChild);
 
     badge.title = `Source: ${streamerName}`;
-    if (info.icon) {
-      badge.innerHTML = `<img class="tsn-source-icon" src="${info.icon}" alt="">`;
+    let iconUrl = null;
+    try { const u = new URL(info.icon); if (u.protocol === 'https:') iconUrl = u.href; } catch (_) {}
+    if (iconUrl) {
+      const img = document.createElement('img');
+      img.className = 'tsn-source-icon';
+      img.src = iconUrl;
+      img.alt = '';
+      badge.appendChild(img);
       delete badge.dataset.initial;
       badge.style.backgroundColor = info.color;
     } else {
-      const fallbackMark = '?';
-      badge.dataset.initial = fallbackMark;
+      badge.dataset.initial = '?';
       badge.style.backgroundColor = info.color;
-      badge.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;color:white;font-size:10px;height:100%">${fallbackMark}</div>`;
+      const mark = document.createElement('div');
+      mark.style.cssText = 'display:flex;align-items:center;justify-content:center;color:white;font-size:10px;height:100%';
+      mark.textContent = '?';
+      badge.appendChild(mark);
     }
 
     messageNode.style.borderLeft = `2px solid ${info.color}`;
@@ -804,7 +821,11 @@ const sharedChatSource = {
   },
 
   stopObserver() {
-    if (!sharedChatSourceState.observer) return;
+    if (sharedChatSourceState.refreshTimer) {
+      clearInterval(sharedChatSourceState.refreshTimer);
+      sharedChatSourceState.refreshTimer = null;
+    }
+    if (!sharedChatSourceState.observer) { sharedChatSourceState.ready = false; return; }
     sharedChatSourceState.observer.disconnect();
     sharedChatSourceState.observer = null;
     sharedChatSourceState.chatContainer = null;
@@ -1514,7 +1535,7 @@ const translationService = {
   },
 
   async translateChunkGoogle(chunk, targetLang) {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${targetLang}&dt=t&q=${encodeURIComponent(chunk)}`;
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(chunk)}`;
     
     try {
       const response = await fetch(url, {
@@ -2028,19 +2049,9 @@ const messageQueue = {
     translatorState.messageQueue.push(element);
 
     if (translatorState.messageQueue.length > MAX_TRANSLATION_QUEUE_SIZE) {
-      const retained = [];
-      const dropped = [];
-      for (const el of translatorState.messageQueue) {
-        if (el?.isConnected) {
-          retained.push(el);
-        } else {
-          dropped.push(el);
-        }
-      }
-      translatorState.messageQueue = retained;
-      dropped.forEach((el) => {
-        translatorState.queuedElements.delete(el);
-      });
+      const overflow = translatorState.messageQueue.length - MAX_TRANSLATION_QUEUE_SIZE;
+      const dropped = translatorState.messageQueue.splice(0, overflow);
+      dropped.forEach((el) => translatorState.queuedElements.delete(el));
     }
 
     this.scheduleDrain();
@@ -2082,7 +2093,6 @@ const messageQueue = {
   clear() {
     translatorState.messageQueue.length = 0;
     translatorState.queuedElements.clear();
-    translatorState.queueProcessing = false;
   }
 };
 
@@ -2998,11 +3008,10 @@ const chatMonitor = {
   setupChatObserver(chatContainer) {
     translatorState.watcher = new MutationObserver((mutations) => {
       translatorState.pendingMutations.push(...mutations);
-
-      if (translatorState.mutationDebounceTimer) {
-        clearTimeout(translatorState.mutationDebounceTimer);
+      if (translatorState.pendingMutations.length > 300) {
+        translatorState.pendingMutations.splice(0, translatorState.pendingMutations.length - 300);
       }
-
+      if (translatorState.mutationDebounceTimer) return;
       translatorState.mutationDebounceTimer = setTimeout(() => {
         translatorState.mutationDebounceTimer = null;
         const batch = translatorState.pendingMutations;

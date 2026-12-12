@@ -4,7 +4,7 @@
     "description": "Extension name"
   },
   "extensionDescription": {
-    "message": "當選定的 Twitch 實況主開台時通知，並在彈出視窗中顯示實況資訊。包含聊天室翻譯與多語言支援。",
+    "message": "當選定的 Twitch (Kick) 實況主開台時通知，並在彈出視窗中顯示實況資訊。包含聊天室翻譯與多語言支援。",
     "description": "Extension description"
   },
   "extensionTitle": {

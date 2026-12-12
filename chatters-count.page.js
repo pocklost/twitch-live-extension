@@ -19,7 +19,7 @@ const SELECTORS = {
 	cardStats: 'div.tw-media-card-stat',
 };
 
-const EXCLUDED_PATHS = ['videos', 'settings', 'subscriptions', 'inventory', 'wallet', 'privacy', 'turbo', 'downloads', 'p', 'annual-recap'];
+const EXCLUDED_PATHS = ['videos','settings','subscriptions','inventory','wallet','privacy','turbo','downloads','p','annual-recap','directory','following','search','browse','login','signup','activate','jobs','press','partners','legal','security','store','bits','drops','friends','messages','notifications','dashboard','moderator','creator','clip','clips','collections','schedule','about','u','team','event','redeem','prime','gaming','esports','music','watch','live'];
 
 // ============ 狀態管理 ============
 const state = {
@@ -37,7 +37,8 @@ const state = {
 
 // ============ 工具函數 ============
 const utils = {
-	formatNumber: (num) => new Intl.NumberFormat('en-US').format(num),
+	_formatter: new Intl.NumberFormat('en-US'),
+	formatNumber: (num) => utils._formatter.format(num),
 
 	parseFormattedNumber: (str) => parseInt(str.replace(/[^\d]/g, ''), 10),
 
@@ -82,7 +83,7 @@ const counterFactory = {
 	},
 
 	attachToViewer: () => {
-		if (state.counters.main) return;
+		if (state.counters.main?.isConnected) return;
 
 		const parent = document.querySelector(SELECTORS.viewerCount)?.parentElement;
 		if (!parent) return;
@@ -91,33 +92,25 @@ const counterFactory = {
 		parent.appendChild(state.counters.main);
 	},
 
-	attachToTheatre: () => {
-		if (state.counters.theatre) return;
-
-		const parent = document.querySelector(SELECTORS.theatreInfo);
-		if (!parent) return;
-
-		state.counters.theatre = counterFactory.createBase('chatters-theatre');
-		parent.appendChild(state.counters.theatre);
-	},
+	attachToTheatre: () => {},
 
 	attachToChat: () => {
-		if (state.counters.chat) return;
+		if (state.counters.chat?.isConnected) return;
 
 		const header = document.querySelector(SELECTORS.chatHeader);
 		if (!header) return;
 
 		state.counters.chat = counterFactory.createBase('chatters-chat');
 		state.counters.chat.style.marginLeft = '0.3rem';
-		header.parentElement.appendChild(state.counters.chat);
+		header.parentElement?.appendChild(state.counters.chat);
 	},
 
 	attachToFFZ: () => {
-		if (state.counters.ffz) return;
+		if (state.counters.ffz?.isConnected) return;
 
 		setTimeout(() => {
 			const parent = document.querySelector(SELECTORS.ffzViewer);
-			if (!parent || state.counters.ffz) return;
+			if (!parent || state.counters.ffz?.isConnected) return;
 
 			state.counters.ffz = counterFactory.createBase('chatters-ffz');
 			state.counters.ffz.style.order = '1';
@@ -135,6 +128,7 @@ const animator = {
 		let frame = 0;
 
 		const tick = () => {
+			if (!element.isConnected) return;
 			if (frame >= frames) {
 				element.textContent = `(${formattedValue})`;
 				return;
@@ -150,7 +144,8 @@ const animator = {
 	},
 
 	updateCounter: (element, newValue) => {
-		if (!element) return;
+		if (!element || !element.isConnected) return;
+		if (element.textContent === `(${newValue})`) return;
 
 		const currentText = element.textContent.slice(1, -1);
 		const oldNum = utils.parseFormattedNumber(currentText);
@@ -199,36 +194,47 @@ const counterActions = {
 };
 
 // ============ 預覽卡片處理 ============
+const cardCache = new Map();
+let cardActive = 0;
+const cardQueue = [];
+function runCardQueue() {
+	while (cardActive < 5 && cardQueue.length) {
+		const job = cardQueue.shift();
+		cardActive += 1;
+		job().finally(() => { cardActive -= 1; runCardQueue(); });
+	}
+}
 const cardHandler = {
 	processCards: () => {
-		const cards = document.querySelectorAll(SELECTORS.previewCard);
-		cards.forEach(card => cardHandler.addCounterToCard(card));
+		document.querySelectorAll(SELECTORS.previewCard).forEach(card => cardHandler.addCounterToCard(card));
 	},
-
-	addCounterToCard: async (card) => {
+	addCounterToCard: (card) => {
 		const statsEl = card.querySelector(SELECTORS.cardStats);
 		if (!statsEl || card.dataset.chattersProcessed) return;
-
+		let channel = '';
+		try {
+			const url = new URL(card.getAttribute('href') || '', location.origin);
+			const seg = url.pathname.split('/').filter(Boolean);
+			if (seg.length !== 1 || EXCLUDED_PATHS.includes(seg[0])) return;
+			channel = seg[0].toLowerCase();
+		} catch (_) { return; }
+		if (!/^[a-z0-9_]{1,50}$/.test(channel)) return;
 		card.dataset.chattersProcessed = 'true';
-
-		const href = card.getAttribute('href');
-		if (!href || href.startsWith('/videos')) return;
-
-		const channel = href.slice(1);
-		if (!channel) return;
-
 		const badge = document.createElement('span');
 		badge.style.paddingLeft = '0.5rem';
 		badge.style.color = '#ff8280';
 		badge.textContent = '(⏳)';
 		statsEl.appendChild(badge);
-
-		try {
-			const count = await api.fetchChattersCount(channel);
-			badge.textContent = `(${count})`;
-		} catch {
-			badge.textContent = '(N/A)';
-		}
+		cardQueue.push(async () => {
+			try {
+				const cached = cardCache.get(channel);
+				if (cached && Date.now() - cached.at < 60000) { badge.textContent = `(${cached.count})`; return; }
+				const count = await api.fetchChattersCount(channel);
+				cardCache.set(channel, { count, at: Date.now() });
+				if (badge.isConnected) badge.textContent = `(${count})`;
+			} catch { if (badge.isConnected) badge.textContent = '(N/A)'; }
+		});
+		runCardQueue();
 	},
 };
 
@@ -267,6 +273,7 @@ const api = {
 		}
 
 		const response = await fetch('https://gql.twitch.tv/gql', {
+			signal: AbortSignal.timeout(8000),
 			method: 'POST',
 			headers: {
 				'Client-ID': TWITCH_GQL_CLIENT_ID,
@@ -349,7 +356,7 @@ const api = {
 				requestId,
 				channel
 			},
-			'*'
+			window.location.origin
 		);
 	}),
 
@@ -434,12 +441,15 @@ let routeDebounceTimer = null;
 const router = {
 	handlePageChange: () => {
 		if (utils.isDirectoryPage()) {
+			if (state.updateTimer) { clearInterval(state.updateTimer); state.updateTimer = null; }
 			cardHandler.processCards();
 			return;
 		}
-
 		const channel = utils.extractChannelFromURL();
-		if (!channel) return;
+		if (!channel) {
+			if (state.updateTimer) { clearInterval(state.updateTimer); state.updateTimer = null; }
+			return;
+		}
 
 		if (state.channel !== channel) {
 			router.switchChannel(channel);
@@ -460,6 +470,7 @@ const router = {
 		}
 
 		Object.keys(state.counters).forEach(key => {
+			state.counters[key]?.remove();
 			state.counters[key] = null;
 		});
 	},
@@ -553,7 +564,15 @@ function getApolloClient() {
 }
 
 // ============ 初始化 ============
-setInterval(() => {
+let stopped = false;
+window.addEventListener('message', (event) => {
+	if (event.source !== window || event.data?.type !== 'tsn-chatters-stop') return;
+	stopped = true;
+	if (state.updateTimer) { clearInterval(state.updateTimer); state.updateTimer = null; }
+	Object.values(state.counters).forEach(el => el?.remove());
+});
+const pageCheckTimer = setInterval(() => {
+	if (stopped) { clearInterval(pageCheckTimer); return; }
 	if (!document.hidden) {
 		router.schedulePageCheck();
 	}
@@ -565,6 +584,7 @@ document.addEventListener('visibilitychange', () => {
 	}
 });
 
+router.handlePageChange();
 })();
 
 

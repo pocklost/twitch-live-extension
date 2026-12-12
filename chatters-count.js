@@ -6,6 +6,8 @@
   const MSG_SOURCE_PAGE = 'tsn-chatters-page';
   const MSG_SOURCE_CONTENT = 'tsn-chatters-content';
   let injected = false;
+  let enabled = true;
+  const requestTimes = [];
 
   function isChattersEnabled(settings) {
     return (settings || {}).chattersCountEnabled !== false;
@@ -20,7 +22,7 @@
         count: count ?? null,
         error: error || null
       },
-      '*'
+      window.location.origin
     );
   }
 
@@ -92,18 +94,17 @@
     if (!chrome?.storage?.local?.get) return;
     chrome.storage.local.get(['tsn_settings'], (obj) => {
       if (chrome.runtime.lastError) return;
-      if (isChattersEnabled(obj?.tsn_settings)) {
-        injectPageScript();
-      }
+      enabled = isChattersEnabled(obj?.tsn_settings);
+      if (enabled) injectPageScript();
     });
   }
 
   if (chrome?.storage?.onChanged) {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local' || !changes.tsn_settings) return;
-      if (isChattersEnabled(changes.tsn_settings.newValue)) {
-        injectPageScript();
-      }
+      enabled = isChattersEnabled(changes.tsn_settings.newValue);
+      if (enabled) injectPageScript();
+      else window.postMessage({ source: MSG_SOURCE_CONTENT, type: 'tsn-chatters-stop' }, window.location.origin);
     });
   }
 

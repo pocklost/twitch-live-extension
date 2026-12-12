@@ -3,6 +3,7 @@ const OFFSCREEN_TARGET = 'offscreen-audio';
 let hlsInstance = null;
 let audioEl = null;
 let cachedExtensionIconBlobUrl = null;
+let playGeneration = 0;
 
 function getAudioEl() {
   if (!audioEl) {
@@ -79,6 +80,7 @@ async function updateMediaSession(metadata = {}) {
 }
 
 function stopPlayback() {
+  playGeneration += 1;
   if (hlsInstance) {
     hlsInstance.destroy();
     hlsInstance = null;
@@ -127,16 +129,24 @@ function waitForAudioPlaying(el, timeoutMs = 15000) {
 }
 
 async function playStream(url, volume = 1, metadata = {}) {
+  const parsed = new URL(String(url || ''));
+  if (parsed.protocol !== 'https:' || !/(^|\.)ttvnw\.net$/.test(parsed.hostname)) throw new Error('invalid_stream_url');
   stopPlayback();
+  const generation = playGeneration;
   const el = getAudioEl();
-  el.volume = Math.max(0, Math.min(1, Number(volume) || 1));
+  const vol = Number(volume);
+  el.volume = Math.max(0, Math.min(1, Number.isFinite(vol) ? vol : 1));
   await updateMediaSession(metadata);
+  if (generation !== playGeneration) throw new Error('playback_superseded');
 
   if (typeof Hls !== 'undefined' && Hls.isSupported()) {
     hlsInstance = new Hls({
       enableWorker: false,
       lowLatencyMode: false,
       startLevel: -1,
+      capLevelToPlayerSize: true,
+      maxBufferLength: 30,
+      backBufferLength: 30,
       xhrSetup: (xhr) => {
         xhr.withCredentials = false;
       }
@@ -149,8 +159,15 @@ async function playStream(url, volume = 1, metadata = {}) {
     hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
       el.play().catch((err) => console.error('[offscreen-audio] play failed:', err));
     });
+    let recoveryAttempts = 0;
     hlsInstance.on(Hls.Events.ERROR, (_event, data) => {
       console.error('[offscreen-audio] HLS error:', data);
+      if (generation !== playGeneration) return;
+      if (data?.fatal && recoveryAttempts < 2) {
+        recoveryAttempts += 1;
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) { hlsInstance.startLoad(); return; }
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR) { hlsInstance.recoverMediaError(); return; }
+      }
       if (data?.fatal) {
         chrome.runtime.sendMessage({
           type: 'audio:error',

@@ -1,4 +1,6 @@
 importScripts('cloud-drive.js');
+const TSN_DEBUG = false;
+const debugLog = (...args) => { if (TSN_DEBUG) debugLog(...args); };
 
 const TWITCH_API_BASE = 'https://api.twitch.tv/helix';
 const TWITCH_OAUTH_BASE = 'https://id.twitch.tv/oauth2/authorize';
@@ -50,13 +52,22 @@ async function fetchWithRetry(url, init = {}, label = 'request', options = {}) {
     try {
       const response = await fetch(url, { ...init, signal: controller.signal });
       clearTimeout(timeoutId);
+      if ((response.status === 429 || response.status >= 500) && attempt < maxAttempts) {
+        const retryAfter = Number(response.headers.get('Retry-After'));
+        const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+          ? Math.min(retryAfter * 1000, 5000)
+          : baseDelayMs * Math.pow(2, attempt - 1) + Math.random() * 250;
+        console.warn(`[Twitch API] ${label} HTTP ${response.status}, retry in ${Math.round(waitMs)}ms`);
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+        continue;
+      }
       return response;
     } catch (err) {
       clearTimeout(timeoutId);
       lastError = err;
       const retriable = err instanceof TypeError || err?.name === 'AbortError';
       if (!retriable || attempt === maxAttempts) break;
-      const waitMs = baseDelayMs * Math.pow(2, attempt - 1);
+      const waitMs = baseDelayMs * Math.pow(2, attempt - 1) + Math.random() * 250;
       console.warn(`[Twitch API] ${label} failed (attempt ${attempt}/${maxAttempts}), retry in ${waitMs}ms:`, err?.message || err);
       await new Promise((resolve) => setTimeout(resolve, waitMs));
     }
@@ -66,6 +77,36 @@ async function fetchWithRetry(url, init = {}, label = 'request', options = {}) {
   error.cause = lastError;
   error.retriable = true;
   throw error;
+}
+
+async function fetchWithTimeout(url, init = {}, timeoutMs = 12000) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try { return await fetch(url, { ...init, signal: controller.signal }); }
+  finally { clearTimeout(timeoutId); }
+}
+function clampPollMinutes(value, fallback = 1) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.min(1440, Math.max(1, Math.round(n))) : fallback;
+}
+function normalizeChannelName(value) {
+  const raw = typeof value === 'string' ? value : (value?.username || value?.login || '');
+  return String(raw).trim().toLowerCase().replace(/^@/, '');
+}
+function normalizeFavorites(value) {
+  const out = {};
+  if (Array.isArray(value)) {
+    value.forEach((item) => {
+      const login = normalizeChannelName(item);
+      if (login) out[login] = true;
+    });
+  } else if (value && typeof value === 'object') {
+    Object.entries(value).forEach(([key, enabled]) => {
+      const login = normalizeChannelName(key);
+      if (login && enabled) out[login] = true;
+    });
+  }
+  return out;
 }
 
 function normalizeFollowedChannelEntry(entry) {
@@ -85,31 +126,39 @@ function normalizeFollowedChannelEntry(entry) {
 
 class StreamStateManager {
   async read(keys) {
-    return new Promise((resolve) => chrome.storage.local.get(keys, resolve));
+    return new Promise((resolve, reject) => chrome.storage.local.get(keys, (result) => {
+      const err = chrome.runtime.lastError;
+      if (err) reject(new Error(err.message)); else resolve(result || {});
+    }));
   }
 
   async write(values) {
-    return new Promise((resolve) => chrome.storage.local.set(values, resolve));
+    return new Promise((resolve, reject) => chrome.storage.local.set(values, () => {
+      const err = chrome.runtime.lastError;
+      if (err) reject(new Error(err.message)); else resolve();
+    }));
   }
 
   async getChannels() {
     const data = await this.read([STORAGE.channels]);
-    return Array.isArray(data[STORAGE.channels]) ? data[STORAGE.channels] : [];
+    const raw = Array.isArray(data[STORAGE.channels]) ? data[STORAGE.channels] : [];
+    return Array.from(new Set(raw.map(normalizeChannelName).filter(Boolean)));
   }
 
   async setChannels(channels) {
-    const list = Array.from(new Set((channels || []).map((c) => String(c).toLowerCase())));
+    const list = Array.from(new Set((channels || []).map(normalizeChannelName).filter(Boolean)));
     await this.write({ [STORAGE.channels]: list });
     return list;
   }
 
   async getKickChannels() {
     const data = await this.read([STORAGE.kickChannels]);
-    return Array.isArray(data[STORAGE.kickChannels]) ? data[STORAGE.kickChannels] : [];
+    const raw = Array.isArray(data[STORAGE.kickChannels]) ? data[STORAGE.kickChannels] : [];
+    return Array.from(new Set(raw.map(normalizeChannelName).filter(Boolean)));
   }
 
   async setKickChannels(channels) {
-    const list = Array.from(new Set((channels || []).map((c) => String(c).toLowerCase().trim()).filter(Boolean)));
+    const list = Array.from(new Set((channels || []).map(normalizeChannelName).filter(Boolean)));
     await this.write({ [STORAGE.kickChannels]: list });
     return list;
   }
@@ -193,7 +242,7 @@ class StreamStateManager {
   async validateAccessToken(accessToken) {
     if (!accessToken) return { valid: false, reason: 'missing_token' };
     try {
-      const response = await fetch(`${TWITCH_API_BASE}/users`, {
+      const response = await fetchWithTimeout(`${TWITCH_API_BASE}/users`, {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
           'Client-Id': TWITCH_CLIENT_ID
@@ -207,7 +256,7 @@ class StreamStateManager {
       }
       return { valid: false, reason: `http_${response.status}`, retriable: true };
     } catch (error) {
-      console.log('validateAccessToken network error:', error?.message || error);
+      debugLog('validateAccessToken network error:', error?.message || error);
       return { valid: false, reason: 'network_error', retriable: true };
     }
   }
@@ -224,7 +273,7 @@ class StreamStateManager {
       const blockedUntil = Number(authState[STORAGE.authAutoBlockedUntil] || 0);
       if (blockedUntil > Date.now()) {
         const reason = authState[STORAGE.authBlockReason] || 'unknown';
-        console.log(`Auto auth blocked until ${new Date(blockedUntil).toISOString()} (reason: ${reason})`);
+        debugLog(`Auto auth blocked until ${new Date(blockedUntil).toISOString()} (reason: ${reason})`);
         return null;
       }
     }
@@ -243,18 +292,19 @@ class StreamStateManager {
 
   async authorizeUser(options = {}) {
     const { source = 'manual' } = options;
-    console.log('Starting OAuth authorization...');
+    debugLog('Starting OAuth authorization...');
     
     if (TWITCH_CLIENT_ID === 'YOUR_CLIENT_ID_HERE') {
       throw new Error('Please configure your Twitch Client ID in background.js');
     }
     
+    const oauthState = crypto.randomUUID();
     const authUrl = `${TWITCH_OAUTH_BASE}?` + new URLSearchParams({
       client_id: TWITCH_CLIENT_ID,
       redirect_uri: 'https://twitch.tv',
       response_type: 'token',
       scope: 'user:read:email user:read:follows',
-      state: 'twitch_live_notifier'
+      state: oauthState
     });
     
     try {
@@ -265,7 +315,24 @@ class StreamStateManager {
       if (!tabId) throw new Error('Authorization popup tab not found');
 
       return new Promise((resolve, reject) => {
+        let settled = false;
+        const finish = (fn, value) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(deadline);
+          chrome.windows.onRemoved.removeListener(onWindowRemoved);
+          fn(value);
+        };
+        const onWindowRemoved = (removedId) => {
+          if (removedId === windowId) finish(reject, new Error('Authorization window was closed'));
+        };
+        const deadline = setTimeout(() => {
+          chrome.windows.remove(windowId).catch(() => {});
+          finish(reject, new Error('Authorization timed out'));
+        }, 5 * 60 * 1000);
+        chrome.windows.onRemoved.addListener(onWindowRemoved);
         const checkTab = async () => {
+          if (settled) return;
           try {
             const currentTab = await chrome.tabs.get(tabId);
             if (!currentTab || !currentTab.url) {
@@ -277,31 +344,36 @@ class StreamStateManager {
               const fragment = url.hash.substring(1);
               const params = new URLSearchParams(fragment);
               const accessToken = params.get('access_token');
+              if (params.get('state') !== oauthState) {
+                await chrome.windows.remove(windowId).catch(() => {});
+                finish(reject, new Error('Authorization state mismatch'));
+                return;
+              }
               if (accessToken) {
                 await this.write({
                   [STORAGE.accessToken]: accessToken,
-                  [STORAGE.tokenExpiry]: Date.now() + (365 * 24 * 60 * 60 * 1000),
+                  [STORAGE.tokenExpiry]: Date.now() + (Math.max(60, Number(params.get('expires_in')) || 60 * 60 * 24 * 30) * 1000),
                   [STORAGE.authAutoBlockedUntil]: null,
                   [STORAGE.authBlockReason]: null
                 });
                 await chrome.tabs.update(tabId, { url: chrome.runtime.getURL('authorization-success.html') });
-                console.log('User authorized successfully');
-                resolve(accessToken);
+                debugLog('User authorized successfully');
+                finish(resolve, accessToken);
                 return;
               } else {
                 await chrome.windows.remove(windowId);
-                reject(new Error('No access token received'));
+                finish(reject, new Error('No access token received'));
                 return;
               }
             } else if (currentTab.url.includes('error=')) {
               await chrome.windows.remove(windowId);
-              reject(new Error('Authorization was denied or failed'));
+              finish(reject, new Error('Authorization was denied or failed'));
               return;
             } else {
               setTimeout(checkTab, 1000);
             }
           } catch (e) {
-            reject(new Error('Authorization window was closed or not accessible'));
+            finish(reject, new Error('Authorization window was closed or not accessible'));
           }
         };
         setTimeout(checkTab, 2000);
@@ -326,8 +398,9 @@ class StreamStateManager {
     try {
       const accessToken = await this.ensureAccessToken({ interactive: true, source: 'auto' });
       if (!accessToken) {
-        console.log('No token available for automatic fetch, skipping interactive auth.');
-        return {};
+        const err = new Error('No Twitch access token');
+        err.code = 'TSN_NO_TOKEN';
+        throw err;
       }
       const lower = Array.from(new Set(usernames.map((u) => u.toLowerCase())));
       
@@ -351,14 +424,14 @@ class StreamStateManager {
       
       for (let i = 0; i < userIdArray.length; i += batchSize) {
         const batch = userIdArray.slice(i, i + batchSize);
-        console.log(`Fetching streams for batch ${Math.floor(i / batchSize) + 1}, user IDs: ${batch.join(', ')}`);
+        debugLog(`Fetching streams for batch ${Math.floor(i / batchSize) + 1}, user IDs: ${batch.join(', ')}`);
         
         const url = new URL(`${TWITCH_API_BASE}/streams`);
         batch.forEach(userId => {
           url.searchParams.append('user_id', userId);
         });
         
-        const response = await fetch(url.toString(), {
+        const response = await fetchWithTimeout(url.toString(), {
           headers: {
             'Authorization': `Bearer ${accessToken}`,
             'Client-Id': TWITCH_CLIENT_ID
@@ -402,7 +475,7 @@ class StreamStateManager {
         }
       }
       
-      console.log('Twitch API success:', result);
+      debugLog('Twitch API success:', result);
       return result;
       
     } catch (error) {
@@ -423,9 +496,9 @@ class StreamStateManager {
         url.searchParams.append('login', login);
       });
       
-      console.log(`Fetching user IDs for batch: ${batch.join(', ')}`);
+      debugLog(`Fetching user IDs for batch: ${batch.join(', ')}`);
       
-      const response = await fetch(url.toString(), {
+      const response = await fetchWithTimeout(url.toString(), {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
           'Client-Id': TWITCH_CLIENT_ID
@@ -451,7 +524,7 @@ class StreamStateManager {
       }
     }
     
-    console.log(`Found user IDs for: ${Object.keys(result).join(', ')}`);
+    debugLog(`Found user IDs for: ${Object.keys(result).join(', ')}`);
     return result;
   }
 
@@ -462,18 +535,23 @@ class StreamStateManager {
         throw new Error('Missing Twitch access token');
       }
 
-      console.log('Getting followed channels with token:', accessToken ? 'present' : 'missing');
+      debugLog('Getting followed channels with token:', accessToken ? 'present' : 'missing');
       
-      const userResponse = await fetchWithRetry(`${TWITCH_API_BASE}/users`, {
+      let userId = null;
+      try {
+        const cachedId = await chrome.storage.local.get(['tsn_twitch_user_id']);
+        userId = cachedId.tsn_twitch_user_id || null;
+      } catch (_) {}
+      const userResponse = userId ? null : await fetchWithRetry(`${TWITCH_API_BASE}/users`, {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
           'Client-Id': TWITCH_CLIENT_ID
         }
-      }, 'get user info');
+      }, 'get user info', { maxAttempts: 2, timeoutMs: 8000 });
       
-      console.log('User info response status:', userResponse.status);
-      
-      if (!userResponse.ok) {
+      if (userResponse) debugLog('User info response status:', userResponse.status);
+
+      if (userResponse && !userResponse.ok) {
         const errorText = await userResponse.text();
         if (userResponse.status === 401) {
           await this.handleUnauthorizedToken('token_invalid');
@@ -482,15 +560,15 @@ class StreamStateManager {
         throw new Error(`Failed to get user info: ${userResponse.status} - ${errorText}`);
       }
       
-      const userData = await userResponse.json();
-      console.log('User data response:', userData);
-      
-      if (!userData.data || userData.data.length === 0) {
-        throw new Error('No user data found in response');
+      if (!userId) {
+        const userData = await userResponse.json();
+        if (!userData.data || userData.data.length === 0) {
+          throw new Error('No user data found in response');
+        }
+        userId = userData.data[0].id;
+        try { await chrome.storage.local.set({ tsn_twitch_user_id: userId }); } catch (_) {}
       }
-      
-      const userId = userData.data[0].id;
-      console.log('Current user ID:', userId);
+      debugLog('Current user ID:', userId);
       
       let allFollowedChannels = [];
       let cursor = null;
@@ -499,16 +577,16 @@ class StreamStateManager {
       
       do {
         const followUrl = `${TWITCH_API_BASE}/channels/followed?user_id=${userId}&first=100${cursor ? `&after=${cursor}` : ''}`;
-        console.log(`Fetching followed channels page ${page} from:`, followUrl);
+        debugLog(`Fetching followed channels page ${page} from:`, followUrl);
         
         const followResponse = await fetchWithRetry(followUrl, {
           headers: {
             'Authorization': `Bearer ${accessToken}`,
             'Client-Id': TWITCH_CLIENT_ID
           }
-        }, `get followed channels page ${page}`);
+        }, `get followed channels page ${page}`, { maxAttempts: 2, timeoutMs: 8000 });
         
-        console.log(`Followed channels page ${page} response status:`, followResponse.status);
+        debugLog(`Followed channels page ${page} response status:`, followResponse.status);
         
         if (!followResponse.ok) {
           const errorText = await followResponse.text();
@@ -517,12 +595,12 @@ class StreamStateManager {
         }
         
         const followData = await followResponse.json();
-        console.log(`Follow data page ${page} response:`, followData);
+        debugLog(`Follow data page ${page} response:`, followData);
         
         const pageChannels = followData.data || [];
         allFollowedChannels = allFollowedChannels.concat(pageChannels);
         
-        console.log(`Page ${page}: Found ${pageChannels.length} channels, total so far: ${allFollowedChannels.length}`);
+        debugLog(`Page ${page}: Found ${pageChannels.length} channels, total so far: ${allFollowedChannels.length}`);
         
         cursor = followData.pagination?.cursor;
         page++;
@@ -533,15 +611,15 @@ class StreamStateManager {
         
       } while (cursor && page <= maxPages);
       
-      console.log(`Found total ${allFollowedChannels.length} followed channels across ${page - 1} pages`);
-      console.log('All followed channels data:', allFollowedChannels);
+      debugLog(`Found total ${allFollowedChannels.length} followed channels across ${page - 1} pages`);
+      debugLog('All followed channels data:', allFollowedChannels);
       
       const result = allFollowedChannels.map(channel => {
         const login = channel.broadcaster_login || channel.login;
         const followedAt = channel.followed_at;
         const displayName = channel.broadcaster_name || channel.display_name || login;
         
-        console.log('Processing channel:', {
+        debugLog('Processing channel:', {
           login: login,
           followedAt: followedAt,
           displayName: displayName,
@@ -558,7 +636,7 @@ class StreamStateManager {
         } : null;
       }).filter(Boolean);
       
-      console.log('Processed followed channels with dates:', result);
+      debugLog('Processed followed channels with dates:', result);
       return result;
       
     } catch (error) {
@@ -578,9 +656,9 @@ class StreamStateManager {
 
   async getChannelVods(username, accessToken, limit = 20, after = null) {
     try {
-      console.log(`Getting VODs for channel: ${username}`);
+      debugLog(`Getting VODs for channel: ${username}`);
       
-      const userResponse = await fetch(`${TWITCH_API_BASE}/users?login=${username}`, {
+      const userResponse = await fetchWithTimeout(`${TWITCH_API_BASE}/users?login=${username}`, {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
           'Client-Id': TWITCH_CLIENT_ID
@@ -600,12 +678,12 @@ class StreamStateManager {
       }
       
       const userId = userData.data[0].id;
-      console.log(`User ID for ${username}: ${userId}`);
+      debugLog(`User ID for ${username}: ${userId}`);
       
       const vodsUrl = `${TWITCH_API_BASE}/videos?user_id=${userId}&type=archive&first=${limit}${after ? `&after=${after}` : ''}`;
-      console.log(`Fetching VODs from: ${vodsUrl}`);
+      debugLog(`Fetching VODs from: ${vodsUrl}`);
       
-      const vodsResponse = await fetch(vodsUrl, {
+      const vodsResponse = await fetchWithTimeout(vodsUrl, {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
           'Client-Id': TWITCH_CLIENT_ID
@@ -619,7 +697,7 @@ class StreamStateManager {
       }
       
       const vodsData = await vodsResponse.json();
-      console.log(`Found ${vodsData.data?.length || 0} VODs for ${username}`);
+      debugLog(`Found ${vodsData.data?.length || 0} VODs for ${username}`);
       const items = vodsData.data || [];
       const parseTokenRestricted = (val) => {
         try {
@@ -644,7 +722,7 @@ class StreamStateManager {
         });
         const headers = { 'Client-ID': 'kimne78kx3ncx6brgo4mv6wki5h1ko', 'Content-Type': 'application/json' };
         const persistedBody = JSON.stringify(vodIds.map(makePersistedEntry));
-        const r1 = await fetch('https://gql.twitch.tv/gql', { method: 'POST', headers, body: persistedBody });
+        const r1 = await fetchWithTimeout('https://gql.twitch.tv/gql', { method: 'POST', headers, body: persistedBody });
         let results = [];
         let needFallback = [];
         if (r1.ok) {
@@ -660,7 +738,7 @@ class StreamStateManager {
         }
         if (needFallback.length > 0) {
           const fallbackBody = JSON.stringify(needFallback.map(makeQueryEntry));
-          const r2 = await fetch('https://gql.twitch.tv/gql', { method: 'POST', headers, body: fallbackBody });
+          const r2 = await fetchWithTimeout('https://gql.twitch.tv/gql', { method: 'POST', headers, body: fallbackBody });
           if (r2.ok) {
             const arr2 = await r2.json();
             const mapIndex = new Map(needFallback.map((id, i) => [id, i]));
@@ -715,10 +793,10 @@ class StreamStateManager {
 
   async updateBadge(onlineCount) {
     try {
-      console.log('Updating badge with count:', onlineCount);
+      debugLog('Updating badge with count:', onlineCount);
       chrome.action.setBadgeText({ text: onlineCount > 0 ? String(onlineCount) : '' });
       chrome.action.setBadgeBackgroundColor({ color: '#5cb85c' });
-      console.log('Badge updated successfully');
+      debugLog('Badge updated successfully');
     } catch (error) {
       console.error('Error updating badge:', error);
     }
@@ -733,7 +811,7 @@ class StreamStateManager {
       [STORAGE.pollInterval]: pollIntervalSeconds
     });
     
-    console.log(`Countdown started: ${pollIntervalSeconds} seconds from now`);
+    debugLog(`Countdown started: ${pollIntervalSeconds} seconds from now`);
   }
 
   async getCountdownRemaining() {
@@ -758,7 +836,11 @@ class StreamStateManager {
     const channels = settingsObj[STORAGE.channels] || [];
     
     if (settings.muteNotifications) {
-      console.log('Notifications are muted');
+      const currentlyLiveIds = Object.keys(liveMap).filter((id) => liveMap[id] && liveMap[id].channel);
+      const newIndex = {};
+      currentlyLiveIds.forEach((l) => (newIndex[l] = true));
+      const { [STORAGE.lastNotifiedAt]: lastNotifiedAt } = await this.read([STORAGE.lastNotifiedAt]);
+      await this.write({ [STORAGE.onlineIndex]: newIndex, [STORAGE.lastNotifiedAt]: lastNotifiedAt || {} });
       return;
     }
     
@@ -770,20 +852,20 @@ class StreamStateManager {
     const lastTimes = lastNotifiedAt || {};
     
     const currentlyLive = Object.keys(liveMap).filter(login => liveMap[login] && liveMap[login].channel);
-    console.log('Currently live users:', currentlyLive);
-    console.log('Previous live users:', Object.keys(previous));
-    console.log('Auto-follow enabled:', settings.autoFollow);
-    console.log('Notification settings:', notificationSettings);
+    debugLog('Currently live users:', currentlyLive);
+    debugLog('Previous live users:', Object.keys(previous));
+    debugLog('Auto-follow enabled:', settings.autoFollow);
+    debugLog('Notification settings:', notificationSettings);
     
     const trackedChannels = new Set([
       ...(channels || []),
       ...Object.keys(notificationSettings)
     ]);
-    console.log('Tracked channels:', Array.from(trackedChannels));
+    debugLog('Tracked channels:', Array.from(trackedChannels));
     
     for (const login of currentlyLive) {
       if (!trackedChannels.has(login)) {
-        console.log(`Skipping ${login} - not in tracked channels`);
+        debugLog(`Skipping ${login} - not in tracked channels`);
         continue;
       }
       if (!previous[login]) {
@@ -792,25 +874,25 @@ class StreamStateManager {
         
         let shouldNotify = false;
         
-        console.log(`Checking notification for ${login}:`, {
+        debugLog(`Checking notification for ${login}:`, {
           notificationSettings: notificationSettings[login],
           allNotificationSettings: notificationSettings
         });
         
         if (notificationSettings[login] === true) {
           shouldNotify = true;
-          console.log(`Notification enabled for ${login} (explicitly enabled)`);
+          debugLog(`Notification enabled for ${login} (explicitly enabled)`);
         } else if (notificationSettings[login] === false) {
           shouldNotify = false;
-          console.log(`Notification disabled for ${login} (explicitly disabled)`);
+          debugLog(`Notification disabled for ${login} (explicitly disabled)`);
         } else {
           shouldNotify = false;
-          console.log(`Notification disabled for ${login} (default - no setting)`);
+          debugLog(`Notification disabled for ${login} (default - no setting)`);
         }
         
         if (Date.now() - last > 15 * 60 * 1000) {
           if (shouldNotify) {
-            console.log(`Sending notification for ${login}: ${s.channel.display_name}`);
+            debugLog(`Sending notification for ${login}: ${s.channel.display_name}`);
             chrome.notifications.create(`live_${login}_${Date.now()}`, {
               type: 'basic',
               iconUrl: 'icons/icon128.png',
@@ -820,10 +902,10 @@ class StreamStateManager {
             });
             lastTimes[login] = Date.now();
           } else {
-            console.log(`Skipping notification for ${login} (notification disabled)`);
+            debugLog(`Skipping notification for ${login} (notification disabled)`);
           }
         } else {
-          console.log(`Rate limited for ${login}, last notification: ${new Date(last).toLocaleString()}`);
+          debugLog(`Rate limited for ${login}, last notification: ${new Date(last).toLocaleString()}`);
         }
       }
     }
@@ -839,7 +921,7 @@ class StreamStateManager {
     const notificationSettings = settingsObj[STORAGE.notificationSettings] || {};
 
     if (settings.muteNotifications) {
-      console.log('Notifications are muted');
+      debugLog('Notifications are muted');
       return;
     }
 
@@ -875,7 +957,7 @@ class StreamStateManager {
 
         const last = lastTimes[id] || 0;
         if (Date.now() - last <= 15 * 60 * 1000) {
-          console.log(`Rate limited for ${id}, last notification: ${new Date(last).toLocaleString()}`);
+          debugLog(`Rate limited for ${id}, last notification: ${new Date(last).toLocaleString()}`);
           continue;
         }
 
@@ -899,7 +981,7 @@ class StreamStateManager {
 
       const last = lastTimes[id] || 0;
       if (Date.now() - last <= 15 * 60 * 1000) {
-        console.log(`Rate limited for ${id}, last notification: ${new Date(last).toLocaleString()}`);
+        debugLog(`Rate limited for ${id}, last notification: ${new Date(last).toLocaleString()}`);
         continue;
       }
 
@@ -924,16 +1006,16 @@ class StreamStateManager {
 const tracker = new StreamStateManager();
 
 async function handleVodRequest(msg, sendResponse) {
-  console.log('VOD request received:', msg);
+  debugLog('VOD request received:', msg);
   try {
     const accessToken = await tracker.ensureAccessToken({ interactive: false });
     if (!accessToken) {
       throw new Error('Not authorized');
     }
     
-    console.log('Getting VODs for username:', msg.username);
+    debugLog('Getting VODs for username:', msg.username);
     const { items, cursor } = await tracker.getChannelVods(msg.username, accessToken, msg.limit || 20, msg.after || null);
-    console.log('VODs retrieved successfully:', items.length, 'cursor:', cursor);
+    debugLog('VODs retrieved successfully:', items.length, 'cursor:', cursor);
     sendResponse({ ok: true, items, cursor });
   } catch (e) {
     console.error('Error getting VODs:', e);
@@ -941,13 +1023,19 @@ async function handleVodRequest(msg, sendResponse) {
   }
 }
 
+let kickTokenInFlight = null;
 async function getKickAppAccessToken() {
+  if (kickTokenInFlight) return kickTokenInFlight;
+  kickTokenInFlight = getKickAppAccessTokenOnce().finally(() => { kickTokenInFlight = null; });
+  return kickTokenInFlight;
+}
+async function getKickAppAccessTokenOnce() {
   const { [STORAGE.kickAppAccessToken]: accessToken, [STORAGE.kickAppTokenExpiry]: expiresAt } = await chrome.storage.local.get([
     STORAGE.kickAppAccessToken,
     STORAGE.kickAppTokenExpiry
   ]);
 
-  if (accessToken && expiresAt && Date.now() < expiresAt) {
+  if (accessToken && expiresAt && Date.now() < expiresAt - 60000) {
     return accessToken;
   }
 
@@ -957,7 +1045,7 @@ async function getKickAppAccessToken() {
     client_secret: KICK_CLIENT_SECRET
   });
 
-  const response = await fetch(KICK_OAUTH_TOKEN_BASE, {
+  const response = await fetchWithTimeout(KICK_OAUTH_TOKEN_BASE, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -972,7 +1060,7 @@ async function getKickAppAccessToken() {
   }
 
   const json = await response.json();
-  const newExpiresAt = Date.now() + (Number(json.expires_in || 0) * 1000);
+  const newExpiresAt = Date.now() + (Math.max(300, Number(json.expires_in) || 3600) * 1000);
 
   await chrome.storage.local.set({
     [STORAGE.kickAppAccessToken]: json.access_token,
@@ -1007,7 +1095,7 @@ async function fetchKickPublicChannelInfo(slug) {
   const appToken = await getKickAppAccessToken();
   const apiUrl = `${KICK_PUBLIC_CHANNEL_API}${encodeURIComponent(slug)}`;
 
-  const response = await fetch(apiUrl, {
+  const response = await fetchWithTimeout(apiUrl, {
     headers: {
       Authorization: `Bearer ${appToken}`,
       Accept: 'application/json'
@@ -1107,41 +1195,54 @@ async function fetchKickStatuses(slugs, { concurrency = 8 } = {}) {
   return result;
 }
 
-async function performPollAndBroadcast() {
+let pollInFlight = null;
+let pollPending = false;
+function performPollAndBroadcast() {
+  if (pollInFlight) { pollPending = true; return pollInFlight; }
+  pollInFlight = (async () => {
+    try { await performPollOnce(); }
+    finally {
+      pollInFlight = null;
+      if (pollPending) { pollPending = false; performPollAndBroadcast(); }
+    }
+  })();
+  return pollInFlight;
+}
+async function performPollOnce() {
   const settingsObj = await tracker.read([STORAGE.settings]);
   const settings = settingsObj[STORAGE.settings] || {};
   
-  const pollInterval = Math.max(1, Number(settings.pollMinutes || 1));
+  const pollInterval = clampPollMinutes(settings.pollMinutes);
   await tracker.startCountdown(pollInterval);
   
   let channelsData = await tracker.getChannelsWithData();
   let channels = channelsData.map(c => typeof c === 'string' ? c : c.username);
-  console.log('Background poll: checking channels:', channels);
+  debugLog('Background poll: checking channels:', channels);
   
   if (settings.autoFollow) {
     try {
-      console.log('Starting auto-follow process...');
-      console.log('Current settings:', settings);
+      debugLog('Starting auto-follow process...');
+      debugLog('Current settings:', settings);
       
       const accessToken = await tracker.getAccessToken();
       if (!accessToken) {
-        console.log('No access token available, skipping auto-follow. User needs to authorize manually.');
+        debugLog('No access token available, skipping auto-follow. User needs to authorize manually.');
       } else {
-        console.log('Access token obtained, fetching followed channels...');
+        debugLog('Access token obtained, fetching followed channels...');
         
         const followedChannels = await tracker.getFollowedChannels(accessToken);
-        console.log('Followed channels:', followedChannels);
+        debugLog('Followed channels:', followedChannels);
         
         const followedUsernames = followedChannels.map(channel => channel.username);
         
         const allChannels = [...new Set([...channels, ...followedUsernames])];
-        console.log(`Auto-follow: Found ${followedChannels.length} followed channels, total: ${allChannels.length}`);
-        console.log('All channels after merge:', allChannels);
+        debugLog(`Auto-follow: Found ${followedChannels.length} followed channels, total: ${allChannels.length}`);
+        debugLog('All channels after merge:', allChannels);
         
         const newChannels = followedUsernames.filter(channel => !channels.includes(channel));
         const removedChannels = channels.filter(channel => !followedUsernames.includes(channel));
-        console.log('New channels to add:', newChannels);
-        console.log('Channels to remove (unfollowed):', removedChannels);
+        debugLog('New channels to add:', newChannels);
+        debugLog('Channels to remove (unfollowed):', removedChannels);
         
         if (newChannels.length > 0 || removedChannels.length > 0) {
           const existingChannelsData = await tracker.getChannelsWithData();
@@ -1154,14 +1255,14 @@ async function performPollAndBroadcast() {
           newChannels.forEach(channel => {
             if (updatedNotificationSettings[channel] === undefined) {
               updatedNotificationSettings[channel] = false;
-              console.log(`Setting default notification disabled for new channel: ${channel}`);
+              debugLog(`Setting default notification disabled for new channel: ${channel}`);
             }
           });
           
           removedChannels.forEach(channel => {
             if (updatedNotificationSettings[channel] !== undefined) {
               delete updatedNotificationSettings[channel];
-              console.log(`Removed notification settings for unfollowed channel: ${channel}`);
+              debugLog(`Removed notification settings for unfollowed channel: ${channel}`);
             }
           });
           
@@ -1171,9 +1272,9 @@ async function performPollAndBroadcast() {
           
           channelsData = followedChannels;
           channels = followedUsernames;
-          console.log(`Updated channels list: added ${newChannels.length} channels, removed ${removedChannels.length} channels`);
+          debugLog(`Updated channels list: added ${newChannels.length} channels, removed ${removedChannels.length} channels`);
         } else {
-          console.log('No changes in followed channels');
+          debugLog('No changes in followed channels');
         }
       }
     } catch (error) {
@@ -1181,7 +1282,7 @@ async function performPollAndBroadcast() {
       console.error('Error details:', error.message, error.stack);
     }
   } else {
-    console.log('Auto-follow is disabled');
+    debugLog('Auto-follow is disabled');
   }
   
   // Kick channels are stored separately from Twitch.
@@ -1213,51 +1314,43 @@ async function performPollAndBroadcast() {
   const kickChannelsForUI = kickChannelsAll;
   const kickChannelsForNotifications = kickChannelsAll;
 
+  const [twitchResult, kickResult] = await Promise.allSettled([
+    tracker.fetchStatuses(channels),
+    kickChannelsForUI.length > 0 ? fetchKickStatuses(kickChannelsForUI) : Promise.resolve({})
+  ]);
   let twitchLiveMap = {};
-  try {
-    twitchLiveMap = await tracker.fetchStatuses(channels);
-    console.log('Background poll: twitch live statuses:', twitchLiveMap);
-  } catch (e) {
-    console.error('poll_error', e?.message || e);
-    chrome.action.setBadgeText({ text: '!' });
-    chrome.action.setBadgeBackgroundColor({ color: '#ef4444' });
-    return;
+  if (twitchResult.status === 'fulfilled') {
+    twitchLiveMap = twitchResult.value;
+  } else {
+    console.error('poll_error', twitchResult.reason?.message || twitchResult.reason);
+    twitchLiveMap = null;
   }
-
   let kickLiveMapForUI = {};
-  try {
-    kickLiveMapForUI = kickChannelsForUI.length > 0 ? await fetchKickStatuses(kickChannelsForUI) : {};
-    console.log('Background poll: kick live statuses (UI):', kickLiveMapForUI);
-  } catch (e) {
-    console.error('kick_poll_error', e?.message || e);
+  if (kickResult.status === 'fulfilled') {
+    kickLiveMapForUI = kickResult.value;
+  } else {
+    console.error('kick_poll_error', kickResult.reason?.message || kickResult.reason);
   }
 
-  let kickLiveMapForNotifications = {};
-  try {
-    kickLiveMapForNotifications =
-      kickChannelsForNotifications.length > 0
-        ? await fetchKickStatuses(kickChannelsForNotifications)
-        : {};
-    console.log('Background poll: kick live statuses (notify):', kickLiveMapForNotifications);
-  } catch (e) {
-    console.error('kick_notify_poll_error', e?.message || e);
-  }
+  const kickLiveMapForNotifications = kickLiveMapForUI;
 
-  const liveMapCombinedForUI = { ...twitchLiveMap, ...kickLiveMapForUI };
-  const liveMapCombinedForNotifications = { ...twitchLiveMap, ...kickLiveMapForNotifications };
+  const liveMapCombinedForUI = { ...(twitchLiveMap || {}), ...kickLiveMapForUI };
+  const liveMapCombinedForNotifications = { ...(twitchLiveMap || {}), ...kickLiveMapForNotifications };
 
-  const onlineCount = countDedupedLiveOnline(twitchLiveMap, kickLiveMapForUI);
-  console.log('Background poll: combined online count:', onlineCount);
-  console.log('Total channels being checked (twitch + kick(UI)):', (channels || []).length + (kickChannelsForUI || []).length);
+  const onlineCount = countDedupedLiveOnline(twitchLiveMap || {}, kickLiveMapForUI);
+  debugLog('Background poll: combined online count:', onlineCount);
+  debugLog('Total channels being checked (twitch + kick(UI)):', (channels || []).length + (kickChannelsForUI || []).length);
   
   await tracker.updateBadge(onlineCount);
-  await tracker.notifyNewLivesCombined(liveMapCombinedForNotifications);
+  if (twitchLiveMap !== null || channels.length === 0) {
+    await tracker.notifyNewLivesCombined(liveMapCombinedForNotifications);
+  }
 
   const lastStreamTimes = await tracker.getLastStreamTimes();
   const twitchPayloadBase = (channelsData.length ? channelsData : channels.map((u) => ({ username: u })));
   const twitchPayload = twitchPayloadBase.map((channelData) => {
     const username = typeof channelData === 'string' ? channelData : channelData.username;
-    const liveData = twitchLiveMap[username] || { username };
+    const liveData = (twitchLiveMap && twitchLiveMap[username]) || { username };
     return {
       ...liveData,
       platform: 'twitch',
@@ -1288,14 +1381,14 @@ async function performPollAndBroadcast() {
 
   try {
     chrome.runtime.sendMessage({ type: 'streams:update', payload }).catch((error) => {
-      console.log('No popup open to receive message:', error.message);
+      debugLog('No popup open to receive message:', error.message);
     });
   } catch (error) {
-    console.log('Error sending message:', error.message);
+    debugLog('Error sending message:', error.message);
   }
 
   try {
-    await checkBackgroundAudioOffline(twitchLiveMap);
+    if (twitchLiveMap) await checkBackgroundAudioOffline(twitchLiveMap);
   } catch (e) {
     console.error('Background audio offline check failed:', e?.message || e);
   }
@@ -1306,15 +1399,15 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 
 chrome.runtime.onInstalled.addListener(async () => {
-  console.log('Extension installed, setting up background polling...');
+  debugLog('Extension installed, setting up background polling...');
   const settingsObj = await tracker.read([STORAGE.settings]);
   const settings = settingsObj[STORAGE.settings] || {};
-  const period = Math.max(1, Number(settings.pollMinutes || 1));
-  console.log('Poll period set to:', period, 'minutes');
+  const period = clampPollMinutes(settings.pollMinutes);
+  debugLog('Poll period set to:', period, 'minutes');
   
   await chrome.alarms.clear('tsn_poll_v1');
   chrome.alarms.create('tsn_poll_v1', { periodInMinutes: period });
-  console.log('Created polling alarm with period:', period, 'minutes');
+  debugLog('Created polling alarm with period:', period, 'minutes');
   
   await tracker.startCountdown(period);
 
@@ -1323,62 +1416,56 @@ chrome.runtime.onInstalled.addListener(async () => {
   const kickChannels = Array.isArray(kickData[STORAGE.kickChannels]) ? kickData[STORAGE.kickChannels] : [];
 
   if ((twitchChannels && twitchChannels.length > 0) || (kickChannels && kickChannels.length > 0)) {
-    console.log('Performing immediate poll with channels:', { twitch: twitchChannels, kick: kickChannels });
+    debugLog('Performing immediate poll with channels:', { twitch: twitchChannels, kick: kickChannels });
     setTimeout(() => {
       performPollAndBroadcast();
     }, 1000);
   } else {
-    console.log('No channels configured, clearing badge');
+    debugLog('No channels configured, clearing badge');
     await tracker.updateBadge(0);
   }
 });
 
 chrome.runtime.onStartup.addListener(async () => {
-  console.log('Extension startup, setting up background polling...');
+  debugLog('Extension startup, setting up background polling...');
   const settingsObj = await tracker.read([STORAGE.settings]);
   const settings = settingsObj[STORAGE.settings] || {};
-  const period = Math.max(1, Number(settings.pollMinutes || 1));
-  console.log('Startup poll period set to:', period, 'minutes');
+  const period = clampPollMinutes(settings.pollMinutes);
+  debugLog('Startup poll period set to:', period, 'minutes');
   
   await chrome.alarms.clear('tsn_poll_v1');
   chrome.alarms.create('tsn_poll_v1', { periodInMinutes: period });
-  console.log('Created startup polling alarm with period:', period, 'minutes');
+  debugLog('Created startup polling alarm with period:', period, 'minutes');
   
   await tracker.startCountdown(period);
 
   const twitchChannels = await tracker.getChannels();
   const kickData = await chrome.storage.local.get([STORAGE.kickChannels]);
   const kickChannels = Array.isArray(kickData[STORAGE.kickChannels]) ? kickData[STORAGE.kickChannels] : [];
-  console.log('Startup: channels found:', { twitch: twitchChannels, kick: kickChannels });
+  debugLog('Startup: channels found:', { twitch: twitchChannels, kick: kickChannels });
   
   setTimeout(() => {
-    console.log('Performing immediate startup poll...');
+    debugLog('Performing immediate startup poll...');
     performPollAndBroadcast();
   }, 1000);
 });
 
 chrome.notifications.onClicked.addListener((notificationId) => {
-  console.log('Notification clicked:', notificationId);
+  debugLog('Notification clicked:', notificationId);
 
   let url = null;
 
+  const stripTs = (v) => v.replace(/_\d+$/, '');
   if (notificationId.startsWith('kick_live_') || notificationId.startsWith('kick_immediate_')) {
-    const parts = notificationId.split('_');
-    // kick_live_<slug>_<timestamp> => parts[2] = slug
-    if (parts.length >= 3) {
-      const slug = parts[2];
-      url = `https://kick.com/${slug}`;
-    }
+    const slug = stripTs(notificationId.replace(/^kick_(live|immediate)_/, ''));
+    if (slug) url = `https://kick.com/${encodeURIComponent(slug)}`;
   } else if (notificationId.startsWith('live_') || notificationId.startsWith('immediate_')) {
-    const parts = notificationId.split('_');
-    if (parts.length >= 2) {
-      const channelName = parts[1];
-      url = `https://www.twitch.tv/${channelName}`;
-    }
+    const channelName = stripTs(notificationId.replace(/^(live|immediate)_/, ''));
+    if (channelName) url = `https://www.twitch.tv/${encodeURIComponent(channelName)}`;
   }
 
   if (url) {
-    console.log('Opening notification URL:', url);
+    debugLog('Opening notification URL:', url);
     chrome.tabs.create({ url });
   }
 });
@@ -1391,36 +1478,33 @@ async function applySettingsImport(importData) {
     throw new Error(tsnI18n('driveImportMissingVersion'));
   }
 
-  const importPromises = [];
-
-  if (importData.settings) {
-    importPromises.push(tracker.write({ [STORAGE.settings]: importData.settings }));
+  const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  const cleanChannels = (v) => Array.isArray(v)
+    ? v.map((c) => {
+        const username = normalizeChannelName(c);
+        if (!username) return null;
+        return (c && typeof c === 'object')
+          ? { username, followedAt: c.followedAt || null, displayName: String(c.displayName || username).slice(0, 100) }
+          : username;
+      }).filter(Boolean).slice(0, 5000)
+    : null;
+  const writes = {};
+  if (isPlainObject(importData.settings)) {
+    writes[STORAGE.settings] = { ...importData.settings, pollMinutes: clampPollMinutes(importData.settings.pollMinutes) };
   }
-  if (importData.channels) {
-    importPromises.push(tracker.write({ [STORAGE.channels]: importData.channels }));
-  }
-  if (importData.kickChannels) {
-    importPromises.push(tracker.write({ [STORAGE.kickChannels]: importData.kickChannels }));
-  }
-  if (importData.notificationSettings) {
-    importPromises.push(tracker.write({ [STORAGE.notificationSettings]: importData.notificationSettings }));
-  }
-  if (importData.followDates) {
-    importPromises.push(tracker.write({ [STORAGE.followDates]: importData.followDates }));
-  }
-  if (importData.tsn_favorites) {
-    importPromises.push(chrome.storage.local.set({ tsn_favorites: importData.tsn_favorites }));
-  }
-  if (importData.chatTranslationSettings) {
-    importPromises.push(
-      chrome.storage.local.set({ chatTranslationSettings: importData.chatTranslationSettings })
-    );
-  }
-
-  await Promise.all(importPromises);
+  const cleanTwitch = cleanChannels(importData.channels);
+  if (cleanTwitch) writes[STORAGE.channels] = cleanTwitch;
+  const cleanKick = cleanChannels(importData.kickChannels);
+  if (cleanKick) writes[STORAGE.kickChannels] = cleanKick.map(normalizeChannelName).filter(Boolean);
+  if (isPlainObject(importData.notificationSettings)) writes[STORAGE.notificationSettings] = importData.notificationSettings;
+  if (isPlainObject(importData.followDates)) writes[STORAGE.followDates] = importData.followDates;
+  if (importData.tsn_favorites && typeof importData.tsn_favorites === 'object') writes.tsn_favorites = normalizeFavorites(importData.tsn_favorites);
+  if (isPlainObject(importData.chatTranslationSettings)) writes.chatTranslationSettings = importData.chatTranslationSettings;
+  if (Object.keys(writes).length === 0) throw new Error(tsnI18n('driveImportInvalidFormat'));
+  await tracker.write(writes);
 
   const settings = importData.settings || {};
-  const period = Math.max(1, Number(settings.pollMinutes || 1));
+  const period = clampPollMinutes(settings.pollMinutes);
   await chrome.alarms.clear('tsn_poll_v1');
   chrome.alarms.create('tsn_poll_v1', { periodInMinutes: period });
   await tracker.startCountdown(period);
@@ -1454,16 +1538,8 @@ async function fetchChannelChattersCount(channel) {
     'Content-Type': 'application/json'
   };
 
-  try {
-    const tokenData = await tracker.read([STORAGE.accessToken, STORAGE.tokenExpiry]);
-    const token = tokenData[STORAGE.accessToken];
-    const expiry = tokenData[STORAGE.tokenExpiry];
-    if (token && expiry && Date.now() < expiry) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-  } catch (_) {}
 
-  const response = await fetch('https://gql.twitch.tv/gql', {
+  const response = await fetchWithTimeout('https://gql.twitch.tv/gql', {
     method: 'POST',
     headers,
     body: JSON.stringify({
@@ -1523,7 +1599,7 @@ async function buildSettingsExportPayload() {
     kickChannels: allData[STORAGE.kickChannels] || [],
     notificationSettings: allData[STORAGE.notificationSettings] || {},
     followDates: allData[STORAGE.followDates] || {},
-    tsn_favorites: localData.tsn_favorites || {},
+    tsn_favorites: normalizeFavorites(localData.tsn_favorites),
     chatTranslationSettings: localData.chatTranslationSettings || {}
   };
 }
@@ -1691,7 +1767,7 @@ async function getStreamPlaybackAccessToken(login, accessToken) {
     }
   };
 
-  let response = await fetch('https://gql.twitch.tv/gql', {
+  let response = await fetchWithTimeout('https://gql.twitch.tv/gql', {
     method: 'POST',
     headers,
     body: JSON.stringify(persistedBody)
@@ -1706,7 +1782,7 @@ async function getStreamPlaybackAccessToken(login, accessToken) {
     json.errors.some((e) => String(e?.message || '').includes('PersistedQueryNotFound'));
 
   if (needsFallback) {
-    response = await fetch('https://gql.twitch.tv/gql', {
+    response = await fetchWithTimeout('https://gql.twitch.tv/gql', {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -1726,7 +1802,7 @@ async function getStreamPlaybackAccessToken(login, accessToken) {
   }
 
   if (needsFallback) {
-    response = await fetch('https://gql.twitch.tv/gql', {
+    response = await fetchWithTimeout('https://gql.twitch.tv/gql', {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -1791,7 +1867,7 @@ function parseAudioOnlyUrlFromMaster(masterText, masterUrl) {
 
 async function resolveAudioOnlyPlaylistUrl(masterUrl, login, tokenValue, signature) {
   const fetchMaster = async (url) => {
-    const response = await fetch(url, {
+    const response = await fetchWithTimeout(url, {
       headers: {
         'Referer': 'https://player.twitch.tv/',
         'Origin': 'https://player.twitch.tv'
@@ -1919,8 +1995,14 @@ async function checkBackgroundAudioOffline(twitchLiveMap) {
   }
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+const CONTENT_SCRIPT_ALLOWED = new Set(['chatters:count', 'streams:list', 'audio:status']);
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.target === OFFSCREEN_TARGET) return;
+  const fromExtensionPage = typeof sender?.url === 'string' && sender.url.startsWith(`chrome-extension://${chrome.runtime.id}/`);
+  if (!fromExtensionPage && !CONTENT_SCRIPT_ALLOWED.has(msg?.type)) {
+    sendResponse({ error: 'Forbidden' });
+    return false;
+  }
 
   if (msg?.type === 'audio:start') {
     const login = String(msg.username || '').toLowerCase();
@@ -1944,7 +2026,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         let payload = cached[STORAGE.cachedStreams] || [];
         const cachedAt = cached[STORAGE.cachedAt] || 0;
         const settings = cached[STORAGE.settings] || {};
-        const maxAgeMs = Math.max(1, Number(settings.pollMinutes || 1)) * 60 * 1000;
+        const maxAgeMs = settings.autoFollow ? 20000 : clampPollMinutes(settings.pollMinutes) * 60 * 1000;
         const isStale = Date.now() - cachedAt > maxAgeMs;
 
         let storedChannels = await tracker.getChannels();
@@ -2018,7 +2100,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 const batch = missingNameLogins.slice(i, i + batchSize);
                 const url = new URL(`${TWITCH_API_BASE}/users`);
                 batch.forEach(login => url.searchParams.append('login', login));
-                const resp = await fetch(url.toString(), {
+                const resp = await fetchWithTimeout(url.toString(), {
                   headers: { 'Authorization': `Bearer ${token}`, 'Client-Id': TWITCH_CLIENT_ID }
                 });
                 if (resp.ok) {
@@ -2035,7 +2117,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             }
             await tracker.write({ [STORAGE.cachedStreams]: payload, [STORAGE.cachedAt]: Date.now() });
           } catch (e) {
-            console.log('Enrich followed data failed:', e?.message || e);
+            debugLog('Enrich followed data failed:', e?.message || e);
           }
         }
 
@@ -2106,7 +2188,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         }
         
         if (token && expiry && (expiry - Date.now()) < (7 * 24 * 60 * 60 * 1000)) {
-          console.log('Token will expire soon, but still valid for now');
+          debugLog('Token will expire soon, but still valid for now');
         }
         
         sendResponse({
@@ -2116,7 +2198,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           needsManualLogin: !authorized && blockedUntil > Date.now()
         });
       } catch (e) {
-        console.log('Auth check error:', e);
+        debugLog('Auth check error:', e);
         sendResponse({ authorized: false });
       }
       return;
@@ -2137,10 +2219,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
     if (msg?.type === 'notification:get') {
       try {
-        console.log('Getting notification settings...');
+        debugLog('Getting notification settings...');
         const data = await tracker.read([STORAGE.notificationSettings]);
         const notificationSettings = data[STORAGE.notificationSettings] || {};
-        console.log('Current notification settings:', notificationSettings);
+        debugLog('Current notification settings:', notificationSettings);
         sendResponse({ settings: notificationSettings });
       } catch (e) {
         console.error('Error getting notification settings:', e);
@@ -2150,16 +2232,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
     if (msg?.type === 'notification:save') {
       try {
-        console.log('Saving notification setting:', msg);
+        debugLog('Saving notification setting:', msg);
         
         if (msg.settings) {
-          console.log('Saving full notification settings:', msg.settings);
+          debugLog('Saving full notification settings:', msg.settings);
           await tracker.write({ [STORAGE.notificationSettings]: msg.settings });
         } else if (msg.channelId !== undefined) {
           const data = await tracker.read([STORAGE.notificationSettings]);
           const notificationSettings = data[STORAGE.notificationSettings] || {};
           notificationSettings[msg.channelId] = msg.enabled;
-          console.log('Updated notification settings:', notificationSettings);
+          debugLog('Updated notification settings:', notificationSettings);
           await tracker.write({ [STORAGE.notificationSettings]: notificationSettings });
         }
         sendResponse({ ok: true });
@@ -2171,13 +2253,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
     if (msg?.type === 'notification:checkChannel') {
       try {
-        console.log('Checking channel status for immediate notification:', msg.channelId);
+        debugLog('Checking channel status for immediate notification:', msg.channelId);
         
         const settingsObj = await tracker.read([STORAGE.settings]);
         const settings = settingsObj[STORAGE.settings] || {};
         
         if (settings.muteNotifications) {
-          console.log('Notifications are globally muted, skipping immediate notification');
+          debugLog('Notifications are globally muted, skipping immediate notification');
           sendResponse({ isLive: false, muted: true });
           return;
         }
@@ -2230,7 +2312,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         
         if (isLive) {
           const stream = liveMap[channelId];
-          console.log(`Sending immediate notification for ${channelId}: ${stream.channel.display_name}`);
+          debugLog(`Sending immediate notification for ${channelId}: ${stream.channel.display_name}`);
           
           chrome.notifications.create(`immediate_${channelId}_${Date.now()}`, {
             type: 'basic',
@@ -2454,7 +2536,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         actuallyNewChannels.forEach(channel => {
           if (updatedNotificationSettings[channel.toLowerCase()] === undefined) {
             updatedNotificationSettings[channel.toLowerCase()] = true;
-            console.log(`Setting default notification enabled for manually added channel: ${channel}`);
+            debugLog(`Setting default notification enabled for manually added channel: ${channel}`);
           }
         });
         
@@ -2492,7 +2574,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         actuallyNewChannels.forEach(channel => {
           if (updatedNotificationSettings[channel.toLowerCase()] === undefined) {
             updatedNotificationSettings[channel.toLowerCase()] = true;
-            console.log(`Setting default notification enabled for saved channel: ${channel}`);
+            debugLog(`Setting default notification enabled for saved channel: ${channel}`);
           }
         });
         
@@ -2523,7 +2605,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         actuallyNewChannels.forEach(channel => {
           if (updatedNotificationSettings[channel.toLowerCase()] === undefined) {
             updatedNotificationSettings[channel.toLowerCase()] = true;
-            console.log(`Setting default notification enabled for saved channel: ${channel}`);
+            debugLog(`Setting default notification enabled for saved channel: ${channel}`);
           }
         });
         
@@ -2565,7 +2647,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         await tracker.write({ [STORAGE.cachedStreams]: filtered, [STORAGE.cachedAt]: Date.now() });
         try { chrome.runtime.sendMessage({ type: 'streams:update', payload: filtered }); } catch (_) {}
       } catch (e) {
-        console.log('Cache update after remove failed:', e?.message || e);
+        debugLog('Cache update after remove failed:', e?.message || e);
       }
       return;
     }
@@ -2624,27 +2706,27 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
     if (msg?.type === 'test:autoFollow') {
       try {
-        console.log('Testing auto-follow functionality...');
+        debugLog('Testing auto-follow functionality...');
         const accessToken = await tracker.ensureAccessToken({ interactive: true, source: 'manual' });
         if (!accessToken) {
           throw new Error('No access token available. Please authorize first.');
         }
-        console.log('Access token obtained for test, fetching followed channels...');
+        debugLog('Access token obtained for test, fetching followed channels...');
         
         const followedChannels = await tracker.getFollowedChannels(accessToken, { fallbackOnNetworkError: false });
-        console.log('Test - Followed channels:', followedChannels);
+        debugLog('Test - Followed channels:', followedChannels);
         
         const followedUsernames = followedChannels.map(channel => channel.username);
         
         const currentChannels = await tracker.getChannels();
-        console.log('Test - Current channels:', currentChannels);
+        debugLog('Test - Current channels:', currentChannels);
         
         const newChannels = followedUsernames.filter(channel => !currentChannels.includes(channel));
         const removedChannels = currentChannels.filter(channel => !followedUsernames.includes(channel));
         
-        console.log('Test - Followed channels:', followedChannels);
-        console.log('Test - New channels to add:', newChannels);
-        console.log('Test - Channels to remove (unfollowed):', removedChannels);
+        debugLog('Test - Followed channels:', followedChannels);
+        debugLog('Test - New channels to add:', newChannels);
+        debugLog('Test - Channels to remove (unfollowed):', removedChannels);
         
         if (newChannels.length > 0 || removedChannels.length > 0) {
           const notificationData = await tracker.read([STORAGE.notificationSettings]);
@@ -2654,14 +2736,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           newChannels.forEach(channel => {
             if (updatedNotificationSettings[channel] === undefined) {
               updatedNotificationSettings[channel] = false;
-              console.log(`Test - Setting default notification disabled for new channel: ${channel}`);
+              debugLog(`Test - Setting default notification disabled for new channel: ${channel}`);
             }
           });
           
           removedChannels.forEach(channel => {
             if (updatedNotificationSettings[channel] !== undefined) {
               delete updatedNotificationSettings[channel];
-              console.log(`Test - Removed notification settings for unfollowed channel: ${channel}`);
+              debugLog(`Test - Removed notification settings for unfollowed channel: ${channel}`);
             }
           });
           
@@ -2688,7 +2770,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           throw new Error('Not authorized');
         }
         
-        const userResponse = await fetch(`${TWITCH_API_BASE}/users`, {
+        const userResponse = await fetchWithTimeout(`${TWITCH_API_BASE}/users`, {
           headers: {
             'Authorization': `Bearer ${accessToken}`,
             'Client-Id': TWITCH_CLIENT_ID
@@ -2742,7 +2824,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           const batch = logins.slice(i, i + batchSize);
           const url = new URL(`${TWITCH_API_BASE}/users`);
           batch.forEach(login => url.searchParams.append('login', String(login).toLowerCase()));
-          const resp = await fetch(url.toString(), {
+          const resp = await fetchWithTimeout(url.toString(), {
             headers: {
               'Authorization': `Bearer ${accessToken}`,
               'Client-Id': TWITCH_CLIENT_ID

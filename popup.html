@@ -158,6 +158,68 @@
         z-index: 15;
       }
 
+
+      #belowSearchBar {
+        position: fixed;
+        bottom: 81px;
+        left: 0;
+        right: 0;
+        z-index: 24;
+        background: var(--bg-secondary);
+        padding: 6px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        border-top: 1px solid var(--border-light);
+      }
+      #belowSearchBar[hidden] { display: none; }
+      body[data-active-tab="settings"] #belowSearchBar { display: none !important; }
+      #globalAudioBar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        color: var(--text-primary);
+      }
+      #globalAudioBar[hidden] { display: none; }
+      #globalAudioLabel {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-weight: 600;
+      }
+      .global-audio-volume-wrap {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 0;
+        opacity: 0;
+        visibility: hidden;
+        overflow: hidden;
+        transition: max-width 0.2s ease, opacity 0.2s ease, visibility 0.2s;
+      }
+      #globalAudioBar:hover .global-audio-volume-wrap,
+      #globalAudioBar:focus-within .global-audio-volume-wrap {
+        max-width: 160px;
+        opacity: 1;
+        visibility: visible;
+      }
+      #globalAudioVolume { flex: 0 1 110px; min-width: 60px; accent-color: var(--primary); }
+      #globalAudioVolumeLabel { flex: 0 0 36px; text-align: right; color: var(--text-muted); font-size: 12px; }
+      #globalAudioStop {
+        flex: 0 0 auto;
+        padding: 4px 10px;
+        border: 1px solid var(--border-medium);
+        border-radius: var(--radius-sm);
+        background: var(--bg-secondary);
+        color: var(--text-primary);
+        font-size: 12px;
+        cursor: pointer;
+      }
+      #globalAudioStop:hover { background: var(--bg-tertiary); }
+
       .search-container {
         padding: 8px 16px;
         border-bottom: 1px solid var(--border-light);
@@ -2363,6 +2425,16 @@
       <button class="tab-btn" id="settingsTab" data-i18n="settingsTab">Settings</button>
     </div>
 
+        <div id="belowSearchBar" hidden>
+          <div id="globalAudioBar" hidden>
+            <span id="globalAudioLabel"></span>
+            <span class="global-audio-volume-wrap">
+              <input type="range" id="globalAudioVolume" min="0" max="100" value="100" aria-label="Volume">
+              <span id="globalAudioVolumeLabel" aria-hidden="true">100%</span>
+            </span>
+            <button type="button" id="globalAudioStop"></button>
+          </div>
+        </div>
     <div class="content">
       <div class="tab-content active" id="streamsContent">
         <div class="search-container" id="streamsSearchContainer">

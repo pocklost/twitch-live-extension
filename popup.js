@@ -1,3 +1,24 @@
+const TSN_DEBUG = false;
+const debugLog = (...args) => { if (TSN_DEBUG) debugLog(...args); };
+function escapeHtml(value) {
+  return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function safeHttpsUrl(value) {
+  try { const u = new URL(String(value || '')); return u.protocol === 'https:' ? u.href : ''; } catch (_) { return ''; }
+}
+function addListenerOnce(el, type, handler, key) {
+  if (!el) return;
+  if (!key) {
+    const src = handler.toString();
+    let hash = 0;
+    for (let i = 0; i < src.length; i++) hash = ((hash << 5) - hash + src.charCodeAt(i)) | 0;
+    key = `${type}_${hash}`;
+  }
+  const flag = `tsnBound_${String(key).replace(/[^a-zA-Z0-9_]/g, '_')}`;
+  if (el.dataset[flag]) return;
+  el.dataset[flag] = '1';
+  el.addEventListener(type, handler);
+}
 let viewerCountSettings = { useKDisplay: false };
 let chatTranslationSettings = { enabled: false, provider: 'microsoft', language: 'zh-tw', customPrefix: '' };
 let sharedChatSourceEnabledState = false;
@@ -91,8 +112,11 @@ function setStreamAudioLoading(login, loading) {
   clearStreamAudioLoadingUI();
   if (!loading) {
     currentAudioLoading = null;
+    if (!currentAudioState?.playing) updateGlobalAudioBar(null);
     return;
   }
+  bindGlobalAudioBar();
+  updateGlobalAudioBar(null, String(login || '').toLowerCase());
 
   const channel = String(login || '').toLowerCase();
   currentAudioLoading = channel;
@@ -207,7 +231,118 @@ function createStreamAudioBar(state) {
   return bar;
 }
 
+
+let belowBarObserver = null;
+function fitListsAboveAudioBar() {
+  const bar = document.getElementById('belowSearchBar');
+  if (!bar || bar.hidden || bar.style.display === 'none') return;
+  const barTop = bar.getBoundingClientRect().top;
+  const list = document.querySelector('#streamsContent .stream-list');
+  if (list) {
+    const top = list.getBoundingClientRect().top;
+    list.style.height = `${Math.max(0, Math.floor(barTop - top))}px`;
+  }
+  const channels = document.querySelector('#channelsContent .channels-container');
+  if (channels) {
+    const top = channels.getBoundingClientRect().top;
+    channels.style.height = `${Math.max(0, Math.floor(barTop - top))}px`;
+    channels.style.paddingBottom = '16px';
+  }
+}
+function updateBelowSearchLayout() {
+  const bar = document.getElementById('belowSearchBar');
+  const audio = document.getElementById('globalAudioBar');
+  if (!bar) return;
+  const inSettings =
+    document.body.dataset.activeTab === 'settings' ||
+    document.getElementById('settingsContent')?.classList.contains('active') ||
+    document.getElementById('settingsTab')?.classList.contains('active');
+  const visible = !inSettings && audio && !audio.hidden;
+  bar.hidden = !visible;
+  bar.style.display = visible ? '' : 'none';
+  const list = document.querySelector('#streamsContent .stream-list');
+  const channels = document.querySelector('#channelsContent .channels-container');
+  if (!visible) {
+    if (list) list.style.height = '';
+    if (channels) { channels.style.height = ''; channels.style.paddingBottom = '100px'; }
+    return;
+  }
+  if (!belowBarObserver && typeof ResizeObserver !== 'undefined') {
+    belowBarObserver = new ResizeObserver(() => fitListsAboveAudioBar());
+    belowBarObserver.observe(bar);
+    window.addEventListener('resize', fitListsAboveAudioBar);
+    if (document.fonts?.ready) document.fonts.ready.then(() => fitListsAboveAudioBar());
+  }
+  fitListsAboveAudioBar();
+  requestAnimationFrame(fitListsAboveAudioBar);
+  setTimeout(fitListsAboveAudioBar, 300);
+}
+
+function updateGlobalAudioBar(state, loadingLogin = null) {
+  const bar = document.getElementById('globalAudioBar');
+  if (!bar) return;
+  const label = document.getElementById('globalAudioLabel');
+  const volumeEl = document.getElementById('globalAudioVolume');
+  const volumeLabel = document.getElementById('globalAudioVolumeLabel');
+  const stopBtn = document.getElementById('globalAudioStop');
+  if (stopBtn && !stopBtn.textContent) {
+    stopBtn.textContent = chrome.i18n.getMessage('backgroundAudioStop') || 'Stop';
+  }
+  if (state?.playing) {
+    const name = state.displayName || state.username || '';
+    if (label) label.textContent = chrome.i18n.getMessage('backgroundAudioPlaying', [name]) || name;
+    const vol = typeof state.volume === 'number' ? Math.round(state.volume * 100) : 100;
+    if (volumeEl && document.activeElement !== volumeEl) volumeEl.value = String(vol);
+    if (volumeLabel) volumeLabel.textContent = `${vol}%`;
+    if (volumeEl) volumeEl.disabled = false;
+    bar.hidden = false;
+  } else if (loadingLogin) {
+    if (label) label.textContent = `${chrome.i18n.getMessage('backgroundAudioLoading') || '...'} ${loadingLogin}`;
+    if (volumeEl) volumeEl.disabled = true;
+    bar.hidden = false;
+  } else {
+    bar.hidden = true;
+  }
+  updateBelowSearchLayout();
+}
+
+function bindGlobalAudioBar() {
+  const volumeEl = document.getElementById('globalAudioVolume');
+  const volumeLabel = document.getElementById('globalAudioVolumeLabel');
+  const stopBtn = document.getElementById('globalAudioStop');
+  if (volumeEl && !volumeEl.dataset.tsnBound) {
+    volumeEl.dataset.tsnBound = '1';
+    volumeEl.addEventListener('input', () => {
+      const vol = Number(volumeEl.value);
+      if (volumeLabel) volumeLabel.textContent = `${vol}%`;
+      if (currentAudioState) currentAudioState = { ...currentAudioState, volume: vol / 100 };
+      syncStreamAudioBar(currentAudioState);
+      chrome.runtime.sendMessage({ type: 'audio:volume', volume: vol / 100 }, () => {
+        void chrome.runtime.lastError;
+      });
+    });
+  }
+  if (stopBtn && !stopBtn.dataset.tsnBound) {
+    stopBtn.dataset.tsnBound = '1';
+    stopBtn.addEventListener('click', () => {
+      chrome.runtime.sendMessage({ type: 'audio:stop' }, (response) => {
+        if (chrome.runtime.lastError) {
+          showStatus(`❌ ${chrome.runtime.lastError.message}`, 'error');
+          return;
+        }
+        if (response?.ok) {
+          setStreamAudioLoading(null, false);
+          updateAudioBar(null);
+          showStatus(chrome.i18n.getMessage('backgroundAudioStopped'), 'success');
+        }
+      });
+    });
+  }
+}
+
 function updateAudioBar(state) {
+  bindGlobalAudioBar();
+  updateGlobalAudioBar(state, state?.playing ? null : currentAudioLoading);
   if (isVolumeInteracting && state?.playing) {
     currentAudioState = state;
     syncStreamAudioBar(state);
@@ -379,6 +514,9 @@ function initAudioBarControls() {
 }
 
 function switchTab(tabName) {
+  document.body.dataset.activeTab = tabName;
+  const belowBar = document.getElementById('belowSearchBar');
+  if (belowBar) belowBar.style.display = tabName === 'settings' ? 'none' : '';
   document.querySelectorAll('.tab-content').forEach(content => {
     content.classList.remove('active');
   });
@@ -390,6 +528,7 @@ function switchTab(tabName) {
   document.getElementById(tabName + 'Content').classList.add('active');
   
   document.getElementById(tabName + 'Tab').classList.add('active');
+  updateBelowSearchLayout();
   
   if (tabName === 'settings') {
   const manualChannelSection = document.getElementById('manualChannelSection');
@@ -610,7 +749,7 @@ function renderKickNotificationToggles(channels, notificationSettings) {
 function loadKickChannels() {
   chrome.runtime.sendMessage({ type: 'kick:channels:list' }, (response) => {
     if (chrome.runtime.lastError) {
-      console.log('Error loading kick channels:', chrome.runtime.lastError.message);
+      debugLog('Error loading kick channels:', chrome.runtime.lastError.message);
       return;
     }
     const channels = response?.channels || [];
@@ -618,7 +757,7 @@ function loadKickChannels() {
 
     chrome.runtime.sendMessage({ type: 'notification:get' }, (notificationResponse) => {
       if (chrome.runtime.lastError) {
-        console.log('Error loading notification settings:', chrome.runtime.lastError.message);
+        debugLog('Error loading notification settings:', chrome.runtime.lastError.message);
         return;
       }
       const notificationSettings = notificationResponse?.settings || {};
@@ -630,7 +769,7 @@ function loadKickChannels() {
 function loadChannels() {
   chrome.runtime.sendMessage({ type: 'streams:list' }, (response) => {
     if (chrome.runtime.lastError) {
-      console.log('Error loading channels:', chrome.runtime.lastError.message);
+      debugLog('Error loading channels:', chrome.runtime.lastError.message);
       return;
     }
     if (response?.payload) {
@@ -646,7 +785,7 @@ function loadChannels() {
 function loadSettings() {
   chrome.runtime.sendMessage({ type: 'settings:get' }, (res) => {
     if (chrome.runtime.lastError) {
-      console.log('Error loading settings:', chrome.runtime.lastError.message);
+      debugLog('Error loading settings:', chrome.runtime.lastError.message);
       return;
     }
     const s = res?.settings || {};
@@ -690,11 +829,11 @@ function loadSettings() {
     if (chattersCountEnabledEl) {
       const chattersDefault = (s.chattersCountEnabled !== false);
       chattersCountEnabledEl.checked = chattersDefault;
-      chattersCountEnabledEl.addEventListener('change', saveSettings);
+      addListenerOnce(chattersCountEnabledEl, 'change', saveSettings, 'chatters');
     }
     if (sharedChatSourceEnabledEl) {
       sharedChatSourceEnabledEl.checked = s.sharedChatSourceEnabled === true;
-      sharedChatSourceEnabledEl.addEventListener('change', saveSharedChatSourceSetting);
+      addListenerOnce(sharedChatSourceEnabledEl, 'change', saveSharedChatSourceSetting, 'sharedChat');
     }
     sharedChatSourceEnabledState = s.sharedChatSourceEnabled === true;
     
@@ -778,7 +917,7 @@ function updateManualChannelVisibility(autoFollowEnabled) {
   
   chrome.runtime.sendMessage({ type: 'auth:check' }, (response) => {
     if (chrome.runtime.lastError) {
-      console.log('Error checking auth status in updateManualChannelVisibility:', chrome.runtime.lastError.message);
+      debugLog('Error checking auth status in updateManualChannelVisibility:', chrome.runtime.lastError.message);
       return;
     }
     
@@ -870,7 +1009,7 @@ function updateAuthStatus(isAuthorized, authInfo = null) {
 function checkAuthStatus() {
   chrome.runtime.sendMessage({ type: 'auth:check' }, (response) => {
     if (chrome.runtime.lastError) {
-      console.log('Error checking auth status:', chrome.runtime.lastError.message);
+      debugLog('Error checking auth status:', chrome.runtime.lastError.message);
       return;
     }
     updateAuthStatus(response?.authorized || false, response || {});
@@ -908,7 +1047,7 @@ function saveSettings() {
   const settings = {
     muteNotifications: muteNotificationsEl ? muteNotificationsEl.checked : false,
     hidePreviews: hidePreviewsEl ? hidePreviewsEl.checked : false,
-    pollMinutes: pollMinutesEl ? Number(pollMinutesEl.value || 1) : 1,
+    pollMinutes: pollMinutesEl ? Math.min(1440, Math.max(1, Math.round(Number(pollMinutesEl.value) || 1))) : 1,
     autoFollow: autoFollowEl ? autoFollowEl.checked : false,
     // Some UI sections may not be present in the current tab/accordion state.
     // In that case, preserve the last-known translation settings instead of overwriting.
@@ -936,12 +1075,12 @@ function saveSettings() {
   
   chrome.runtime.sendMessage({ type: 'settings:save', settings }, (response) => {
     if (chrome.runtime.lastError) {
-      console.log('Error saving settings:', chrome.runtime.lastError.message);
+      debugLog('Error saving settings:', chrome.runtime.lastError.message);
       return;
     }
     if (response?.ok) {
       sharedChatSourceEnabledState = settings.sharedChatSourceEnabled === true;
-      console.log(chrome.i18n.getMessage('settingsAutoSaved'));
+      debugLog(chrome.i18n.getMessage('settingsAutoSaved'));
       
       
       let formattedCustomPrefix = settings.customPrefix;
@@ -974,12 +1113,12 @@ function saveSettings() {
       });
       
       if (settings.autoFollow) {
-        console.log('Auto-follow enabled, triggering immediate fetch...');
+        debugLog('Auto-follow enabled, triggering immediate fetch...');
         chrome.runtime.sendMessage({ type: 'test:autoFollow' }, (fetchResponse) => {
           if (chrome.runtime.lastError) {
-            console.log('Error triggering auto-follow after settings save:', chrome.runtime.lastError.message);
+            debugLog('Error triggering auto-follow after settings save:', chrome.runtime.lastError.message);
           } else if (fetchResponse?.ok) {
-            console.log('Auto-follow triggered successfully after settings save');
+            debugLog('Auto-follow triggered successfully after settings save');
             loadChannels();
             
             const currentTab = document.querySelector('.tab-btn.active');
@@ -987,7 +1126,7 @@ function saveSettings() {
               renderChannelsList();
             }
           } else {
-            console.log('Auto-follow failed after settings save:', fetchResponse?.error);
+            debugLog('Auto-follow failed after settings save:', fetchResponse?.error);
           }
         });
       } else {
@@ -1013,7 +1152,7 @@ function saveSharedChatSourceSetting() {
 
   chrome.runtime.sendMessage({ type: 'settings:get' }, (res) => {
     if (chrome.runtime.lastError) {
-      console.log('Error loading settings for shared chat source:', chrome.runtime.lastError.message);
+      debugLog('Error loading settings for shared chat source:', chrome.runtime.lastError.message);
       return;
     }
 
@@ -1024,11 +1163,11 @@ function saveSharedChatSourceSetting() {
 
     chrome.runtime.sendMessage({ type: 'settings:save', settings: nextSettings }, (saveRes) => {
       if (chrome.runtime.lastError) {
-        console.log('Error saving shared chat source setting:', chrome.runtime.lastError.message);
+        debugLog('Error saving shared chat source setting:', chrome.runtime.lastError.message);
         return;
       }
       if (!saveRes?.ok) {
-        console.log('Failed to save shared chat source setting:', saveRes?.error);
+        debugLog('Failed to save shared chat source setting:', saveRes?.error);
       }
     });
   });
@@ -1273,8 +1412,7 @@ async function renderStreamList(streams, settings) {
       settingsStatus.className = 'status success';
     }
 
-    const existingOfflineSection = streamList.querySelector('.offline-section');
-    if (existingOfflineSection) existingOfflineSection.remove();
+    streamList.querySelectorAll('.stream-item, .offline-section').forEach((el) => el.remove());
     setupStreamTitleTooltips();
     return;
   }
@@ -1503,7 +1641,7 @@ function setupStreamTitleTooltips() {
   const streamList = document.getElementById('streamList');
 
   if (streamList) {
-    streamList.addEventListener('mouseover', (e) => {
+    addListenerOnce(streamList, 'mouseover', (e) => {
       const target = e.target.closest(hoverSelector);
       if (!target) return;
       
@@ -1518,13 +1656,13 @@ function setupStreamTitleTooltips() {
       positionUnifiedTooltip(e);
     });
 
-    streamList.addEventListener('mousemove', (e) => {
+    addListenerOnce(streamList, 'mousemove', (e) => {
       if (unifiedTooltipEl && unifiedTooltipEl.style.display === 'block') {
         positionUnifiedTooltip(e);
       }
     });
 
-    streamList.addEventListener('mouseout', (e) => {
+    addListenerOnce(streamList, 'mouseout', (e) => {
       const leavingHover = e.target.closest('.stream-title') && !e.relatedTarget?.closest?.('.stream-title');
       if (leavingHover && unifiedTooltipEl) {
         unifiedTooltipEl.style.display = 'none';
@@ -1746,7 +1884,7 @@ async function createStreamItem(stream, settings) {
     ? (kickThumbnailUrl
       ? `
           <div class=\"stream-thumbnail\" style=\"position: relative;\">
-            <img src=\"${kickThumbnailUrl}\" alt=\"${stream.username} stream\" />
+            <img src=\"${escapeHtml(safeHttpsUrl(kickThumbnailUrl))}\" alt=\"${escapeHtml(stream.username)} stream\" loading=\"lazy\" decoding=\"async\" />
           </div>
         `
       : `
@@ -1754,10 +1892,10 @@ async function createStreamItem(stream, settings) {
         `
       )
     : (() => {
-        const thumbnailUrl = getPreviewUrl(stream.username, 640, 360) + `?t=${Date.now()}`;
+        const thumbnailUrl = getPreviewUrl(stream.username, 320, 180) + `?t=${Math.floor(Date.now() / 300000)}`;
         return `
           <div class=\"stream-thumbnail\" style=\"position: relative;\">
-            <img src=\"${thumbnailUrl}\" alt=\"${stream.username} stream\" />
+            <img src=\"${escapeHtml(thumbnailUrl)}\" alt=\"${escapeHtml(stream.username)} stream\" loading=\"lazy\" decoding=\"async\" />
             <span class=\"live-time-badge\">${formatStreamTime(stream.created_at)}</span>
           </div>
         `;
@@ -1773,10 +1911,10 @@ async function createStreamItem(stream, settings) {
           ${thumbnailHtml}
           <div class="stream-info">
             <div class=\"stream-header\" style=\"display: flex; align-items: center; gap: 6px; margin-bottom: 4px; min-width: 0;\">
-              ${stream.channel.profile_image_url ? `<img src=\"${stream.channel.profile_image_url}\" alt=\"${stream.channel.display_name}\" class=\"streamer-avatar\" style=\"width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex-shrink: 0;\">` : ''}
-              <span class=\"streamer-name\">${stream.channel.display_name}</span>
+              ${safeHttpsUrl(stream.channel.profile_image_url) ? `<img src=\"${escapeHtml(safeHttpsUrl(stream.channel.profile_image_url))}\" alt=\"${escapeHtml(stream.channel.display_name)}\" loading=\"lazy\" decoding=\"async\" class=\"streamer-avatar\" style=\"width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex-shrink: 0;\">` : ''}
+              <span class=\"streamer-name\">${escapeHtml(stream.channel.display_name)}</span>
           </div>
-            <div class="stream-title" data-full="${(originalTitle || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;')}" data-translated="${(displayTitle || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;')}">${displayTitle}</div>
+            <div class="stream-title" data-full="${escapeHtml(originalTitle)}" data-translated="${escapeHtml(displayTitle)}">${escapeHtml(displayTitle)}</div>
             
           <div class="stream-stats">
               <div class="viewer-section" style="gap:8px;">
@@ -1787,7 +1925,7 @@ async function createStreamItem(stream, settings) {
               </div>
               <strong class="viewer-count">${formatViewerCount(stream.viewers || 0)}</strong>
               <p class="viewer-label">${chrome.i18n.getMessage('viewerCount')}: ${formatViewerCount(stream.viewers || 0)}</p>
-                ${stream.game ? `<span class="game-name ${settings.hidePreviews ? 'game-name-full' : ''}">${stream.game}</span>` : ''}
+                ${stream.game ? `<span class="game-name ${settings.hidePreviews ? 'game-name-full' : ''}">${escapeHtml(stream.game)}</span>` : ''}
             </div>
               <div class="duration-section" style="display:none"></div>
             </div>
@@ -1813,20 +1951,19 @@ async function createStreamItem(stream, settings) {
         const icon = btn.querySelector('.fav-icon');
         if (fav[id]) { btn.style.background = 'rgba(239, 68, 68, 0.9)'; icon.style.color = '#ffffff'; }
         item.appendChild(btn);
-        const streamList = document.getElementById('streamList');
-        if (streamList) {
-          streamList.addEventListener('mouseover', (e) => {
+        {
+          btn.addEventListener('mouseover', (e) => {
             const b = e.target.closest && e.target.closest('.btn-fav');
             if (b && b === btn) {
               const tipText = fav[id] ? (chrome.i18n.getMessage('remove') || '移除') + ' ' + (chrome.i18n.getMessage('favoriteShort') || '我的最愛') : (chrome.i18n.getMessage('add') || '新增') + ' ' + (chrome.i18n.getMessage('favoriteShort') || '我的最愛');
               showUnifiedTooltip(e, tipText);
             }
           });
-          streamList.addEventListener('mousemove', (e) => {
+          btn.addEventListener('mousemove', (e) => {
             const b = e.target.closest && e.target.closest('.btn-fav');
             if (b && b === btn) moveUnifiedTooltip(e);
           });
-          streamList.addEventListener('mouseout', (e) => {
+          btn.addEventListener('mouseout', (e) => {
             const wasFav = e.target.closest && e.target.closest('.btn-fav');
             const stillOnFav = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.btn-fav');
             if (wasFav && !stillOnFav) {
@@ -1887,7 +2024,7 @@ function refresh() {
   showLoading();
   chrome.runtime.sendMessage({ type: 'streams:list' }, (response) => {
     if (chrome.runtime.lastError) {
-      console.log('Error refreshing streams:', chrome.runtime.lastError.message);
+      debugLog('Error refreshing streams:', chrome.runtime.lastError.message);
       document.getElementById('loading').classList.add('hidden');
       document.getElementById('error').classList.remove('hidden');
       document.getElementById('errorMessage').textContent = chrome.i18n.getMessage('unableToLoadStreamData');
@@ -1896,7 +2033,7 @@ function refresh() {
     if (response?.payload) {
       chrome.runtime.sendMessage({ type: 'settings:get' }, async (settingsRes) => {
         if (chrome.runtime.lastError) {
-          console.log('Error loading settings for refresh:', chrome.runtime.lastError.message);
+          debugLog('Error loading settings for refresh:', chrome.runtime.lastError.message);
           await renderStreamList(response.payload, {});
           return;
         }
@@ -1998,7 +2135,7 @@ function renderChannelsList() {
   
   chrome.runtime.sendMessage({ type: 'streams:list' }, (response) => {
     if (chrome.runtime.lastError) {
-      console.log('Error loading channels for management:', chrome.runtime.lastError.message);
+      debugLog('Error loading channels for management:', chrome.runtime.lastError.message);
       showChannelsError(chrome.runtime.lastError.message);
       return;
     }
@@ -2041,7 +2178,7 @@ function renderChannelsList() {
     
   chrome.runtime.sendMessage({ type: 'notification:get' }, (notificationResponse) => {
       if (chrome.runtime.lastError) {
-        console.log('Error loading notification settings:', chrome.runtime.lastError.message);
+        debugLog('Error loading notification settings:', chrome.runtime.lastError.message);
         return;
       }
       
@@ -2116,12 +2253,12 @@ function renderChannelsList() {
             : login;
 
               return `
-              <div class="channel-item fade-in" data-channel-id="${login}" style="position: relative;">
+              <div class="channel-item fade-in" data-channel-id="${escapeHtml(login)}" style="position: relative;">
             <div class="channel-header" style="position: relative; padding-right: 24px;">
               <div class="channel-name" style="display: flex; align-items: center; gap: 8px;">
-                ${uinfo.profile_image_url ? `<img src="${uinfo.profile_image_url}" alt="${displayName}" class="channel-avatar" style="width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex-shrink: 0; border: 1px solid var(--border-light);">` : ''}
-                <span>${nameLine}</span>
-                    <button class="btn-fav" data-channel-id="${login}" style="position:absolute; right:4px; top:50%; transform: translateY(-50%); width:24px; height:24px; padding:0; background:rgba(0,0,0,0.6); border:none; border-radius:6px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; opacity:0; visibility:hidden; transition:all 0.2s ease; backdrop-filter:blur(8px);">
+                ${safeHttpsUrl(uinfo.profile_image_url) ? `<img src="${escapeHtml(safeHttpsUrl(uinfo.profile_image_url))}" alt="${escapeHtml(displayName)}" loading="lazy" decoding="async" class="channel-avatar" style="width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex-shrink: 0; border: 1px solid var(--border-light);">` : ''}
+                <span>${escapeHtml(nameLine)}</span>
+                    <button class="btn-fav" data-channel-id="${escapeHtml(login)}" style="position:absolute; right:4px; top:50%; transform: translateY(-50%); width:24px; height:24px; padding:0; background:rgba(0,0,0,0.6); border:none; border-radius:6px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; opacity:0; visibility:hidden; transition:all 0.2s ease; backdrop-filter:blur(8px);">
                       <svg class="fav-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transition:all 0.2s ease;">
                     <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"></path>
                   </svg>
@@ -2129,8 +2266,8 @@ function renderChannelsList() {
               </div>
             </div>
             <div class="channel-details">
-              ${description ? `<div class="channel-desc" data-full="${description.replace(/\\/g, '\\\\').replace(/\n/g, '&#10;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}">${description.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>` : ''}
-              <span class="follow-age" data-full="${followTitle}">${followDisplay}</span>
+              ${description ? `<div class="channel-desc" data-full="${escapeHtml(description)}">${escapeHtml(description)}</div>` : ''}
+              <span class="follow-age" data-full="${escapeHtml(followTitle)}">${escapeHtml(followDisplay)}</span>
             </div>
 			
             <div class="channel-footer">
@@ -2138,18 +2275,18 @@ function renderChannelsList() {
               <span class="notification-label">${chrome.i18n.getMessage('enableNotifications')}</span>
               <label class="toggle-switch">
                 <input type="checkbox" ${isNotificationEnabled ? 'checked' : ''} 
-                       data-channel-id="${login}">
+                       data-channel-id="${escapeHtml(login)}">
                 <span class="toggle-slider"></span>
               </label>
             </div>
               <hr class="channel-hr"><div class="channel-actions">
-                <button class="btn-go-channel" data-channel-id="${login}" data-channel-name="${displayName}" title="${chrome.i18n.getMessage('goToChannel') || 'Go to channel'}">
+                <button class="btn-go-channel" data-channel-id="${escapeHtml(login)}" data-channel-name="${escapeHtml(displayName)}" title="${chrome.i18n.getMessage('goToChannel') || 'Go to channel'}">
                   <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M3 12h13"></path><path d="m11 18 6-6-6-6"></path>
                   </svg>
                   ${chrome.i18n.getMessage('goToChannel') || 'Go to channel'}
                 </button>
-                <button class="btn-vod" data-channel-id="${login}" data-channel-name="${displayName}" title="${chrome.i18n.getMessage('viewVods') || 'View VODs'}">
+                <button class="btn-vod" data-channel-id="${escapeHtml(login)}" data-channel-name="${escapeHtml(displayName)}" title="${chrome.i18n.getMessage('viewVods') || 'View VODs'}">
                 <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
                   <line x1="8" y1="21" x2="16" y2="21"></line>
@@ -2231,7 +2368,7 @@ function renderChannelsList() {
         if (missing.length > 0) {
           chrome.runtime.sendMessage({ type: 'users:getInfoBatch', logins: missing }, (usersRes) => {
             if (chrome.runtime.lastError) {
-              console.log('users:getInfoBatch failed:', chrome.runtime.lastError.message);
+              debugLog('users:getInfoBatch failed:', chrome.runtime.lastError.message);
               return;
             }
             const fetched = usersRes?.users || {};
@@ -2253,23 +2390,23 @@ function renderChannelsList() {
         }
       });
       
-      channelsList.addEventListener('change', (e) => {
+      addListenerOnce(channelsList, 'change', (e) => {
         if (e.target.type === 'checkbox' && e.target.hasAttribute('data-channel-id')) {
           const channelId = e.target.getAttribute('data-channel-id');
           const enabled = e.target.checked;
           
-          notificationSettings[channelId] = enabled;
-          
-          chrome.runtime.sendMessage({ 
-            type: 'notification:save', 
-            settings: notificationSettings
+          chrome.runtime.sendMessage({ type: 'notification:get' }, (getRes) => {
+          const freshSettings = { ...(getRes?.settings || notificationSettings), [channelId]: enabled };
+          chrome.runtime.sendMessage({
+            type: 'notification:save',
+            settings: freshSettings
           }, (response) => {
             if (chrome.runtime.lastError) {
-              console.log('Error saving notification settings:', chrome.runtime.lastError.message);
+              debugLog('Error saving notification settings:', chrome.runtime.lastError.message);
               return;
             }
             if (response?.ok) {
-              console.log(`Notification for ${channelId} ${enabled ? 'enabled' : 'disabled'}`);
+              debugLog(`Notification for ${channelId} ${enabled ? 'enabled' : 'disabled'}`);
               
               if (enabled) {
                 chrome.runtime.sendMessage({ 
@@ -2277,19 +2414,20 @@ function renderChannelsList() {
                   channelId: channelId 
                 }, (checkResponse) => {
                   if (chrome.runtime.lastError) {
-                    console.log('Error checking channel status:', chrome.runtime.lastError.message);
+                    debugLog('Error checking channel status:', chrome.runtime.lastError.message);
                     return;
                   }
                   if (checkResponse?.isLive) {
-                    console.log(`Channel ${channelId} is currently live, immediate notification sent`);
+                    debugLog(`Channel ${channelId} is currently live, immediate notification sent`);
                   } else if (checkResponse?.muted) {
-                    console.log(`Channel ${channelId} notification skipped due to global mute setting`);
+                    debugLog(`Channel ${channelId} notification skipped due to global mute setting`);
                   } else {
-                    console.log(`Channel ${channelId} is not currently live, will notify when they go live`);
+                    debugLog(`Channel ${channelId} is not currently live, will notify when they go live`);
                   }
                 });
               }
             }
+          });
           });
         }
       });
@@ -2326,7 +2464,7 @@ function renderChannelsList() {
 
   const channelsListEl = document.getElementById('channelsList');
   if (channelsListEl) {
-    channelsListEl.addEventListener('mouseover', (e) => {
+    addListenerOnce(channelsListEl, 'mouseover', (e) => {
       const btn = e.target.closest && e.target.closest('.btn-fav');
       if (btn) {
         const icon = btn.querySelector('.fav-icon');
@@ -2348,11 +2486,11 @@ function renderChannelsList() {
         });
       }
     });
-    channelsListEl.addEventListener('mousemove', (e) => {
+    addListenerOnce(channelsListEl, 'mousemove', (e) => {
       const btn = e.target.closest && e.target.closest('.btn-fav');
       if (btn) moveUnifiedTooltip(e);
     });
-    channelsListEl.addEventListener('mouseout', (e) => {
+    addListenerOnce(channelsListEl, 'mouseout', (e) => {
       const btn = e.target.closest && e.target.closest('.btn-fav');
       const stillOnFav = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.btn-fav');
       if (btn && !stillOnFav) {
@@ -2419,7 +2557,7 @@ function renderChannelsList() {
 
   const hoverSelector = '.channel-desc, .follow-age, .stream-title';
 
-  channelsList.addEventListener('mouseover', (e) => {
+  addListenerOnce(channelsList, 'mouseover', (e) => {
     const target = e.target.closest(hoverSelector);
     if (!target) return;
     
@@ -2433,20 +2571,20 @@ function renderChannelsList() {
     positionUnifiedTooltip(e);
   });
 
-  channelsList.addEventListener('mousemove', (e) => {
+  addListenerOnce(channelsList, 'mousemove', (e) => {
     if (unifiedTooltipEl && unifiedTooltipEl.style.display === 'block') {
       positionUnifiedTooltip(e);
     }
   });
 
-  channelsList.addEventListener('mouseout', (e) => {
+  addListenerOnce(channelsList, 'mouseout', (e) => {
     const leavingHover = (e.target.closest('.channel-desc') || e.target.closest('.follow-age')) && !(e.relatedTarget?.closest?.('.channel-desc') || e.relatedTarget?.closest?.('.follow-age'));
     if (leavingHover && unifiedTooltipEl) {
       unifiedTooltipEl.style.display = 'none';
     }
   });
   
-      channelsList.addEventListener('mouseover', (e) => {
+      addListenerOnce(channelsList, 'mouseover', (e) => {
         const item = e.target.closest('.channel-item');
         if (item) {
           const btn = item.querySelector('.btn-fav');
@@ -2456,7 +2594,7 @@ function renderChannelsList() {
           }
         }
       });
-      channelsList.addEventListener('mouseout', (e) => {
+      addListenerOnce(channelsList, 'mouseout', (e) => {
         const from = e.target.closest('.channel-item');
         const to = e.relatedTarget?.closest?.('.channel-item');
         if (from && from !== to) {
@@ -2467,7 +2605,7 @@ function renderChannelsList() {
           }
         }
       });
-      channelsList.addEventListener('click', (e) => {
+      addListenerOnce(channelsList, 'click', (e) => {
     if (e.target.closest('.btn-vod')) {
       e.stopPropagation();
       const button = e.target.closest('.btn-vod');
@@ -2560,7 +2698,7 @@ document.getElementById('addChannel').addEventListener('click', () => {
   const newChannels = parseChannels(value);
   chrome.runtime.sendMessage({ type: 'streams:add', usernames: newChannels }, (response) => {
     if (chrome.runtime.lastError) {
-      console.log('Error adding channels:', chrome.runtime.lastError.message);
+      debugLog('Error adding channels:', chrome.runtime.lastError.message);
       showStatus(`❌ ${chrome.i18n.getMessage('addFailed', [chrome.runtime.lastError.message])}`, 'error');
       return;
     }
@@ -2591,7 +2729,7 @@ document.getElementById('addKickChannel')?.addEventListener('click', () => {
   const newSlugs = parseKickSlugs(value);
   chrome.runtime.sendMessage({ type: 'kick:channels:add', slugs: newSlugs }, (response) => {
     if (chrome.runtime.lastError) {
-      console.log('Error adding kick channels:', chrome.runtime.lastError.message);
+      debugLog('Error adding kick channels:', chrome.runtime.lastError.message);
       showStatus(`❌ ${chrome.runtime.lastError.message}`, 'error');
       return;
     }
@@ -2637,7 +2775,7 @@ document.getElementById('addKickChannel')?.addEventListener('click', () => {
             btn.textContent = `🔑 ${chrome.i18n.getMessage('authorizeTwitchAccount')}`;
             
             if (chrome.runtime.lastError) {
-              console.log('Error during authorization:', chrome.runtime.lastError.message);
+              debugLog('Error during authorization:', chrome.runtime.lastError.message);
               showStatus(`❌ ${chrome.i18n.getMessage('authorizationFailed', [chrome.runtime.lastError.message])}`, 'error');
               return;
             }
@@ -2680,7 +2818,7 @@ document.getElementById('addKickChannel')?.addEventListener('click', () => {
             btn.textContent = `🔑 ${chrome.i18n.getMessage('authorizeTwitchAccount')}`;
             
             if (chrome.runtime.lastError) {
-              console.log('Error during authorization:', chrome.runtime.lastError.message);
+              debugLog('Error during authorization:', chrome.runtime.lastError.message);
               showStatus(`❌ ${chrome.i18n.getMessage('authorizationFailed', [chrome.runtime.lastError.message])}`, 'error');
               return;
             }
@@ -2724,7 +2862,7 @@ document.getElementById('addKickChannel')?.addEventListener('click', () => {
             btn.textContent = `🔑 ${chrome.i18n.getMessage('authorizeTwitchAccount')}`;
             
             if (chrome.runtime.lastError) {
-              console.log('Error during authorization:', chrome.runtime.lastError.message);
+              debugLog('Error during authorization:', chrome.runtime.lastError.message);
               showStatus(`❌ ${chrome.i18n.getMessage('authorizationFailed', [chrome.runtime.lastError.message])}`, 'error');
               return;
             }
@@ -2768,7 +2906,7 @@ document.getElementById('addKickChannel')?.addEventListener('click', () => {
             btn.textContent = chrome.i18n.getMessage('manualTriggerAutoFetch');
             
             if (chrome.runtime.lastError) {
-              console.log('Error triggering auto-follow:', chrome.runtime.lastError.message);
+              debugLog('Error triggering auto-follow:', chrome.runtime.lastError.message);
               showStatus(`❌ ${chrome.i18n.getMessage('fetchFailed', [chrome.runtime.lastError.message])}`, 'error');
               return;
             }
@@ -2907,6 +3045,8 @@ document.getElementById('kickChannelInput')?.addEventListener('keydown', (e) => 
 
 function showConfirmDialog(message, onConfirm, onCancel, confirmText = null) {
   const overlay = document.createElement('div');
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
   overlay.style.cssText = `
     position: fixed;
     top: 0;
@@ -2936,7 +3076,7 @@ function showConfirmDialog(message, onConfirm, onCancel, confirmText = null) {
   
   const titleDiv2 = document.createElement('div');
   titleDiv2.style.cssText = 'font-size: 16px; font-weight: 600; color: var(--text-primary); margin-bottom: var(--spacing-sm);';
-  titleDiv2.textContent = chrome.i18n.getMessage('deleteAllChannels');
+  titleDiv2.textContent = confirmText || chrome.i18n.getMessage('confirmDelete') || 'Confirm';
   
   const messageDiv2 = document.createElement('div');
   messageDiv2.style.cssText = 'font-size: 14px; color: var(--text-secondary); line-height: 1.5;';
@@ -3013,7 +3153,7 @@ function deleteAllChannels() {
   showConfirmDialog(confirmMessage, () => {
     chrome.runtime.sendMessage({ type: 'streams:deleteAll' }, (response) => {
       if (chrome.runtime.lastError) {
-        console.log('Error deleting all channels:', chrome.runtime.lastError.message);
+        debugLog('Error deleting all channels:', chrome.runtime.lastError.message);
         showStatus(`❌ ${chrome.runtime.lastError.message}`, 'error');
         return;
       }
@@ -3036,7 +3176,7 @@ function deleteAllKickChannels() {
   showConfirmDialog(confirmMessage, () => {
     chrome.runtime.sendMessage({ type: 'kick:channels:deleteAll' }, (response) => {
       if (chrome.runtime.lastError) {
-        console.log('Error deleting all kick channels:', chrome.runtime.lastError.message);
+        debugLog('Error deleting all kick channels:', chrome.runtime.lastError.message);
         showStatus(`❌ ${chrome.runtime.lastError.message}`, 'error');
         return;
       }
@@ -3053,11 +3193,11 @@ function deleteAllKickChannels() {
 
 document.addEventListener('DOMContentLoaded', () => {
       initAudioBarControls();
-      const settingsElements = ['muteNotifications', 'hidePreviews', 'pollMinutes', 'autoFollow', 'translationEnabled', 'translationProvider', 'targetLanguage', 'customPrefix', 'useKDisplay'];
+      const settingsElements = ['muteNotifications', 'hidePreviews', 'pollMinutes', 'autoFollow', 'translationEnabled', 'translationProvider', 'targetLanguage', 'customPrefix', 'useKDisplay', 'autoBonusEnabled', 'chattersCountEnabled'];
   settingsElements.forEach(id => {
     const element = document.getElementById(id);
     if (element) {
-      element.addEventListener('change', saveSettings);
+      addListenerOnce(element, 'change', saveSettings, `setting_${id}`);
     }
   });
 
@@ -3066,7 +3206,7 @@ document.addEventListener('DOMContentLoaded', () => {
     exportBtn.addEventListener('click', () => {
     chrome.runtime.sendMessage({ type: 'settings:export' }, (response) => {
       if (chrome.runtime.lastError) {
-        console.log('Error exporting settings:', chrome.runtime.lastError.message);
+        debugLog('Error exporting settings:', chrome.runtime.lastError.message);
         showStatus(`❌ ${chrome.runtime.lastError.message}`, 'error');
         return;
       }
@@ -3105,6 +3245,11 @@ document.addEventListener('DOMContentLoaded', () => {
   if (importFileInput) {
     importFileInput.addEventListener('change', (event) => {
     const file = event.target.files[0];
+    event.target.value = '';
+    if (file && file.size > 5 * 1024 * 1024) {
+      showStatus(`❌ ${chrome.i18n.getMessage('importFailed', ['File too large'])}`, 'error');
+      return;
+    }
     if (!file) {
       showStatus(`❌ ${chrome.i18n.getMessage('noFileSelected')}`, 'error');
       return;
@@ -3123,7 +3268,7 @@ document.addEventListener('DOMContentLoaded', () => {
         showConfirmDialog(confirmMessage, () => {
           chrome.runtime.sendMessage({ type: 'settings:import', data: importData }, (response) => {
             if (chrome.runtime.lastError) {
-              console.log('Error importing settings:', chrome.runtime.lastError.message);
+              debugLog('Error importing settings:', chrome.runtime.lastError.message);
               showStatus(`❌ ${chrome.runtime.lastError.message}`, 'error');
               return;
             }
@@ -3143,6 +3288,7 @@ document.addEventListener('DOMContentLoaded', () => {
         showStatus(`❌ ${chrome.i18n.getMessage('importFailed', [error.message])}`, 'error');
       }
     };
+    reader.onerror = () => showStatus(`❌ ${chrome.i18n.getMessage('importFailed', ['Read error'])}`, 'error');
     reader.readAsText(file);
     });
     
@@ -3204,7 +3350,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       chrome.runtime.sendMessage({ type: 'notification:get' }, (notificationResponse) => {
         if (chrome.runtime.lastError) {
-          console.log('Error loading notification settings:', chrome.runtime.lastError.message);
+          debugLog('Error loading notification settings:', chrome.runtime.lastError.message);
           return;
         }
 
@@ -3213,7 +3359,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         chrome.runtime.sendMessage({ type: 'notification:save', settings: notificationSettings }, (saveResponse) => {
           if (chrome.runtime.lastError) {
-            console.log('Error saving notification settings:', chrome.runtime.lastError.message);
+            debugLog('Error saving notification settings:', chrome.runtime.lastError.message);
             return;
           }
 
@@ -3253,7 +3399,7 @@ chrome.runtime.onMessage.addListener((msg) => {
   if (msg?.type === 'streams:update') {
     chrome.runtime.sendMessage({ type: 'settings:get' }, async (res) => {
       if (chrome.runtime.lastError) {
-        console.log('Error loading settings in message listener:', chrome.runtime.lastError.message);
+        debugLog('Error loading settings in message listener:', chrome.runtime.lastError.message);
         await renderStreamList(msg.payload || [], {});
         return;
       }
@@ -3349,7 +3495,7 @@ function startAutoRefresh() {
   autoRefreshInterval = setInterval(() => {
     chrome.runtime.sendMessage({ type: 'streams:list' }, (response) => {
       if (chrome.runtime.lastError) {
-        console.log('Error refreshing streams:', chrome.runtime.lastError.message);
+        debugLog('Error refreshing streams:', chrome.runtime.lastError.message);
         return;
       }
       if (response?.payload) {
@@ -3375,7 +3521,7 @@ function stopAutoRefresh() {
 function updateCountdown() {
   chrome.runtime.sendMessage({ type: 'countdown:get' }, (response) => {
     if (chrome.runtime.lastError) {
-      console.log('Error getting countdown:', chrome.runtime.lastError.message);
+      debugLog('Error getting countdown:', chrome.runtime.lastError.message);
       return;
     }
     
@@ -3427,15 +3573,15 @@ function i18n() {
   const browserLang = navigator.language || navigator.languages[0];
   document.documentElement.lang = browserLang;
   
-  console.log('i18n function called, browser language:', browserLang);
+  debugLog('i18n function called, browser language:', browserLang);
   
   const elements = document.querySelectorAll('[data-i18n]');
-  console.log('Found elements with data-i18n:', elements.length);
+  debugLog('Found elements with data-i18n:', elements.length);
   
   elements.forEach(element => {
     const key = element.getAttribute('data-i18n');
     const message = chrome.i18n.getMessage(key);
-    console.log('Key:', key, 'Message:', message, 'Contains <br>:', message && typeof message === 'string' && message.indexOf('<br>') !== -1);
+    debugLog('Key:', key, 'Message:', message, 'Contains <br>:', message && typeof message === 'string' && message.indexOf('<br>') !== -1);
     
     if (message) {
       if (message && typeof message === 'string' && message.indexOf('<br>') !== -1) {
@@ -3470,7 +3616,7 @@ function i18n() {
 function loadUserProfile() {
   chrome.runtime.sendMessage({ type: 'auth:check' }, (authResponse) => {
     if (chrome.runtime.lastError) {
-      console.log('Error checking auth status:', chrome.runtime.lastError.message);
+      debugLog('Error checking auth status:', chrome.runtime.lastError.message);
       return;
     }
     
@@ -3479,7 +3625,7 @@ function loadUserProfile() {
     if (isAuthorized) {
       chrome.runtime.sendMessage({ type: 'auth:getUserInfo' }, (response) => {
         if (chrome.runtime.lastError) {
-          console.log('Error loading user profile:', chrome.runtime.lastError.message);
+          debugLog('Error loading user profile:', chrome.runtime.lastError.message);
           return;
         }
         
@@ -3697,11 +3843,11 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
   
-  const settingsElements = ['muteNotifications', 'hidePreviews', 'pollMinutes', 'autoFollow', 'translationEnabled', 'translationProvider', 'targetLanguage', 'customPrefix', 'useKDisplay'];
+  const settingsElements = ['muteNotifications', 'hidePreviews', 'pollMinutes', 'autoFollow', 'translationEnabled', 'translationProvider', 'targetLanguage', 'customPrefix', 'useKDisplay', 'autoBonusEnabled', 'chattersCountEnabled'];
   settingsElements.forEach(id => {
     const element = document.getElementById(id);
     if (element) {
-      element.addEventListener('change', saveSettings);
+      addListenerOnce(element, 'change', saveSettings, `setting_${id}`);
     }
   });
 
@@ -3879,13 +4025,13 @@ function showVodModal(channelId, channelName) {
 }
 
 function loadChannelVods(channelId, modal) {
-  console.log('Loading VODs for channel:', channelId);
+  debugLog('Loading VODs for channel:', channelId);
   chrome.runtime.sendMessage({ 
     type: 'vods:get', 
     username: channelId, 
     limit: 20 
   }, (response) => {
-    console.log('VOD response received:', response);
+    debugLog('VOD response received:', response);
     const modalBodyEl = modal.querySelector('.vod-modal-body');
     
     if (chrome.runtime.lastError) {
@@ -3931,7 +4077,7 @@ function loadChannelVods(channelId, modal) {
     }
     if (response?.ok) {
       const items = response.items || response.vods;
-      console.log('VODs loaded successfully:', items.length);
+      debugLog('VODs loaded successfully:', items.length);
       renderVodList(items, modalBodyEl, channelId, response.cursor || null);
     } else {
       console.error('VOD loading failed:', response);
@@ -3974,717 +4120,6 @@ function loadChannelVods(channelId, modal) {
       modalBodyEl.appendChild(errorDiv2);
     }
   });
-}
-
-function renderVodList(vods, container, channelId = null, cursor = null) {
-  if (!vods || vods.length === 0) {
-    while (container.firstChild) {
-      container.removeChild(container.firstChild);
-    }
-    const emptyDiv = document.createElement('div');
-    emptyDiv.className = 'vod-error';
-    const emptySvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    emptySvg.setAttribute('width', '24');
-    emptySvg.setAttribute('height', '24');
-    emptySvg.setAttribute('viewBox', '0 0 24 24');
-    emptySvg.setAttribute('fill', 'none');
-    emptySvg.setAttribute('stroke', 'currentColor');
-    emptySvg.setAttribute('stroke-width', '2');
-    emptySvg.setAttribute('stroke-linecap', 'round');
-    emptySvg.setAttribute('stroke-linejoin', 'round');
-    const emptyCircle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-    emptyCircle.setAttribute('cx', '12');
-    emptyCircle.setAttribute('cy', '12');
-    emptyCircle.setAttribute('r', '10');
-    const emptyLine1 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-    emptyLine1.setAttribute('x1', '15');
-    emptyLine1.setAttribute('y1', '9');
-    emptyLine1.setAttribute('x2', '9');
-    emptyLine1.setAttribute('y2', '15');
-    const emptyLine2 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-    emptyLine2.setAttribute('x1', '9');
-    emptyLine2.setAttribute('y1', '9');
-    emptyLine2.setAttribute('x2', '15');
-    emptyLine2.setAttribute('y2', '15');
-    emptySvg.appendChild(emptyCircle);
-    emptySvg.appendChild(emptyLine1);
-    emptySvg.appendChild(emptyLine2);
-    const emptyText = document.createElement('div');
-    emptyText.style.cssText = 'margin-top: 8px;';
-    emptyText.textContent = chrome.i18n.getMessage('noVodsFound') || 'No VODs found';
-    emptyDiv.appendChild(emptySvg);
-    emptyDiv.appendChild(emptyText);
-    container.appendChild(emptyDiv);
-    return;
-  }
-
-  const vodList = document.createElement('div');
-  vodList.className = 'vod-list';
-  
-  vods.forEach(vod => {
-    const vodItem = document.createElement('div');
-    vodItem.className = 'vod-item';
-    const duration = formatDuration(vod.duration);
-    const views = formatViews(vod.view_count);
-    const date = formatDate(vod.created_at);
-    const isSubOnly = !!(vod && (vod.isSubscriberOnly === true || (typeof vod.viewable === 'string' && vod.viewable.toLowerCase() !== 'public')));
-    const thumbnailUrl = vod.thumbnail_url.replace('%{width}', '320').replace('%{height}', '180');
-    
-    const thumbnailDiv = document.createElement('div');
-    thumbnailDiv.className = 'vod-thumbnail';
-    const imgElement33 = document.createElement('img');
-    imgElement33.src = thumbnailUrl;
-    imgElement33.alt = vod.title || '';
-    thumbnailDiv.appendChild(imgElement33);
-    
-    const contentDiv = document.createElement('div');
-    contentDiv.className = 'vod-content';
-    
-    const titleDiv = document.createElement('div');
-    titleDiv.className = 'vod-title';
-    titleDiv.style.cssText = 'display:flex;align-items:center;gap:8px;min-width:0;';
-    
-    const titleSpan = document.createElement('span');
-    titleSpan.className = 'stream-title';
-    titleSpan.setAttribute('data-full', vod.title || '');
-    titleSpan.style.cssText = 'flex:1;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;line-height:1.4;min-height: calc(1.4em * 2);';
-    titleSpan.textContent = vod.title || '';
-    
-    titleDiv.appendChild(titleSpan);
-    contentDiv.appendChild(titleDiv);
-    
-    const metaDiv = document.createElement('div');
-    metaDiv.className = 'vod-meta';
-    metaDiv.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;';
-    
-    if (isSubOnly) {
-      const badge = document.createElement('span');
-      badge.className = 'vod-badge';
-      badge.style.cssText = 'padding:2px 6px;border-radius:6px;background:#ef4444;color:#ffffff;border:1px solid #ef4444;font-size:10px;';
-      badge.textContent = chrome.i18n.getMessage('subscriberOnly') || 'Subscriber-only';
-      metaDiv.appendChild(badge);
-    }
-    
-    const durationDiv = document.createElement('div');
-    durationDiv.className = 'vod-duration';
-    durationDiv.textContent = duration;
-    metaDiv.appendChild(durationDiv);
-    
-    const dateDiv = document.createElement('div');
-    dateDiv.className = 'vod-date';
-    dateDiv.textContent = date;
-    metaDiv.appendChild(dateDiv);
-    
-    contentDiv.appendChild(metaDiv);
-    
-    vodItem.appendChild(thumbnailDiv);
-    vodItem.appendChild(contentDiv);
-    const imgElement3 = vodItem.querySelector('img');
-    imgElement3.addEventListener('error', () => { imgElement3.style.display = 'none'; });
-    const thumbEl2 = vodItem.querySelector('.vod-thumbnail');
-    let previewEl2 = null;
-    const showPreview2 = (e) => {
-      if (previewEl2) return;
-      previewEl2 = document.createElement('div');
-      previewEl2.style.cssText = [
-        'position: fixed',
-        'z-index: 10001',
-        'pointer-events: none',
-        'border-radius: 8px',
-        'overflow: hidden',
-        'box-shadow: 0 8px 24px rgba(0,0,0,0.35)',
-        'border: none',
-        'background: var(--bg-secondary)'
-      ].join(';');
-      const bigUrl2 = (vod.thumbnail_url || '').replace('%{width}', '640').replace('%{height}', '360');
-      const previewImg2 = document.createElement('img');
-      previewImg2.src = bigUrl2;
-      previewImg2.style.cssText = 'display:block;width:320px;height:180px;object-fit:cover;';
-      previewEl2.appendChild(previewImg2);
-      document.body.appendChild(previewEl2);
-      positionPreview2(e);
-    };
-    const positionPreview2 = (e) => {
-      if (!previewEl2) return;
-      const padding = 12;
-      let x = e.clientX + padding;
-      let y = e.clientY + padding;
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const rect = previewEl2.getBoundingClientRect();
-      if (x + rect.width > vw - 4) x = Math.max(4, vw - rect.width - 4);
-      if (y + rect.height > vh - 4) y = Math.max(4, vh - rect.height - 4);
-      previewEl2.style.left = `${x}px`;
-      previewEl2.style.top = `${y}px`;
-    };
-    const hidePreview2 = () => {
-      if (previewEl2) {
-        previewEl2.remove();
-        previewEl2 = null;
-      }
-    };
-    if (thumbEl2) {
-      thumbEl2.addEventListener('mouseover', showPreview2);
-      thumbEl2.addEventListener('mousemove', positionPreview2);
-      thumbEl2.addEventListener('mouseout', hidePreview2);
-    }
-    
-    vodItem.addEventListener('click', () => {
-      chrome.tabs.create({ url: vod.url });
-    });
-    
-    vodList.appendChild(vodItem);
-  });
-  
-  while (container.firstChild) {
-    container.removeChild(container.firstChild);
-  }
-  container.appendChild(vodList);
-  if (channelId) {
-    setupVodInfiniteScroll(container, channelId, cursor);
-  }
-}
-
-function setupVodInfiniteScroll(container, channelId, cursor) {
-  let loadingMore = false;
-  let nextCursor = cursor;
-  
-  const statusEl = document.createElement('div');
-  statusEl.className = 'vod-loading';
-  statusEl.textContent = 'Loading more...';
-  container.appendChild(statusEl);
-  const loadMore = () => {
-    if (loadingMore || !nextCursor) return;
-    loadingMore = true;
-    statusEl.textContent = 'Loading more...';
-    chrome.runtime.sendMessage({ type: 'vods:get', username: channelId, limit: 20, after: nextCursor }, (response) => {
-      loadingMore = false;
-      if (chrome.runtime.lastError || !response?.ok) {
-        statusEl.remove();
-        return;
-      }
-      const items = response.items || response.vods;
-      nextCursor = response.cursor;
-      if (!nextCursor) {
-        statusEl.remove();
-      }
-      const list = container.querySelector('.vod-list');
-      items.forEach(vod => {
-        const node = document.createElement('div');
-        node.className = 'vod-item';
-        const duration = formatDuration(vod.duration);
-        const views = formatViews(vod.view_count);
-        const date = formatDate(vod.created_at);
-        const isSubOnly = !!(vod && (vod.isSubscriberOnly === true || (typeof vod.viewable === 'string' && vod.viewable.toLowerCase() !== 'public')));
-        const thumbnailUrl = vod.thumbnail_url.replace('%{width}', '320').replace('%{height}', '180');
-        const thumbnailDiv = document.createElement('div');
-        thumbnailDiv.className = 'vod-thumbnail';
-        const img = document.createElement('img');
-        img.src = thumbnailUrl;
-        img.alt = vod.title || '';
-        thumbnailDiv.appendChild(img);
-        const contentDiv = document.createElement('div');
-        contentDiv.className = 'vod-content';
-        const titleDiv = document.createElement('div');
-        titleDiv.className = 'vod-title';
-        titleDiv.style.cssText = 'display:flex;align-items:center;gap:8px;min-width:0;';
-        const titleSpan = document.createElement('span');
-        titleSpan.className = 'stream-title';
-        titleSpan.setAttribute('data-full', vod.title || '');
-        titleSpan.style.cssText = 'flex:1;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;line-height:1.4;min-height: calc(1.4em * 2);';
-        titleSpan.textContent = vod.title || '';
-        titleDiv.appendChild(titleSpan);
-        contentDiv.appendChild(titleDiv);
-        const metaDiv = document.createElement('div');
-        metaDiv.className = 'vod-meta';
-        metaDiv.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;';
-        if (isSubOnly) {
-          const badge = document.createElement('span');
-          badge.className = 'vod-badge';
-          badge.style.cssText = 'padding:2px 6px;border-radius:6px;background:#ef4444;color:#ffffff;border:1px solid #ef4444;font-size:10px;';
-          badge.textContent = chrome.i18n.getMessage('subscriberOnly') || 'Subscriber-only';
-          metaDiv.appendChild(badge);
-        }
-        const durationDiv = document.createElement('div');
-        durationDiv.className = 'vod-duration';
-        durationDiv.textContent = duration;
-        metaDiv.appendChild(durationDiv);
-        const dateDiv = document.createElement('div');
-        dateDiv.className = 'vod-date';
-        dateDiv.textContent = date;
-        metaDiv.appendChild(dateDiv);
-        contentDiv.appendChild(metaDiv);
-        node.appendChild(thumbnailDiv);
-        node.appendChild(contentDiv);
-        const imgElement3 = node.querySelector('img');
-        imgElement3.addEventListener('error', () => { imgElement3.style.display = 'none'; });
-        const thumbEl2 = node.querySelector('.vod-thumbnail');
-        let previewEl2 = null;
-        const showPreview2 = (e) => {
-          if (previewEl2) return;
-          previewEl2 = document.createElement('div');
-          previewEl2.style.cssText = [
-            'position: fixed',
-            'z-index: 10001',
-            'pointer-events: none',
-            'border-radius: 8px',
-            'overflow: hidden',
-            'box-shadow: 0 8px 24px rgba(0,0,0,0.35)',
-            'border: none',
-            'background: var(--bg-secondary)'
-          ].join(';');
-          const bigUrl2 = (vod.thumbnail_url || '').replace('%{width}', '640').replace('%{height}', '360');
-          const previewImg2 = document.createElement('img');
-          previewImg2.src = bigUrl2;
-          previewImg2.style.cssText = 'display:block;width:320px;height:180px;object-fit:cover;';
-          previewEl2.appendChild(previewImg2);
-          document.body.appendChild(previewEl2);
-          positionPreview2(e);
-        };
-        const positionPreview2 = (e) => {
-          if (!previewEl2) return;
-          const padding = 12;
-          let x = e.clientX + padding;
-          let y = e.clientY + padding;
-          const vw = window.innerWidth;
-          const vh = window.innerHeight;
-          const rect = previewEl2.getBoundingClientRect();
-          if (x + rect.width > vw - 4) x = Math.max(4, vw - rect.width - 4);
-          if (y + rect.height > vh - 4) y = Math.max(4, vh - rect.height - 4);
-          previewEl2.style.left = `${x}px`;
-          previewEl2.style.top = `${y}px`;
-        };
-        const hidePreview2 = () => {
-          if (previewEl2) {
-            previewEl2.remove();
-            previewEl2 = null;
-          }
-        };
-        if (thumbEl2) {
-          thumbEl2.addEventListener('mouseover', showPreview2);
-          thumbEl2.addEventListener('mousemove', positionPreview2);
-          thumbEl2.addEventListener('mouseout', hidePreview2);
-        }
-        node.addEventListener('click', () => {
-          chrome.tabs.create({ url: vod.url });
-        });
-        list.appendChild(node);
-      });
-    });
-  };
-  const observer = new IntersectionObserver((entries) => {
-    entries.forEach(entry => {
-      if (entry.isIntersecting) {
-        loadMore();
-      }
-    });
-  });
-  observer.observe(statusEl);
-}
-
-function loadVods(channelId, modalBodyEl, after = null) {
-  chrome.runtime.sendMessage({ type: 'vods:get', username: channelId, limit: 20, after }, (response) => {
-    if (chrome.runtime.lastError) {
-      console.error('Chrome runtime error:', chrome.runtime.lastError);
-      return;
-    }
-    
-    if (response?.ok && (response.items || response.vods)) {
-      const items = response.items || response.vods;
-      console.log('VODs loaded successfully:', items.length);
-      renderVodList(items, modalBodyEl, channelId, response.cursor || null);
-    } else {
-      console.error('VOD loading failed:', response);
-      while (modalBodyEl.firstChild) {
-        modalBodyEl.removeChild(modalBodyEl.firstChild);
-      }
-      const errorDiv = document.createElement('div');
-      errorDiv.className = 'vod-error';
-      const errorSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      errorSvg.setAttribute('width', '24');
-      errorSvg.setAttribute('height', '24');
-      errorSvg.setAttribute('viewBox', '0 0 24 24');
-      errorSvg.setAttribute('fill', 'none');
-      errorSvg.setAttribute('stroke', 'currentColor');
-      errorSvg.setAttribute('stroke-width', '2');
-      errorSvg.setAttribute('stroke-linecap', 'round');
-      errorSvg.setAttribute('stroke-linejoin', 'round');
-      const errorCircle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      errorCircle.setAttribute('cx', '12');
-      errorCircle.setAttribute('cy', '12');
-      errorCircle.setAttribute('r', '10');
-      const errorLine1 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-      errorLine1.setAttribute('x1', '15');
-      errorLine1.setAttribute('y1', '9');
-      errorLine1.setAttribute('x2', '9');
-      errorLine1.setAttribute('y2', '15');
-      const errorLine2 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-      errorLine2.setAttribute('x1', '9');
-      errorLine2.setAttribute('y1', '9');
-      errorLine2.setAttribute('x2', '15');
-      errorLine2.setAttribute('y2', '15');
-      errorSvg.appendChild(errorCircle);
-      errorSvg.appendChild(errorLine1);
-      errorSvg.appendChild(errorLine2);
-      const errorText = document.createElement('div');
-      errorText.style.cssText = 'margin-top: 8px;';
-      errorText.textContent = chrome.i18n.getMessage('errorLoadingVods', [chrome.runtime.lastError.message]) || ('Error loading VODs: ' + chrome.runtime.lastError.message);
-      errorDiv.appendChild(errorSvg);
-      errorDiv.appendChild(errorText);
-      modalBodyEl.appendChild(errorDiv);
-      return;
-    }
-    if (response?.ok) {
-      const items = response.items || response.vods;
-      console.log('VODs loaded successfully:', items.length);
-      renderVodList(items, modalBodyEl, channelId, response.cursor || null);
-    } else {
-      console.error('VOD loading failed:', response);
-      while (modalBodyEl.firstChild) {
-        modalBodyEl.removeChild(modalBodyEl.firstChild);
-      }
-      const errorDiv2 = document.createElement('div');
-      errorDiv2.className = 'vod-error';
-      const errorSvg2 = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      errorSvg2.setAttribute('width', '24');
-      errorSvg2.setAttribute('height', '24');
-      errorSvg2.setAttribute('viewBox', '0 0 24 24');
-      errorSvg2.setAttribute('fill', 'none');
-      errorSvg2.setAttribute('stroke', 'currentColor');
-      errorSvg2.setAttribute('stroke-width', '2');
-      errorSvg2.setAttribute('stroke-linecap', 'round');
-      errorSvg2.setAttribute('stroke-linejoin', 'round');
-      const errorCircle2 = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      errorCircle2.setAttribute('cx', '12');
-      errorCircle2.setAttribute('cy', '12');
-      errorCircle2.setAttribute('r', '10');
-      const errorLine1_2 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-      errorLine1_2.setAttribute('x1', '15');
-      errorLine1_2.setAttribute('y1', '9');
-      errorLine1_2.setAttribute('x2', '9');
-      errorLine1_2.setAttribute('y2', '15');
-      const errorLine2_2 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-      errorLine2_2.setAttribute('x1', '9');
-      errorLine2_2.setAttribute('y1', '9');
-      errorLine2_2.setAttribute('x2', '15');
-      errorLine2_2.setAttribute('y2', '15');
-      errorSvg2.appendChild(errorCircle2);
-      errorSvg2.appendChild(errorLine1_2);
-      errorSvg2.appendChild(errorLine2_2);
-      const errorText2 = document.createElement('div');
-      errorText2.style.cssText = 'margin-top: 8px;';
-      errorText2.textContent = chrome.i18n.getMessage('errorLoadingVods', [response?.error || 'Unknown error']) || ('Error loading VODs: ' + (response?.error || 'Unknown error'));
-      errorDiv2.appendChild(errorSvg2);
-      errorDiv2.appendChild(errorText2);
-      modalBodyEl.appendChild(errorDiv2);
-    }
-  });
-}
-
-function renderVodList(vods, container, channelId = null, cursor = null) {
-  if (!vods || vods.length === 0) {
-    while (container.firstChild) {
-      container.removeChild(container.firstChild);
-    }
-    const emptyDiv = document.createElement('div');
-    emptyDiv.className = 'vod-error';
-    const emptySvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    emptySvg.setAttribute('width', '24');
-    emptySvg.setAttribute('height', '24');
-    emptySvg.setAttribute('viewBox', '0 0 24 24');
-    emptySvg.setAttribute('fill', 'none');
-    emptySvg.setAttribute('stroke', 'currentColor');
-    emptySvg.setAttribute('stroke-width', '2');
-    emptySvg.setAttribute('stroke-linecap', 'round');
-    emptySvg.setAttribute('stroke-linejoin', 'round');
-    const emptyCircle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-    emptyCircle.setAttribute('cx', '12');
-    emptyCircle.setAttribute('cy', '12');
-    emptyCircle.setAttribute('r', '10');
-    const emptyLine1 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-    emptyLine1.setAttribute('x1', '15');
-    emptyLine1.setAttribute('y1', '9');
-    emptyLine1.setAttribute('x2', '9');
-    emptyLine1.setAttribute('y2', '15');
-    const emptyLine2 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-    emptyLine2.setAttribute('x1', '9');
-    emptyLine2.setAttribute('y1', '9');
-    emptyLine2.setAttribute('x2', '15');
-    emptyLine2.setAttribute('y2', '15');
-    emptySvg.appendChild(emptyCircle);
-    emptySvg.appendChild(emptyLine1);
-    emptySvg.appendChild(emptyLine2);
-    const emptyText = document.createElement('div');
-    emptyText.style.cssText = 'margin-top: 8px;';
-    emptyText.textContent = chrome.i18n.getMessage('noVodsFound') || 'No VODs found';
-    emptyDiv.appendChild(emptySvg);
-    emptyDiv.appendChild(emptyText);
-    container.appendChild(emptyDiv);
-    return;
-  }
-  
-  const vodList = document.createElement('div');
-  vodList.className = 'vod-list';
-  
-  vods.forEach(vod => {
-    const vodItem = document.createElement('div');
-    vodItem.className = 'vod-item';
-    const duration = formatDuration(vod.duration);
-    const views = formatViews(vod.view_count);
-    const date = formatDate(vod.created_at);
-    const isSubOnly = !!(vod && (vod.isSubscriberOnly === true || (typeof vod.viewable === 'string' && vod.viewable.toLowerCase() !== 'public')));
-    const thumbnailUrl = vod.thumbnail_url.replace('%{width}', '320').replace('%{height}', '180');
-    
-    const thumbnailDiv = document.createElement('div');
-    thumbnailDiv.className = 'vod-thumbnail';
-    const imgElement33 = document.createElement('img');
-    imgElement33.src = thumbnailUrl;
-    imgElement33.alt = vod.title || '';
-    thumbnailDiv.appendChild(imgElement33);
-    
-    const contentDiv = document.createElement('div');
-    contentDiv.className = 'vod-content';
-    
-    const titleDiv = document.createElement('div');
-    titleDiv.className = 'vod-title';
-    titleDiv.style.cssText = 'display:flex;align-items:center;gap:8px;min-width:0;';
-    
-    const titleSpan = document.createElement('span');
-    titleSpan.className = 'stream-title';
-    titleSpan.setAttribute('data-full', vod.title || '');
-    titleSpan.style.cssText = 'flex:1;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;line-height:1.4;min-height: calc(1.4em * 2);';
-    titleSpan.textContent = vod.title || '';
-    
-    titleDiv.appendChild(titleSpan);
-    contentDiv.appendChild(titleDiv);
-    
-    const metaDiv = document.createElement('div');
-    metaDiv.className = 'vod-meta';
-    metaDiv.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;';
-    
-    if (isSubOnly) {
-      const badge = document.createElement('span');
-      badge.className = 'vod-badge';
-      badge.style.cssText = 'padding:2px 6px;border-radius:6px;background:#ef4444;color:#ffffff;border:1px solid #ef4444;font-size:10px;';
-      badge.textContent = chrome.i18n.getMessage('subscriberOnly') || 'Subscriber-only';
-      metaDiv.appendChild(badge);
-    }
-    
-    const durationDiv = document.createElement('div');
-    durationDiv.className = 'vod-duration';
-    durationDiv.textContent = duration;
-    metaDiv.appendChild(durationDiv);
-    
-    const dateDiv = document.createElement('div');
-    dateDiv.className = 'vod-date';
-    dateDiv.textContent = date;
-    metaDiv.appendChild(dateDiv);
-    
-    contentDiv.appendChild(metaDiv);
-    
-    vodItem.appendChild(thumbnailDiv);
-    vodItem.appendChild(contentDiv);
-    const imgElement3 = vodItem.querySelector('img');
-    imgElement3.addEventListener('error', () => { imgElement3.style.display = 'none'; });
-    const thumbEl2 = vodItem.querySelector('.vod-thumbnail');
-    let previewEl2 = null;
-    const showPreview2 = (e) => {
-      if (previewEl2) return;
-      previewEl2 = document.createElement('div');
-      previewEl2.style.cssText = [
-        'position: fixed',
-        'z-index: 10001',
-        'pointer-events: none',
-        'border-radius: 8px',
-        'overflow: hidden',
-        'box-shadow: 0 8px 24px rgba(0,0,0,0.35)',
-        'border: none',
-        'background: var(--bg-secondary)'
-      ].join(';');
-      const bigUrl2 = (vod.thumbnail_url || '').replace('%{width}', '640').replace('%{height}', '360');
-      const previewImg2 = document.createElement('img');
-      previewImg2.src = bigUrl2;
-      previewImg2.style.cssText = 'display:block;width:320px;height:180px;object-fit:cover;';
-      previewEl2.appendChild(previewImg2);
-      document.body.appendChild(previewEl2);
-      positionPreview2(e);
-    };
-    const positionPreview2 = (e) => {
-      if (!previewEl2) return;
-      const padding = 12;
-      let x = e.clientX + padding;
-      let y = e.clientY + padding;
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const rect = previewEl2.getBoundingClientRect();
-      if (x + rect.width > vw - 4) x = Math.max(4, vw - rect.width - 4);
-      if (y + rect.height > vh - 4) y = Math.max(4, vh - rect.height - 4);
-      previewEl2.style.left = `${x}px`;
-      previewEl2.style.top = `${y}px`;
-    };
-    const hidePreview2 = () => {
-      if (previewEl2) {
-        previewEl2.remove();
-        previewEl2 = null;
-      }
-    };
-    if (thumbEl2) {
-      thumbEl2.addEventListener('mouseover', showPreview2);
-      thumbEl2.addEventListener('mousemove', positionPreview2);
-      thumbEl2.addEventListener('mouseout', hidePreview2);
-    }
-    
-    vodItem.addEventListener('click', () => {
-      chrome.tabs.create({ url: vod.url });
-    });
-    
-    vodList.appendChild(vodItem);
-  });
-  
-  while (container.firstChild) {
-    container.removeChild(container.firstChild);
-  }
-  container.appendChild(vodList);
-  if (channelId) {
-    setupVodInfiniteScroll(container, channelId, cursor);
-  }
-}
-
-function setupVodInfiniteScroll(container, channelId, cursor) {
-  let loadingMore = false;
-  let nextCursor = cursor;
-  
-  const statusEl = document.createElement('div');
-  statusEl.className = 'vod-loading';
-  statusEl.textContent = 'Loading more...';
-  container.appendChild(statusEl);
-  const loadMore = () => {
-    if (loadingMore || !nextCursor) return;
-    loadingMore = true;
-    statusEl.textContent = 'Loading more...';
-    chrome.runtime.sendMessage({ type: 'vods:get', username: channelId, limit: 20, after: nextCursor }, (response) => {
-      loadingMore = false;
-      if (chrome.runtime.lastError || !response?.ok) {
-        statusEl.remove();
-        return;
-      }
-      const items = response.items || response.vods;
-      nextCursor = response.cursor;
-      if (!nextCursor) {
-        statusEl.remove();
-      }
-      const list = container.querySelector('.vod-list');
-      items.forEach(vod => {
-        const node = document.createElement('div');
-        node.className = 'vod-item';
-        const duration = formatDuration(vod.duration);
-        const views = formatViews(vod.view_count);
-        const date = formatDate(vod.created_at);
-        const isSubOnly = !!(vod && (vod.isSubscriberOnly === true || (typeof vod.viewable === 'string' && vod.viewable.toLowerCase() !== 'public')));
-        const thumbnailUrl = vod.thumbnail_url.replace('%{width}', '320').replace('%{height}', '180');
-        const thumbnailDiv = document.createElement('div');
-        thumbnailDiv.className = 'vod-thumbnail';
-        const img = document.createElement('img');
-        img.src = thumbnailUrl;
-        img.alt = vod.title || '';
-        thumbnailDiv.appendChild(img);
-        const contentDiv = document.createElement('div');
-        contentDiv.className = 'vod-content';
-        const titleDiv = document.createElement('div');
-        titleDiv.className = 'vod-title';
-        titleDiv.style.cssText = 'display:flex;align-items:center;gap:8px;min-width:0;';
-        const titleSpan = document.createElement('span');
-        titleSpan.className = 'stream-title';
-        titleSpan.setAttribute('data-full', vod.title || '');
-        titleSpan.style.cssText = 'flex:1;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;line-height:1.4;min-height: calc(1.4em * 2);';
-        titleSpan.textContent = vod.title || '';
-        titleDiv.appendChild(titleSpan);
-        contentDiv.appendChild(titleDiv);
-        const metaDiv = document.createElement('div');
-        metaDiv.className = 'vod-meta';
-        metaDiv.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;';
-        if (isSubOnly) {
-          const badge = document.createElement('span');
-          badge.className = 'vod-badge';
-          badge.style.cssText = 'padding:2px 6px;border-radius:6px;background:#ef4444;color:#ffffff;border:1px solid #ef4444;font-size:10px;';
-          badge.textContent = chrome.i18n.getMessage('subscriberOnly') || 'Subscriber-only';
-          metaDiv.appendChild(badge);
-        }
-        const durationDiv = document.createElement('div');
-        durationDiv.className = 'vod-duration';
-        durationDiv.textContent = duration;
-        metaDiv.appendChild(durationDiv);
-        const dateDiv = document.createElement('div');
-        dateDiv.className = 'vod-date';
-        dateDiv.textContent = date;
-        metaDiv.appendChild(dateDiv);
-        contentDiv.appendChild(metaDiv);
-        node.appendChild(thumbnailDiv);
-        node.appendChild(contentDiv);
-        const imgElement3 = node.querySelector('img');
-        imgElement3.addEventListener('error', () => { imgElement3.style.display = 'none'; });
-        const thumbEl2 = node.querySelector('.vod-thumbnail');
-        let previewEl2 = null;
-        const showPreview2 = (e) => {
-          if (previewEl2) return;
-          previewEl2 = document.createElement('div');
-          previewEl2.style.cssText = [
-            'position: fixed',
-            'z-index: 10001',
-            'pointer-events: none',
-            'border-radius: 8px',
-            'overflow: hidden',
-            'box-shadow: 0 8px 24px rgba(0,0,0,0.35)',
-            'border: none',
-            'background: var(--bg-secondary)'
-          ].join(';');
-          const bigUrl2 = (vod.thumbnail_url || '').replace('%{width}', '640').replace('%{height}', '360');
-          const previewImg2 = document.createElement('img');
-          previewImg2.src = bigUrl2;
-          previewImg2.style.cssText = 'display:block;width:320px;height:180px;object-fit:cover;';
-          previewEl2.appendChild(previewImg2);
-          document.body.appendChild(previewEl2);
-          positionPreview2(e);
-        };
-        const positionPreview2 = (e) => {
-          if (!previewEl2) return;
-          const padding = 12;
-          let x = e.clientX + padding;
-          let y = e.clientY + padding;
-          const vw = window.innerWidth;
-          const vh = window.innerHeight;
-          const rect = previewEl2.getBoundingClientRect();
-          if (x + rect.width > vw - 4) x = Math.max(4, vw - rect.width - 4);
-          if (y + rect.height > vh - 4) y = Math.max(4, vh - rect.height - 4);
-          previewEl2.style.left = `${x}px`;
-          previewEl2.style.top = `${y}px`;
-        };
-        const hidePreview2 = () => {
-          if (previewEl2) {
-            previewEl2.remove();
-            previewEl2 = null;
-          }
-        };
-        if (thumbEl2) {
-          thumbEl2.addEventListener('mouseover', showPreview2);
-          thumbEl2.addEventListener('mousemove', positionPreview2);
-          thumbEl2.addEventListener('mouseout', hidePreview2);
-        }
-        node.addEventListener('click', () => {
-          chrome.tabs.create({ url: vod.url });
-        });
-        list.appendChild(node);
-      });
-    });
-  };
-  const observer = new IntersectionObserver((entries) => {
-    entries.forEach(entry => {
-      if (entry.isIntersecting) {
-        loadMore();
-      }
-    });
-  });
-  observer.observe(statusEl);
 }
 
 function renderVodList(vods, container, channelId = null, cursor = null) {
