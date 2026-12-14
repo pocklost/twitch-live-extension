@@ -1261,30 +1261,42 @@ function getVodThumbnailCandidates(vod, channelLogin, width = 320, height = 180)
 
   const apiThumb = formatTwitchThumbnailUrl(vod?.thumbnail_url, width, height);
   if (apiThumb) candidates.push(apiThumb);
+  const apiThumbLarge = formatTwitchThumbnailUrl(vod?.thumbnail_url, 640, 360);
+  if (apiThumbLarge && apiThumbLarge !== apiThumb) candidates.push(apiThumbLarge);
+
+  if (vod?.id) {
+    const vodId = String(vod.id).replace(/^v/, '');
+    candidates.push(`https://static-cdn.jtvnw.net/previews-ttv/vod_${vodId}-${width}x${height}.jpg`);
+    candidates.push(`https://static-cdn.jtvnw.net/previews-ttv/vod_${vodId}-640x360.jpg`);
+  }
 
   if (login) {
     candidates.push(getPreviewUrl(login, width, height));
   }
 
-  if (vod?.id) {
-    const vodId = String(vod.id).replace(/^v/, '');
-    candidates.push(`https://static-cdn.jtvnw.net/previews-ttv/vod_${vodId}-${width}x${height}.jpg`);
-  }
-
   return [...new Set(candidates.filter(Boolean))];
 }
 
-function applyImageFallback(img, candidates) {
+function applyImageFallback(img, candidates, retryOnce = false) {
   if (!img || !candidates.length) {
     if (img) img.style.display = 'none';
     return;
   }
 
   let index = 0;
+  let retried = false;
   const onError = () => {
     index += 1;
     if (index < candidates.length) {
       img.src = candidates[index];
+    } else if (retryOnce && !retried) {
+      retried = true;
+      setTimeout(() => {
+        if (!img.isConnected) return;
+        index = 0;
+        img.style.display = '';
+        img.src = candidates[0] + (candidates[0].includes('?') ? '&' : '?') + 'r=' + Date.now();
+      }, 3000);
     } else {
       img.removeEventListener('error', onError);
       img.style.display = 'none';
@@ -1297,7 +1309,7 @@ function applyImageFallback(img, candidates) {
 }
 
 function applyVodThumbnail(img, vod, channelLogin, width = 320, height = 180) {
-  applyImageFallback(img, getVodThumbnailCandidates(vod, channelLogin, width, height));
+  applyImageFallback(img, getVodThumbnailCandidates(vod, channelLogin, width, height), true);
 }
 
 function createVodItemElement(vod, channelLogin) {
@@ -4289,7 +4301,7 @@ function loadChannelVods(channelId, modal) {
       return;
     }
     if (response?.ok) {
-      const items = response.items || response.vods;
+      const items = response.items || response.vods || [];
       debugLog('VODs loaded successfully:', items.length);
       renderVodList(items, modalBodyEl, channelId, response.cursor || null);
     } else {

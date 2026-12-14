@@ -3026,7 +3026,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     }
     if (msg?.type === 'vods:get') {
-      handleVodRequest(msg, sendResponse);
+      await handleVodRequest(msg, sendResponse);
       return;
     }
     if (msg?.type === 'audio:stop') {
