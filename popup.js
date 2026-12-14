@@ -43,7 +43,7 @@ function formatViewerCount(count) {
 }
 
 function formatStreamDuration(startTime) {
-  if (!startTime) return chrome.i18n.getMessage('unknown');
+  if (!startTime) return t('unknown');
   
   const start = new Date(startTime);
   const now = new Date();
@@ -53,9 +53,9 @@ function formatStreamDuration(startTime) {
   const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
   
   if (hours > 0) {
-    return `${hours}${chrome.i18n.getMessage('hours')}${minutes}${chrome.i18n.getMessage('minutes')}`;
+    return `${hours}${t('hours')}${minutes}${t('minutes')}`;
   } else {
-    return `${minutes}${chrome.i18n.getMessage('minutes')}`;
+    return `${minutes}${t('minutes')}`;
   }
 }
 
@@ -129,7 +129,7 @@ function setStreamAudioLoading(login, loading) {
 
   const bar = document.createElement('div');
   bar.className = 'stream-audio-bar is-loading';
-  const loadingText = chrome.i18n.getMessage('backgroundAudioLoading') || '連線中...';
+  const loadingText = t('backgroundAudioLoading') || '連線中...';
   bar.innerHTML = `<span class="stream-audio-loading-text">${loadingText}</span>`;
   bar.addEventListener('click', (e) => e.stopPropagation());
   injectStreamAudioBar(item, bar);
@@ -203,6 +203,14 @@ function bindStreamAudioBar(bar) {
     e.stopPropagation();
     styleVolumeSlider(volumeEl);
     const volume = Number(volumeEl.value) / 100;
+    if (currentAudioState) currentAudioState = { ...currentAudioState, volume };
+    const globalVol = document.getElementById('globalAudioVolume');
+    if (globalVol) {
+      globalVol.value = volumeEl.value;
+      globalVol.style.setProperty('--vol', `${volumeEl.value}%`);
+      const globalLabel = document.getElementById('globalAudioVolumeLabel');
+      if (globalLabel) globalLabel.textContent = `${volumeEl.value}%`;
+    }
     chrome.runtime.sendMessage({ type: 'audio:volume', volume }, (response) => {
       if (chrome.runtime.lastError || !response?.ok) return;
       if (response.state?.volume != null && currentAudioState) {
@@ -233,21 +241,37 @@ function createStreamAudioBar(state) {
 
 
 let belowBarObserver = null;
+function updateListFades() {
+  document.querySelectorAll('.stream-list, .channels-container, .settings-container').forEach((el) => {
+    const more = el.scrollHeight - el.scrollTop - el.clientHeight > 4;
+    el.classList.toggle('fade-bottom', more);
+  });
+}
 function fitListsAboveAudioBar() {
   const bar = document.getElementById('belowSearchBar');
-  if (!bar || bar.hidden || bar.style.display === 'none') return;
-  const barTop = bar.getBoundingClientRect().top;
-  const list = document.querySelector('#streamsContent .stream-list');
-  if (list) {
-    const top = list.getBoundingClientRect().top;
-    list.style.height = `${Math.max(0, Math.floor(barTop - top))}px`;
+  const barVisible = !!(bar && !bar.hidden && bar.style.display !== 'none');
+  if (barVisible) {
+    const barTop = bar.getBoundingClientRect().top;
+    const list = document.querySelector('#streamsContent .stream-list');
+    if (list) {
+      const top = list.getBoundingClientRect().top;
+      list.style.height = `${Math.max(0, Math.floor(barTop - top))}px`;
+    }
   }
   const channels = document.querySelector('#channelsContent .channels-container');
-  if (channels) {
+  if (channels && document.getElementById('channelsContent')?.classList.contains('active')) {
     const top = channels.getBoundingClientRect().top;
-    channels.style.height = `${Math.max(0, Math.floor(barTop - top))}px`;
-    channels.style.paddingBottom = '16px';
+    let limit;
+    if (barVisible) {
+      limit = bar.getBoundingClientRect().top;
+    } else {
+      const tabs = document.querySelector('.tabs');
+      limit = tabs ? tabs.getBoundingClientRect().top : window.innerHeight;
+    }
+    channels.style.height = `${Math.max(0, Math.floor(limit - top))}px`;
+    channels.style.paddingBottom = '12px';
   }
+  updateListFades();
 }
 function updateBelowSearchLayout() {
   const bar = document.getElementById('belowSearchBar');
@@ -261,15 +285,14 @@ function updateBelowSearchLayout() {
   bar.hidden = !visible;
   bar.style.display = visible ? '' : 'none';
   const list = document.querySelector('#streamsContent .stream-list');
-  const channels = document.querySelector('#channelsContent .channels-container');
-  if (!visible) {
-    if (list) list.style.height = '';
-    if (channels) { channels.style.height = ''; channels.style.paddingBottom = '100px'; }
-    return;
-  }
+  if (!visible && list) list.style.height = '';
   if (!belowBarObserver && typeof ResizeObserver !== 'undefined') {
     belowBarObserver = new ResizeObserver(() => fitListsAboveAudioBar());
     belowBarObserver.observe(bar);
+    const channelsUserInfo = document.getElementById('channelsUserInfo');
+    if (channelsUserInfo) belowBarObserver.observe(channelsUserInfo);
+    const channelsStatusBar = document.getElementById('channelsStatusBar');
+    if (channelsStatusBar) belowBarObserver.observe(channelsStatusBar);
     window.addEventListener('resize', fitListsAboveAudioBar);
     if (document.fonts?.ready) document.fonts.ready.then(() => fitListsAboveAudioBar());
   }
@@ -286,18 +309,19 @@ function updateGlobalAudioBar(state, loadingLogin = null) {
   const volumeLabel = document.getElementById('globalAudioVolumeLabel');
   const stopBtn = document.getElementById('globalAudioStop');
   if (stopBtn && !stopBtn.textContent) {
-    stopBtn.textContent = chrome.i18n.getMessage('backgroundAudioStop') || 'Stop';
+    stopBtn.textContent = t('backgroundAudioStop') || 'Stop';
   }
   if (state?.playing) {
     const name = state.displayName || state.username || '';
-    if (label) label.textContent = chrome.i18n.getMessage('backgroundAudioPlaying', [name]) || name;
+    if (label) label.textContent = t('backgroundAudioPlaying', [name]) || name;
     const vol = typeof state.volume === 'number' ? Math.round(state.volume * 100) : 100;
     if (volumeEl && document.activeElement !== volumeEl) volumeEl.value = String(vol);
+    if (volumeEl) volumeEl.style.setProperty('--vol', `${vol}%`);
     if (volumeLabel) volumeLabel.textContent = `${vol}%`;
     if (volumeEl) volumeEl.disabled = false;
     bar.hidden = false;
   } else if (loadingLogin) {
-    if (label) label.textContent = `${chrome.i18n.getMessage('backgroundAudioLoading') || '...'} ${loadingLogin}`;
+    if (label) label.textContent = `${t('backgroundAudioLoading') || '...'} ${loadingLogin}`;
     if (volumeEl) volumeEl.disabled = true;
     bar.hidden = false;
   } else {
@@ -314,9 +338,15 @@ function bindGlobalAudioBar() {
     volumeEl.dataset.tsnBound = '1';
     volumeEl.addEventListener('input', () => {
       const vol = Number(volumeEl.value);
+      volumeEl.style.setProperty('--vol', `${vol}%`);
       if (volumeLabel) volumeLabel.textContent = `${vol}%`;
       if (currentAudioState) currentAudioState = { ...currentAudioState, volume: vol / 100 };
       syncStreamAudioBar(currentAudioState);
+      const cardVol = document.querySelector('.stream-item.is-audio-playing .stream-audio-volume');
+      if (cardVol && Number(cardVol.value) !== vol) {
+        cardVol.value = String(vol);
+        styleVolumeSlider(cardVol);
+      }
       chrome.runtime.sendMessage({ type: 'audio:volume', volume: vol / 100 }, () => {
         void chrome.runtime.lastError;
       });
@@ -333,7 +363,7 @@ function bindGlobalAudioBar() {
         if (response?.ok) {
           setStreamAudioLoading(null, false);
           updateAudioBar(null);
-          showStatus(chrome.i18n.getMessage('backgroundAudioStopped'), 'success');
+          showStatus(t('backgroundAudioStopped'), 'success');
         }
       });
     });
@@ -410,7 +440,7 @@ function stopBackgroundAudioIfMatching(login, { notify = false } = {}) {
       setStreamAudioLoading(null, false);
       updateAudioBar(null);
       if (notify) {
-        showStatus(chrome.i18n.getMessage('backgroundAudioStopped'), 'success');
+        showStatus(t('backgroundAudioStopped'), 'success');
       }
     }
   });
@@ -455,13 +485,13 @@ function toggleBackgroundAudio(stream) {
     }
     if (response?.ok) {
       updateAudioBar(response.state);
-      showStatus(chrome.i18n.getMessage('backgroundAudioStarted', [displayName]), 'success');
+      showStatus(t('backgroundAudioStarted', [displayName]), 'success');
     } else {
       setStreamAudioLoading(null, false);
       if (response?.error === 'not_authorized') {
-        showStatus(chrome.i18n.getMessage('backgroundAudioNeedAuth'), 'error');
+        showStatus(t('backgroundAudioNeedAuth'), 'error');
       } else {
-        showStatus(`❌ ${response?.error || chrome.i18n.getMessage('backgroundAudioFailed')}`, 'error');
+        showStatus(`❌ ${response?.error || t('backgroundAudioFailed')}`, 'error');
       }
     }
   });
@@ -474,7 +504,7 @@ function attachAudioPlayButton(item, stream) {
   const btn = document.createElement('button');
   btn.className = 'btn-audio';
   btn.dataset.username = login;
-  btn.setAttribute('aria-label', chrome.i18n.getMessage('backgroundAudioPlay'));
+  btn.setAttribute('aria-label', t('backgroundAudioPlay'));
   btn.setAttribute('aria-pressed', 'false');
   btn.innerHTML = '<svg class="audio-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"></path><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"></path></svg>';
 
@@ -496,11 +526,11 @@ function attachAudioPlayButton(item, stream) {
 
   btn.addEventListener('mouseenter', (e) => {
     const tip = btn.disabled
-      ? (chrome.i18n.getMessage('backgroundAudioLoading') || '連線中...')
+      ? (t('backgroundAudioLoading') || '連線中...')
       : currentAudioState?.playing &&
         String(currentAudioState.username || '').toLowerCase() === login
-        ? chrome.i18n.getMessage('backgroundAudioStop')
-        : chrome.i18n.getMessage('backgroundAudioPlay');
+        ? t('backgroundAudioStop')
+        : t('backgroundAudioPlay');
     showUnifiedTooltip(e, tip);
   });
   btn.addEventListener('mousemove', (e) => moveUnifiedTooltip(e));
@@ -627,7 +657,7 @@ function renderChips(channels) {
   chips.querySelectorAll('.tag-remove').forEach((el) => {
     el.addEventListener('click', () => {
       const toRemove = el.getAttribute('data-channel');
-      const confirmMessage = chrome.i18n.getMessage('confirmDeleteChannel', [toRemove]);
+      const confirmMessage = t('confirmDeleteChannel', [toRemove]);
       showConfirmDialog(confirmMessage, () => {
         if (el.disabled) return;
       el.disabled = true;
@@ -639,14 +669,14 @@ function renderChips(channels) {
         }
         if (response?.ok) {
           renderChips(response.channels || []);
-          showStatus(chrome.i18n.getMessage('channelRemoved'), 'success');
+          showStatus(t('channelRemoved'), 'success');
         } else {
-          const msg = response?.error || chrome.i18n.getMessage('deleteFailed') || 'Delete failed';
+          const msg = response?.error || t('deleteFailed') || 'Delete failed';
           showStatus(`❌ ${msg}`, 'error');
           el.disabled = false;
         }
       });
-      }, null, chrome.i18n.getMessage('confirmDelete'));
+      }, null, t('confirmDelete'));
     });
   });
 }
@@ -679,7 +709,7 @@ function renderKickChips(channels) {
       const toRemove = el.getAttribute('data-kick-slug');
       if (!toRemove) return;
 
-      const confirmMessage = chrome.i18n.getMessage('confirmDeleteChannel', [toRemove]) || `確定要刪除 Kick 頻道「${toRemove}」嗎？`;
+      const confirmMessage = t('confirmDeleteChannel', [toRemove]) || `確定要刪除 Kick 頻道「${toRemove}」嗎？`;
       showConfirmDialog(confirmMessage, () => {
         if (el.disabled) return;
         el.disabled = true;
@@ -692,14 +722,14 @@ function renderKickChips(channels) {
           }
           if (response?.ok) {
             loadKickChannels();
-            showStatus(chrome.i18n.getMessage('channelRemoved') || '已刪除', 'success');
+            showStatus(t('channelRemoved') || '已刪除', 'success');
           } else {
-            const msg = response?.error || chrome.i18n.getMessage('deleteFailed') || 'Delete failed';
+            const msg = response?.error || t('deleteFailed') || 'Delete failed';
             showStatus(`❌ ${msg}`, 'error');
             el.disabled = false;
           }
         });
-      }, null, chrome.i18n.getMessage('confirmDelete'));
+      }, null, t('confirmDelete'));
     });
   });
 }
@@ -802,7 +832,12 @@ function loadSettings() {
     const autoBonusEnabledEl = document.getElementById('autoBonusEnabled');
     const chattersCountEnabledEl = document.getElementById('chattersCountEnabled');
     const sharedChatSourceEnabledEl = document.getElementById('sharedChatSourceEnabled');
-    
+    const themeModeEl = document.getElementById('themeMode');
+    if (themeModeEl) themeModeEl.value = ['auto', 'light', 'dark'].includes(s.themeMode) ? s.themeMode : 'auto';
+    applyThemeMode(s.themeMode);
+    const extensionLanguageEl = document.getElementById('extensionLanguage');
+    if (extensionLanguageEl) extensionLanguageEl.value = ['zh_TW', 'zh_CN', 'en', 'ja', 'ko'].includes(s.language) ? s.language : 'auto';
+
     if (muteNotificationsEl) muteNotificationsEl.checked = !!s.muteNotifications;
     if (hidePreviewsEl) hidePreviewsEl.checked = !!s.hidePreviews;
     if (pollMinutesEl) pollMinutesEl.value = Number(s.pollMinutes || 1);
@@ -955,7 +990,7 @@ function updateAuthHintText(authInfo = {}) {
 
   const isBlocked = !!authInfo?.needsManualLogin;
   const key = isBlocked ? 'authNeedsManualReloginHelp' : 'authorizeHelp';
-  authHelpText.textContent = chrome.i18n.getMessage(key) || '';
+  authHelpText.textContent = t(key) || '';
   if (authHelpBox) {
     authHelpBox.classList.toggle('auth-help-warning', isBlocked);
   }
@@ -1043,7 +1078,9 @@ function saveSettings() {
   const autoBonusEnabledEl = document.getElementById('autoBonusEnabled');
   const chattersCountEnabledEl = document.getElementById('chattersCountEnabled');
   const sharedChatSourceEnabledEl = document.getElementById('sharedChatSourceEnabled');
-  
+  const themeModeEl = document.getElementById('themeMode');
+  const extensionLanguageEl = document.getElementById('extensionLanguage');
+
   const settings = {
     muteNotifications: muteNotificationsEl ? muteNotificationsEl.checked : false,
     hidePreviews: hidePreviewsEl ? hidePreviewsEl.checked : false,
@@ -1060,8 +1097,12 @@ function saveSettings() {
     chattersCountEnabled: chattersCountEnabledEl ? chattersCountEnabledEl.checked : false,
     sharedChatSourceEnabled: sharedChatSourceEnabledEl
       ? sharedChatSourceEnabledEl.checked
-      : sharedChatSourceEnabledState === true
+      : sharedChatSourceEnabledState === true,
+    themeMode: themeModeEl ? themeModeEl.value : currentThemeMode,
+    language: extensionLanguageEl ? extensionLanguageEl.value : currentLanguage
   };
+  applyThemeMode(settings.themeMode);
+  if (settings.language !== currentLanguage) applyLanguage(settings.language);
   
   viewerCountSettings.useKDisplay = settings.useKDisplay;
   chatTranslationSettings.enabled = settings.translationEnabled;
@@ -1080,7 +1121,7 @@ function saveSettings() {
     }
     if (response?.ok) {
       sharedChatSourceEnabledState = settings.sharedChatSourceEnabled === true;
-      debugLog(chrome.i18n.getMessage('settingsAutoSaved'));
+      debugLog(t('settingsAutoSaved'));
       
       
       let formattedCustomPrefix = settings.customPrefix;
@@ -1305,14 +1346,14 @@ function createVodItemElement(vod, channelLogin) {
     badge.className = 'vod-badge';
     badge.style.cssText =
       'padding:2px 6px;border-radius:6px;background:#ef4444;color:#ffffff;border:1px solid #ef4444;font-size:10px;';
-    badge.textContent = chrome.i18n.getMessage('subscriberOnly') || 'Subscriber-only';
+    badge.textContent = t('subscriberOnly') || 'Subscriber-only';
     metaDiv.appendChild(badge);
   }
 
   const durationDiv = document.createElement('div');
-  durationDiv.className = 'vod-duration';
+  durationDiv.className = 'vod-duration-badge';
   durationDiv.textContent = duration;
-  metaDiv.appendChild(durationDiv);
+  thumbnailDiv.appendChild(durationDiv);
 
   const dateDiv = document.createElement('div');
   dateDiv.className = 'vod-date';
@@ -1403,7 +1444,7 @@ async function renderStreamList(streams, settings) {
   
   if (liveStreams.length === 0) {
     emptyState.classList.remove('hidden');
-    const noStreamsText = chrome.i18n.getMessage('noStreams');
+    const noStreamsText = t('noStreams');
     statusBar.textContent = noStreamsText;
     
     const settingsStatus = document.getElementById('settingsStatus');
@@ -1420,7 +1461,7 @@ async function renderStreamList(streams, settings) {
   emptyState.classList.add('hidden');
   
   const plural = liveStreams.length === 1 ? '' : 's';
-  const statusText = chrome.i18n.getMessage('streamsLive', [liveStreams.length, plural]);
+  const statusText = t('streamsLive', [liveStreams.length, plural]);
   statusBar.textContent = statusText;
   
   const settingsStatus = document.getElementById('settingsStatus');
@@ -1794,7 +1835,7 @@ function updateStreamItemContent(item, stream, settings) {
   
   const durationLabel = item.querySelector('.duration-label');
   if (!isKick && durationLabel && stream.created_at) {
-    const newDurationLabel = chrome.i18n.getMessage('liveStreamDuration', [formatStreamTime(stream.created_at)]);
+    const newDurationLabel = t('liveStreamDuration', [formatStreamTime(stream.created_at)]);
     if (durationLabel.textContent !== newDurationLabel) {
       durationLabel.textContent = newDurationLabel;
     }
@@ -1827,10 +1868,10 @@ async function createStreamItem(stream, settings) {
     removeBtn = document.createElement('button');
     removeBtn.className = 'remove-btn';
     removeBtn.textContent = '×';
-    removeBtn.setAttribute('aria-label', chrome.i18n.getMessage('remove'));
+    removeBtn.setAttribute('aria-label', t('remove'));
     removeBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const confirmMessage = chrome.i18n.getMessage('confirmDeleteChannel', [stream.username]);
+      const confirmMessage = t('confirmDeleteChannel', [stream.username]);
       showConfirmDialog(confirmMessage, () => {
       if (removeBtn.disabled) return;
       removeBtn.disabled = true;
@@ -1851,16 +1892,16 @@ async function createStreamItem(stream, settings) {
           }
           refresh();
         } else {
-          const msg = response?.error || chrome.i18n.getMessage('deleteFailed') || 'Delete failed';
+          const msg = response?.error || t('deleteFailed') || 'Delete failed';
           showStatus(`❌ ${msg}`, 'error');
           removeBtn.disabled = false;
         }
       });
-      }, null, chrome.i18n.getMessage('confirmDelete'));
+      }, null, t('confirmDelete'));
     });
 
     removeBtn.addEventListener('mouseenter', (e) => {
-      const tipText = chrome.i18n.getMessage('remove') || '移除';
+      const tipText = t('remove') || '移除';
       showUnifiedTooltip(e, tipText);
     });
     removeBtn.addEventListener('mousemove', (e) => {
@@ -1911,7 +1952,8 @@ async function createStreamItem(stream, settings) {
           ${thumbnailHtml}
           <div class="stream-info">
             <div class=\"stream-header\" style=\"display: flex; align-items: center; gap: 6px; margin-bottom: 4px; min-width: 0;\">
-              ${safeHttpsUrl(stream.channel.profile_image_url) ? `<img src=\"${escapeHtml(safeHttpsUrl(stream.channel.profile_image_url))}\" alt=\"${escapeHtml(stream.channel.display_name)}\" loading=\"lazy\" decoding=\"async\" class=\"streamer-avatar\" style=\"width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex-shrink: 0;\">` : ''}
+              ${safeHttpsUrl(stream.channel.profile_image_url) ? `<img src=\"${escapeHtml(safeHttpsUrl(stream.channel.profile_image_url))}\" alt=\"${escapeHtml(stream.channel.display_name)}\" loading=\"lazy\" decoding=\"async\" class=\"streamer-avatar\" style=\"width: 24px; height: 24px; border-radius: 50%; object-fit: cover; flex-shrink: 0;\">` : ''}
+              ${isKick ? `<span class=\"kick-badge\">KICK</span>` : ''}
               <span class=\"streamer-name\">${escapeHtml(stream.channel.display_name)}</span>
           </div>
             <div class="stream-title" data-full="${escapeHtml(originalTitle)}" data-translated="${escapeHtml(displayTitle)}">${escapeHtml(displayTitle)}</div>
@@ -1924,8 +1966,8 @@ async function createStreamItem(stream, settings) {
                 </svg>
               </div>
               <strong class="viewer-count">${formatViewerCount(stream.viewers || 0)}</strong>
-              <p class="viewer-label">${chrome.i18n.getMessage('viewerCount')}: ${formatViewerCount(stream.viewers || 0)}</p>
-                ${stream.game ? `<span class="game-name ${settings.hidePreviews ? 'game-name-full' : ''}">${escapeHtml(stream.game)}</span>` : ''}
+              <p class="viewer-label">${t('viewerCount')}: ${formatViewerCount(stream.viewers || 0)}</p>
+                ${stream.game ? `<span class="game-name ${settings.hidePreviews ? 'game-name-full' : ''}" title="${escapeHtml(stream.game)}">${escapeHtml(stream.game)}</span>` : ''}
             </div>
               <div class="duration-section" style="display:none"></div>
             </div>
@@ -1939,6 +1981,55 @@ async function createStreamItem(stream, settings) {
     while (tempDiv.firstChild) {
       item.appendChild(tempDiv.firstChild);
     }
+    {
+      const thumbEl = item.querySelector('.stream-thumbnail');
+      if (thumbEl && thumbEl.querySelector('img')) {
+        const previewCandidates = isKick
+          ? (kickThumbnailUrl ? [kickThumbnailUrl] : [])
+          : [`${getPreviewUrl(stream.username, 640, 360)}?t=${Math.floor(Date.now() / 300000)}`, getPreviewUrl(stream.username, 640, 360)];
+        let previewEl = null;
+        const positionPreview = (e) => {
+          if (!previewEl) return;
+          const padding = 12;
+          let x = e.clientX + padding;
+          let y = e.clientY + padding;
+          const rect = previewEl.getBoundingClientRect();
+          if (x + rect.width > window.innerWidth - 4) x = Math.max(4, window.innerWidth - rect.width - 4);
+          if (y + rect.height > window.innerHeight - 4) y = Math.max(4, window.innerHeight - rect.height - 4);
+          previewEl.style.left = `${x}px`;
+          previewEl.style.top = `${y}px`;
+        };
+        const showPreview = (e) => {
+          if (previewEl || !previewCandidates.length) return;
+          previewEl = document.createElement('div');
+          previewEl.style.cssText = [
+            'position: fixed',
+            'z-index: 10001',
+            'pointer-events: none',
+            'border-radius: 12px',
+            'overflow: hidden',
+            'box-shadow: 0 8px 24px rgba(0,0,0,0.35)',
+            'border: none',
+            'background: var(--bg-secondary)'
+          ].join(';');
+          const previewImg = document.createElement('img');
+          previewImg.style.cssText = 'display:block;width:320px;height:180px;object-fit:cover;';
+          applyImageFallback(previewImg, previewCandidates);
+          previewEl.appendChild(previewImg);
+          document.body.appendChild(previewEl);
+          positionPreview(e);
+        };
+        const hidePreview = () => {
+          if (previewEl) {
+            previewEl.remove();
+            previewEl = null;
+          }
+        };
+        thumbEl.addEventListener('mouseover', showPreview);
+        thumbEl.addEventListener('mousemove', positionPreview);
+        thumbEl.addEventListener('mouseout', hidePreview);
+      }
+    }
     try {
       chrome.storage.local.get(['tsn_favorites'], (obj) => {
         const fav = obj?.tsn_favorites || {};
@@ -1946,16 +2037,16 @@ async function createStreamItem(stream, settings) {
         const btn = document.createElement('button');
         btn.className = 'btn-fav';
         btn.setAttribute('data-channel-id', id);
-        btn.setAttribute('aria-label', chrome.i18n.getMessage('favoriteShort') || '我的最愛');
+        btn.setAttribute('aria-label', t('favoriteShort') || '我的最愛');
         btn.innerHTML = '<svg class="fav-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/></svg>';
         const icon = btn.querySelector('.fav-icon');
-        if (fav[id]) { btn.style.background = 'rgba(239, 68, 68, 0.9)'; icon.style.color = '#ffffff'; }
+        if (fav[id]) btn.classList.add('is-fav');
         item.appendChild(btn);
         {
           btn.addEventListener('mouseover', (e) => {
             const b = e.target.closest && e.target.closest('.btn-fav');
             if (b && b === btn) {
-              const tipText = fav[id] ? (chrome.i18n.getMessage('remove') || '移除') + ' ' + (chrome.i18n.getMessage('favoriteShort') || '我的最愛') : (chrome.i18n.getMessage('add') || '新增') + ' ' + (chrome.i18n.getMessage('favoriteShort') || '我的最愛');
+              const tipText = fav[id] ? (t('remove') || '移除') + ' ' + (t('favoriteShort') || '我的最愛') : (t('add') || '新增') + ' ' + (t('favoriteShort') || '我的最愛');
               showUnifiedTooltip(e, tipText);
             }
           });
@@ -1974,7 +2065,7 @@ async function createStreamItem(stream, settings) {
           });
         }
         btn.addEventListener('mouseenter', (e) => {
-          const tipText = fav[id] ? (chrome.i18n.getMessage('remove') || '移除') + ' ' + (chrome.i18n.getMessage('favoriteShort') || '我的最愛') : (chrome.i18n.getMessage('add') || '新增') + ' ' + (chrome.i18n.getMessage('favoriteShort') || '我的最愛');
+          const tipText = fav[id] ? (t('remove') || '移除') + ' ' + (t('favoriteShort') || '我的最愛') : (t('add') || '新增') + ' ' + (t('favoriteShort') || '我的最愛');
           showUnifiedTooltip(e, tipText);
         });
         btn.addEventListener('mouseleave', () => {
@@ -1992,10 +2083,7 @@ async function createStreamItem(stream, settings) {
             if (!fav2[id]) delete fav2[id];
             chrome.storage.local.set({ tsn_favorites: fav2 }, () => {
               const ic = btn.querySelector('.fav-icon');
-              if (ic) {
-                if (fav2[id]) { btn.style.background = 'rgba(239, 68, 68, 0.9)'; ic.style.color = '#ffffff'; }
-                else { btn.style.background = 'rgba(0,0,0,0.6)'; ic.style.color = '#ffffff'; }
-              }
+              btn.classList.toggle('is-fav', !!fav2[id]);
               hideUnifiedTooltip();
               refresh();
             });
@@ -2027,7 +2115,7 @@ function refresh() {
       debugLog('Error refreshing streams:', chrome.runtime.lastError.message);
       document.getElementById('loading').classList.add('hidden');
       document.getElementById('error').classList.remove('hidden');
-      document.getElementById('errorMessage').textContent = chrome.i18n.getMessage('unableToLoadStreamData');
+      document.getElementById('errorMessage').textContent = t('unableToLoadStreamData');
       return;
     }
     if (response?.payload) {
@@ -2044,7 +2132,7 @@ function refresh() {
     } else {
       document.getElementById('loading').classList.add('hidden');
       document.getElementById('error').classList.remove('hidden');
-      document.getElementById('errorMessage').textContent = chrome.i18n.getMessage('unableToLoadStreamData');
+      document.getElementById('errorMessage').textContent = t('unableToLoadStreamData');
     }
   });
 }
@@ -2150,7 +2238,7 @@ function renderChannelsList() {
       showChannelsEmpty();
       
       if (channelsStatus) {
-        channelsStatus.textContent = chrome.i18n.getMessage('noChannels');
+        channelsStatus.textContent = t('noChannels');
       }
       if (channelsLastUpdate) {
         channelsLastUpdate.textContent = new Date().toLocaleTimeString(navigator.language, { 
@@ -2165,7 +2253,7 @@ function renderChannelsList() {
     
     if (channelsStatus) {
       const totalChannels = twitchPayload.length;
-      channelsStatus.textContent = chrome.i18n.getMessage('trackedChannelsCount', [totalChannels]);
+      channelsStatus.textContent = t('trackedChannelsCount', [totalChannels]);
     }
     if (channelsLastUpdate) {
       channelsLastUpdate.textContent = new Date().toLocaleTimeString(navigator.language, { 
@@ -2219,7 +2307,7 @@ function renderChannelsList() {
           const uinfo = map[loginKey] || {};
           const description = uinfo.description || '';
         const followedAtRaw = channel.followedAt || null;
-        let followDisplay = chrome.i18n.getMessage('unknown') || 'Unknown';
+        let followDisplay = t('unknown') || 'Unknown';
         let followTitle = '';
         if (followedAtRaw) {
           const followedDate = new Date(followedAtRaw);
@@ -2231,18 +2319,18 @@ function renderChannelsList() {
           const days = totalDays % 365;
           if (years > 0) {
             followDisplay = days > 0
-              ? chrome.i18n.getMessage('followAgeYearsDays', [years, days])
-              : chrome.i18n.getMessage('followAgeYearsOnly', [years]);
+              ? t('followAgeYearsDays', [years, days])
+              : t('followAgeYearsOnly', [years]);
           } else if (totalDays > 0) {
-            followDisplay = chrome.i18n.getMessage('followAgeDaysOnly', [totalDays]);
+            followDisplay = t('followAgeDaysOnly', [totalDays]);
           } else {
             const hours = Math.floor(diffMs / (1000 * 60 * 60));
             const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-            const msg = chrome.i18n.getMessage('followAgeHoursMinutes', [hours, minutes]);
+            const msg = t('followAgeHoursMinutes', [hours, minutes]);
             if (msg) {
               followDisplay = msg;
             } else {
-              followDisplay = `${chrome.i18n.getMessage('followingFor') || 'Following for'} ${hours}${chrome.i18n.getMessage('hours')}${minutes}${chrome.i18n.getMessage('minutes')}`;
+              followDisplay = `${t('followingFor') || 'Following for'} ${hours}${t('hours')}${minutes}${t('minutes')}`;
             }
           }
           followTitle = followedDate.toLocaleString(navigator.language);
@@ -2256,9 +2344,9 @@ function renderChannelsList() {
               <div class="channel-item fade-in" data-channel-id="${escapeHtml(login)}" style="position: relative;">
             <div class="channel-header" style="position: relative; padding-right: 24px;">
               <div class="channel-name" style="display: flex; align-items: center; gap: 8px;">
-                ${safeHttpsUrl(uinfo.profile_image_url) ? `<img src="${escapeHtml(safeHttpsUrl(uinfo.profile_image_url))}" alt="${escapeHtml(displayName)}" loading="lazy" decoding="async" class="channel-avatar" style="width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex-shrink: 0; border: 1px solid var(--border-light);">` : ''}
+                ${safeHttpsUrl(uinfo.profile_image_url) ? `<img src="${escapeHtml(safeHttpsUrl(uinfo.profile_image_url))}" alt="${escapeHtml(displayName)}" loading="lazy" decoding="async" class="channel-avatar" style="width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex-shrink: 0;">` : ''}
                 <span>${escapeHtml(nameLine)}</span>
-                    <button class="btn-fav" data-channel-id="${escapeHtml(login)}" style="position:absolute; right:4px; top:50%; transform: translateY(-50%); width:24px; height:24px; padding:0; background:rgba(0,0,0,0.6); border:none; border-radius:6px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; opacity:0; visibility:hidden; transition:all 0.2s ease; backdrop-filter:blur(8px);">
+                    <button class="btn-fav${isFav(login) ? ' is-fav' : ''}" data-channel-id="${escapeHtml(login)}" style="position:absolute; right:4px; top:50%; transform: translateY(-50%); width:28px; height:28px; padding:0; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; opacity:0; visibility:hidden; transition:all 0.15s ease;">
                       <svg class="fav-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transition:all 0.2s ease;">
                     <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"></path>
                   </svg>
@@ -2272,7 +2360,7 @@ function renderChannelsList() {
 			
             <div class="channel-footer">
             <div class="channel-notification">
-              <span class="notification-label">${chrome.i18n.getMessage('enableNotifications')}</span>
+              <span class="notification-label">${t('enableNotifications')}</span>
               <label class="toggle-switch">
                 <input type="checkbox" ${isNotificationEnabled ? 'checked' : ''} 
                        data-channel-id="${escapeHtml(login)}">
@@ -2280,19 +2368,19 @@ function renderChannelsList() {
               </label>
             </div>
               <hr class="channel-hr"><div class="channel-actions">
-                <button class="btn-go-channel" data-channel-id="${escapeHtml(login)}" data-channel-name="${escapeHtml(displayName)}" title="${chrome.i18n.getMessage('goToChannel') || 'Go to channel'}">
+                <button class="btn-go-channel" data-channel-id="${escapeHtml(login)}" data-channel-name="${escapeHtml(displayName)}" title="${t('goToChannel') || 'Go to channel'}">
                   <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M3 12h13"></path><path d="m11 18 6-6-6-6"></path>
                   </svg>
-                  ${chrome.i18n.getMessage('goToChannel') || 'Go to channel'}
+                  ${t('goToChannel') || 'Go to channel'}
                 </button>
-                <button class="btn-vod" data-channel-id="${escapeHtml(login)}" data-channel-name="${escapeHtml(displayName)}" title="${chrome.i18n.getMessage('viewVods') || 'View VODs'}">
+                <button class="btn-vod" data-channel-id="${escapeHtml(login)}" data-channel-name="${escapeHtml(displayName)}" title="${t('viewVods') || 'View VODs'}">
                 <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
                   <line x1="8" y1="21" x2="16" y2="21"></line>
                   <line x1="12" y1="17" x2="12" y2="21"></line>
                 </svg>
-                  ${chrome.i18n.getMessage('vodsShort') || 'VODs'}
+                  ${t('vodsShort') || 'VODs'}
               </button>
               </div>
             </div>
@@ -2481,7 +2569,7 @@ function renderChannelsList() {
               icon.style.stroke = '#ffffff';
             }
           }
-          const tipText = fav[id] ? (chrome.i18n.getMessage('remove') || '移除') + ' ' + (chrome.i18n.getMessage('favoriteShort') || '我的最愛') : (chrome.i18n.getMessage('add') || '新增') + ' ' + (chrome.i18n.getMessage('favoriteShort') || '我的最愛');
+          const tipText = fav[id] ? (t('remove') || '移除') + ' ' + (t('favoriteShort') || '我的最愛') : (t('add') || '新增') + ' ' + (t('favoriteShort') || '我的最愛');
           showUnifiedTooltip(e, tipText);
         });
       }
@@ -2631,18 +2719,7 @@ function renderChannelsList() {
             fav[id] = fav[id] ? false : true;
             if (!fav[id]) delete fav[id];
             chrome.storage.local.set({ tsn_favorites: fav }, () => {
-              const icon = btn.querySelector('.fav-icon');
-              if (icon) {
-                if (fav[id]) { 
-                  btn.style.background = 'rgba(239, 68, 68, 0.9)';
-                  icon.style.fill = '#ffffff';
-                  icon.style.stroke = '#ffffff';
-                } else { 
-                  btn.style.background = 'rgba(0,0,0,0.6)';
-                  icon.style.fill = 'none';
-                  icon.style.stroke = '#ffffff';
-                }
-              }
+              btn.classList.toggle('is-fav', !!fav[id]);
               refresh();
                 
                 setTimeout(() => {
@@ -2691,7 +2768,7 @@ document.getElementById('addChannel').addEventListener('click', () => {
   const input = document.getElementById('channelInput');
   const value = input.value.trim();
   if (!value) {
-    showStatus(chrome.i18n.getMessage('pleaseEnterChannelName'), 'error');
+    showStatus(t('pleaseEnterChannelName'), 'error');
     return;
   }
   
@@ -2699,13 +2776,13 @@ document.getElementById('addChannel').addEventListener('click', () => {
   chrome.runtime.sendMessage({ type: 'streams:add', usernames: newChannels }, (response) => {
     if (chrome.runtime.lastError) {
       debugLog('Error adding channels:', chrome.runtime.lastError.message);
-      showStatus(`❌ ${chrome.i18n.getMessage('addFailed', [chrome.runtime.lastError.message])}`, 'error');
+      showStatus(`❌ ${t('addFailed', [chrome.runtime.lastError.message])}`, 'error');
       return;
     }
     if (response?.ok) {
       input.value = '';
       renderChips(response.channels || []);
-      showStatus(chrome.i18n.getMessage('addedChannels', [newChannels.length]), 'success');
+      showStatus(t('addedChannels', [newChannels.length]), 'success');
       saveSettings();
       
       const currentTab = document.querySelector('.tab-btn.active');
@@ -2713,7 +2790,7 @@ document.getElementById('addChannel').addEventListener('click', () => {
         renderChannelsList();
       }
     } else {
-      showStatus(chrome.i18n.getMessage('addChannelFailed'), 'error');
+      showStatus(t('addChannelFailed'), 'error');
     }
   });
 });
@@ -2722,7 +2799,7 @@ document.getElementById('addKickChannel')?.addEventListener('click', () => {
   const input = document.getElementById('kickChannelInput');
   const value = input?.value?.trim?.() || '';
   if (!value) {
-    showStatus(chrome.i18n.getMessage('pleaseEnterChannelName'), 'error');
+    showStatus(t('pleaseEnterChannelName'), 'error');
     return;
   }
 
@@ -2736,13 +2813,13 @@ document.getElementById('addKickChannel')?.addEventListener('click', () => {
     if (response?.ok) {
       if (input) input.value = '';
       loadKickChannels();
-      showStatus(chrome.i18n.getMessage('addedChannels', [newSlugs.length]) || `已新增 ${newSlugs.length} 個 Kick 頻道`, 'success');
+      showStatus(t('addedChannels', [newSlugs.length]) || `已新增 ${newSlugs.length} 個 Kick 頻道`, 'success');
       const currentTab = document.querySelector('.tab-btn.active');
       if (currentTab && currentTab.id === 'streamsTab') {
         refresh();
       }
     } else {
-      showStatus(chrome.i18n.getMessage('addChannelFailed') || 'Kick add failed', 'error');
+      showStatus(t('addChannelFailed') || 'Kick add failed', 'error');
     }
   });
 });
@@ -2768,24 +2845,24 @@ document.getElementById('addKickChannel')?.addEventListener('click', () => {
           authPath.setAttribute('d', 'M21 12a9 9 0 11-6.219-8.56');
           authSvg.appendChild(authPath);
           btn.appendChild(authSvg);
-          btn.appendChild(document.createTextNode(chrome.i18n.getMessage('authorizing')));
+          btn.appendChild(document.createTextNode(t('authorizing')));
           
           chrome.runtime.sendMessage({ type: 'auth:start' }, (response) => {
             btn.disabled = false;
-            btn.textContent = `🔑 ${chrome.i18n.getMessage('authorizeTwitchAccount')}`;
+            btn.textContent = `🔑 ${t('authorizeTwitchAccount')}`;
             
             if (chrome.runtime.lastError) {
               debugLog('Error during authorization:', chrome.runtime.lastError.message);
-              showStatus(`❌ ${chrome.i18n.getMessage('authorizationFailed', [chrome.runtime.lastError.message])}`, 'error');
+              showStatus(`❌ ${t('authorizationFailed', [chrome.runtime.lastError.message])}`, 'error');
               return;
             }
             if (response?.ok) {
-              showStatus(`✅ ${chrome.i18n.getMessage('authorizationSuccess')}`, 'success');
+              showStatus(`✅ ${t('authorizationSuccess')}`, 'success');
               updateAuthStatus(true);
               refresh();
               promptEnableAutoFollow();
             } else {
-              showStatus(`❌ ${chrome.i18n.getMessage('authorizationFailed', [response?.error || chrome.i18n.getMessage('unknown')])}`, 'error');
+              showStatus(`❌ ${t('authorizationFailed', [response?.error || t('unknown')])}`, 'error');
             }
           });
         });
@@ -2811,25 +2888,25 @@ document.getElementById('addKickChannel')?.addEventListener('click', () => {
           authPath.setAttribute('d', 'M21 12a9 9 0 11-6.219-8.56');
           authSvg.appendChild(authPath);
           btn.appendChild(authSvg);
-          btn.appendChild(document.createTextNode(chrome.i18n.getMessage('authorizing')));
+          btn.appendChild(document.createTextNode(t('authorizing')));
           
           chrome.runtime.sendMessage({ type: 'auth:start' }, (response) => {
             btn.disabled = false;
-            btn.textContent = `🔑 ${chrome.i18n.getMessage('authorizeTwitchAccount')}`;
+            btn.textContent = `🔑 ${t('authorizeTwitchAccount')}`;
             
             if (chrome.runtime.lastError) {
               debugLog('Error during authorization:', chrome.runtime.lastError.message);
-              showStatus(`❌ ${chrome.i18n.getMessage('authorizationFailed', [chrome.runtime.lastError.message])}`, 'error');
+              showStatus(`❌ ${t('authorizationFailed', [chrome.runtime.lastError.message])}`, 'error');
               return;
             }
             if (response?.ok) {
-              showStatus(`✅ ${chrome.i18n.getMessage('authorizationSuccess')}`, 'success');
+              showStatus(`✅ ${t('authorizationSuccess')}`, 'success');
               updateAuthStatus(true);
               refresh();
               loadUserProfile();
               promptEnableAutoFollow();
             } else {
-              showStatus(`❌ ${chrome.i18n.getMessage('authorizationFailed', [response?.error || chrome.i18n.getMessage('unknown')])}`, 'error');
+              showStatus(`❌ ${t('authorizationFailed', [response?.error || t('unknown')])}`, 'error');
             }
           });
         });
@@ -2855,25 +2932,25 @@ document.getElementById('addKickChannel')?.addEventListener('click', () => {
           authPath.setAttribute('d', 'M21 12a9 9 0 11-6.219-8.56');
           authSvg.appendChild(authPath);
           btn.appendChild(authSvg);
-          btn.appendChild(document.createTextNode(chrome.i18n.getMessage('authorizing')));
+          btn.appendChild(document.createTextNode(t('authorizing')));
           
           chrome.runtime.sendMessage({ type: 'auth:start' }, (response) => {
             btn.disabled = false;
-            btn.textContent = `🔑 ${chrome.i18n.getMessage('authorizeTwitchAccount')}`;
+            btn.textContent = `🔑 ${t('authorizeTwitchAccount')}`;
             
             if (chrome.runtime.lastError) {
               debugLog('Error during authorization:', chrome.runtime.lastError.message);
-              showStatus(`❌ ${chrome.i18n.getMessage('authorizationFailed', [chrome.runtime.lastError.message])}`, 'error');
+              showStatus(`❌ ${t('authorizationFailed', [chrome.runtime.lastError.message])}`, 'error');
               return;
             }
             if (response?.ok) {
-              showStatus(`✅ ${chrome.i18n.getMessage('authorizationSuccess')}`, 'success');
+              showStatus(`✅ ${t('authorizationSuccess')}`, 'success');
               updateAuthStatus(true);
               refresh();
               loadUserProfile();
               promptEnableAutoFollow();
             } else {
-              showStatus(`❌ ${chrome.i18n.getMessage('authorizationFailed', [response?.error || chrome.i18n.getMessage('unknown')])}`, 'error');
+              showStatus(`❌ ${t('authorizationFailed', [response?.error || t('unknown')])}`, 'error');
             }
           });
         });
@@ -2899,27 +2976,27 @@ document.getElementById('addKickChannel')?.addEventListener('click', () => {
           fetchPath.setAttribute('d', 'M21 12a9 9 0 11-6.219-8.56');
           fetchSvg.appendChild(fetchPath);
           btn.appendChild(fetchSvg);
-          btn.appendChild(document.createTextNode(chrome.i18n.getMessage('fetching')));
+          btn.appendChild(document.createTextNode(t('fetching')));
           
           chrome.runtime.sendMessage({ type: 'test:autoFollow' }, (response) => {
             btn.disabled = false;
-            btn.textContent = chrome.i18n.getMessage('manualTriggerAutoFetch');
+            btn.textContent = t('manualTriggerAutoFetch');
             
             if (chrome.runtime.lastError) {
               debugLog('Error triggering auto-follow:', chrome.runtime.lastError.message);
-              showStatus(`❌ ${chrome.i18n.getMessage('fetchFailed', [chrome.runtime.lastError.message])}`, 'error');
+              showStatus(`❌ ${t('fetchFailed', [chrome.runtime.lastError.message])}`, 'error');
               return;
             }
             if (response?.ok) {
               let message = '';
               if (response.newCount > 0 && response.removedCount > 0) {
-                message = `✅ ${chrome.i18n.getMessage('syncComplete', [response.newCount, response.removedCount])}`;
+                message = `✅ ${t('syncComplete', [response.newCount, response.removedCount])}`;
               } else if (response.newCount > 0) {
-                message = `✅ ${chrome.i18n.getMessage('fetchSuccess', [response.newCount])}`;
+                message = `✅ ${t('fetchSuccess', [response.newCount])}`;
               } else if (response.removedCount > 0) {
-                message = `✅ ${chrome.i18n.getMessage('removedChannels', [response.removedCount])}`;
+                message = `✅ ${t('removedChannels', [response.removedCount])}`;
               } else {
-                message = `✅ ${chrome.i18n.getMessage('fetchComplete', [response.count])}`;
+                message = `✅ ${t('fetchComplete', [response.count])}`;
               }
               showStatus(message, 'success');
               loadChannels();
@@ -2929,7 +3006,7 @@ document.getElementById('addKickChannel')?.addEventListener('click', () => {
                 renderChannelsList();
               }
             } else {
-              showStatus(`❌ ${chrome.i18n.getMessage('fetchFailed', [response?.error || chrome.i18n.getMessage('unknown')])}`, 'error');
+              showStatus(`❌ ${t('fetchFailed', [response?.error || t('unknown')])}`, 'error');
             }
           });
         });
@@ -2992,7 +3069,7 @@ function showChoiceDialog(title, message, confirmText, onConfirm, onCancel, canc
   const cancelBtn = document.createElement('button');
   cancelBtn.id = 'choiceCancel';
   cancelBtn.style.cssText = 'padding: 8px 16px; background: var(--bg-tertiary); color: var(--text-secondary); border: 1px solid var(--border-light); border-radius: var(--radius-sm); cursor: pointer; font-size: 13px; font-weight: 500;';
-  cancelBtn.textContent = cancelText || chrome.i18n.getMessage('cancel') || 'Cancel';
+  cancelBtn.textContent = cancelText || t('cancel') || 'Cancel';
   
   const okBtn = document.createElement('button');
   okBtn.id = 'choiceOk';
@@ -3022,9 +3099,9 @@ function enableAutoFollowSetting() {
 }
 
 function promptEnableAutoFollow() {
-  const title = chrome.i18n.getMessage('autoFollowPromptTitle') || 'Enable Auto Tracking?';
-  const message = chrome.i18n.getMessage('autoFollowPromptMessage') || 'When enabled, it will automatically sync streamers you follow on your Twitch account';
-  const confirmText = chrome.i18n.getMessage('enableAction') || 'Enable';
+  const title = t('autoFollowPromptTitle') || 'Enable Auto Tracking?';
+  const message = t('autoFollowPromptMessage') || 'When enabled, it will automatically sync streamers you follow on your Twitch account';
+  const confirmText = t('enableAction') || 'Enable';
   showChoiceDialog(title, message, confirmText, enableAutoFollowSetting, () => {
     try { chrome.storage.local.set({ autoFollowPromptCompleted: true }); } catch (_) {}
   });
@@ -3076,7 +3153,7 @@ function showConfirmDialog(message, onConfirm, onCancel, confirmText = null) {
   
   const titleDiv2 = document.createElement('div');
   titleDiv2.style.cssText = 'font-size: 16px; font-weight: 600; color: var(--text-primary); margin-bottom: var(--spacing-sm);';
-  titleDiv2.textContent = confirmText || chrome.i18n.getMessage('confirmDelete') || 'Confirm';
+  titleDiv2.textContent = confirmText || t('confirmDelete') || 'Confirm';
   
   const messageDiv2 = document.createElement('div');
   messageDiv2.style.cssText = 'font-size: 14px; color: var(--text-secondary); line-height: 1.5;';
@@ -3107,12 +3184,12 @@ function showConfirmDialog(message, onConfirm, onCancel, confirmText = null) {
   const cancelBtn2 = document.createElement('button');
   cancelBtn2.id = 'confirmCancel';
   cancelBtn2.style.cssText = 'padding: 8px 16px; background: var(--bg-tertiary); color: var(--text-secondary); border: 1px solid var(--border-light); border-radius: var(--radius-sm); cursor: pointer; font-size: 13px; font-weight: 500;';
-  cancelBtn2.textContent = chrome.i18n.getMessage('cancel') || 'Cancel';
+  cancelBtn2.textContent = t('cancel') || 'Cancel';
   
   const okBtn2 = document.createElement('button');
   okBtn2.id = 'confirmOk';
   okBtn2.style.cssText = 'padding: 8px 16px; background: #ef4444; color: white; border: 1px solid #ef4444; border-radius: var(--radius-sm); cursor: pointer; font-size: 13px; font-weight: 500;';
-  okBtn2.textContent = confirmText || chrome.i18n.getMessage('deleteAllChannels');
+  okBtn2.textContent = confirmText || t('deleteAllChannels');
   
   buttonDiv2.appendChild(cancelBtn2);
   buttonDiv2.appendChild(okBtn2);
@@ -3149,7 +3226,7 @@ function showConfirmDialog(message, onConfirm, onCancel, confirmText = null) {
 }
 
 function deleteAllChannels() {
-  const confirmMessage = chrome.i18n.getMessage('deleteAllChannelsConfirm');
+  const confirmMessage = t('deleteAllChannelsConfirm');
   showConfirmDialog(confirmMessage, () => {
     chrome.runtime.sendMessage({ type: 'streams:deleteAll' }, (response) => {
       if (chrome.runtime.lastError) {
@@ -3158,11 +3235,11 @@ function deleteAllChannels() {
         return;
       }
       if (response?.ok) {
-        showStatus(chrome.i18n.getMessage('allChannelsDeleted'), 'success');
+        showStatus(t('allChannelsDeleted'), 'success');
         renderChips([]);
         refresh();
       } else {
-        showStatus(`❌ ${response?.error || chrome.i18n.getMessage('deleteFailed') || 'Delete failed'}`, 'error');
+        showStatus(`❌ ${response?.error || t('deleteFailed') || 'Delete failed'}`, 'error');
       }
     });
   });
@@ -3170,7 +3247,7 @@ function deleteAllChannels() {
 
 function deleteAllKickChannels() {
   const confirmMessage =
-    chrome.i18n.getMessage('deleteAllKickChannelsConfirm') ||
+    t('deleteAllKickChannelsConfirm') ||
     '確定要刪除所有 Kick 頻道嗎？<br>此操作無法復原。';
 
   showConfirmDialog(confirmMessage, () => {
@@ -3181,11 +3258,11 @@ function deleteAllKickChannels() {
         return;
       }
       if (response?.ok) {
-        showStatus(chrome.i18n.getMessage('allKickChannelsDeleted') || '已刪除所有 Kick 頻道', 'success');
+        showStatus(t('allKickChannelsDeleted') || '已刪除所有 Kick 頻道', 'success');
         loadKickChannels();
         refresh();
       } else {
-        showStatus(`❌ ${response?.error || chrome.i18n.getMessage('deleteFailed') || 'Delete failed'}`, 'error');
+        showStatus(`❌ ${response?.error || t('deleteFailed') || 'Delete failed'}`, 'error');
       }
     });
   });
@@ -3193,13 +3270,34 @@ function deleteAllKickChannels() {
 
 document.addEventListener('DOMContentLoaded', () => {
       initAudioBarControls();
-      const settingsElements = ['muteNotifications', 'hidePreviews', 'pollMinutes', 'autoFollow', 'translationEnabled', 'translationProvider', 'targetLanguage', 'customPrefix', 'useKDisplay', 'autoBonusEnabled', 'chattersCountEnabled'];
+      const settingsElements = ['muteNotifications', 'hidePreviews', 'pollMinutes', 'autoFollow', 'translationEnabled', 'translationProvider', 'targetLanguage', 'customPrefix', 'useKDisplay', 'autoBonusEnabled', 'chattersCountEnabled', 'themeMode', 'extensionLanguage'];
   settingsElements.forEach(id => {
     const element = document.getElementById(id);
     if (element) {
       addListenerOnce(element, 'change', saveSettings, `setting_${id}`);
     }
   });
+
+  window.showSupportHint = (anchor, kind) => {
+    if (!anchor) return;
+    document.querySelectorAll('.support-hint').forEach((el) => el.remove());
+    const hint = document.createElement('div');
+    hint.className = 'support-hint';
+    const link = document.createElement('a');
+    link.href = 'https://ko-fi.com/pocket377';
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = t(kind === 'import' ? 'supportHintImportText' : 'supportHintText') || 'Backup done! If you like this tool, feel free to buy me a coffee!';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'support-hint-close';
+    close.setAttribute('aria-label', 'Close');
+    close.textContent = '×';
+    close.addEventListener('click', () => hint.remove());
+    hint.append(link, close);
+    const row = anchor.closest('.backup-buttons, .drive-panel__actions, .settings-grid') || anchor.parentElement;
+    (row || anchor).after(hint);
+  };
 
   const exportBtn = document.getElementById('exportSettings');
   if (exportBtn) {
@@ -3226,7 +3324,8 @@ document.addEventListener('DOMContentLoaded', () => {
         document.body.removeChild(link);
         URL.revokeObjectURL(url);
         
-        showStatus(`✅ ${chrome.i18n.getMessage('exportSuccess')}`, 'success');
+        showStatus(`✅ ${t('exportSuccess')}`, 'success');
+        window.showSupportHint(exportBtn);
       } else {
         showStatus(`❌ ${response?.error || 'Export failed'}`, 'error');
       }
@@ -3247,11 +3346,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const file = event.target.files[0];
     event.target.value = '';
     if (file && file.size > 5 * 1024 * 1024) {
-      showStatus(`❌ ${chrome.i18n.getMessage('importFailed', ['File too large'])}`, 'error');
+      showStatus(`❌ ${t('importFailed', ['File too large'])}`, 'error');
       return;
     }
     if (!file) {
-      showStatus(`❌ ${chrome.i18n.getMessage('noFileSelected')}`, 'error');
+      showStatus(`❌ ${t('noFileSelected')}`, 'error');
       return;
     }
 
@@ -3264,7 +3363,7 @@ document.addEventListener('DOMContentLoaded', () => {
           throw new Error('Invalid settings file format');
         }
 
-        const confirmMessage = chrome.i18n.getMessage('importConfirm', [importData.timestamp || 'Unknown']);
+        const confirmMessage = t('importConfirm', [importData.timestamp || 'Unknown']);
         showConfirmDialog(confirmMessage, () => {
           chrome.runtime.sendMessage({ type: 'settings:import', data: importData }, (response) => {
             if (chrome.runtime.lastError) {
@@ -3273,22 +3372,23 @@ document.addEventListener('DOMContentLoaded', () => {
               return;
             }
             if (response?.ok) {
-              showStatus(`✅ ${chrome.i18n.getMessage('importSuccess')}`, 'success');
+              showStatus(`✅ ${t('importSuccess')}`, 'success');
+              window.showSupportHint(importBtn, 'import');
               loadSettings();
               setTimeout(() => {
                 refresh();
               }, 100);
             } else {
-              showStatus(`❌ ${chrome.i18n.getMessage('importFailed', [response?.error || 'Unknown error'])}`, 'error');
+              showStatus(`❌ ${t('importFailed', [response?.error || 'Unknown error'])}`, 'error');
             }
           });
-        }, null, chrome.i18n.getMessage('confirmImport'));
+        }, null, t('confirmImport'));
       } catch (error) {
         console.error('Error parsing import file:', error);
-        showStatus(`❌ ${chrome.i18n.getMessage('importFailed', [error.message])}`, 'error');
+        showStatus(`❌ ${t('importFailed', [error.message])}`, 'error');
       }
     };
-    reader.onerror = () => showStatus(`❌ ${chrome.i18n.getMessage('importFailed', ['Read error'])}`, 'error');
+    reader.onerror = () => showStatus(`❌ ${t('importFailed', ['Read error'])}`, 'error');
     reader.readAsText(file);
     });
     
@@ -3305,36 +3405,77 @@ document.addEventListener('DOMContentLoaded', () => {
     deleteAllKickBtn.addEventListener('click', deleteAllKickChannels);
   }
 
-  const kickChannelSection = document.getElementById('kickChannelSection');
-  const kickSectionToggle = document.getElementById('kickSectionToggle');
-  if (kickChannelSection && kickSectionToggle) {
-    const KICK_SECTION_COLLAPSED_KEY = 'tsn_kick_section_collapsed';
-
-    const applyKickSectionCollapsed = (collapsed) => {
-      kickChannelSection.classList.toggle('is-collapsed', collapsed);
-      kickSectionToggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-    };
-
-    chrome.storage.local.get([KICK_SECTION_COLLAPSED_KEY], (result) => {
-      if (chrome.runtime.lastError) return;
-      const stored = result?.[KICK_SECTION_COLLAPSED_KEY];
-      applyKickSectionCollapsed(stored !== false);
-    });
-
-    const toggleKickSection = () => {
-      const collapsed = !kickChannelSection.classList.contains('is-collapsed');
-      applyKickSectionCollapsed(collapsed);
-      try {
-        chrome.storage.local.set({ [KICK_SECTION_COLLAPSED_KEY]: collapsed });
-      } catch (_) {}
-    };
-
-    kickSectionToggle.addEventListener('click', toggleKickSection);
-    kickSectionToggle.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        toggleKickSection();
+  const COLLAPSED_SECTIONS_KEY = 'tsn_collapsed_sections';
+  document.querySelectorAll('.settings-section').forEach((section) => {
+    if (section.id === 'donationSection' || section.id === 'autoTrackingSection') return;
+    const title = section.querySelector(':scope > .section-title');
+    if (!title) return;
+    section.classList.add('settings-section--collapsible');
+    let body = section.querySelector(':scope > .section-body');
+    if (!body) {
+      body = document.createElement('div');
+      body.className = 'section-body';
+      if (section.id) body.id = `${section.id}Body`;
+      title.after(body);
+      let node = body.nextSibling;
+      while (node) {
+        const next = node.nextSibling;
+        body.appendChild(node);
+        node = next;
       }
+    }
+    if (!title.classList.contains('section-title--toggle')) {
+      title.classList.add('section-title--toggle');
+      title.setAttribute('role', 'button');
+      title.setAttribute('tabindex', '0');
+      title.setAttribute('aria-expanded', 'true');
+      if (body.id) title.setAttribute('aria-controls', body.id);
+      const chevron = document.createElement('span');
+      chevron.className = 'section-chevron';
+      chevron.setAttribute('aria-hidden', 'true');
+      chevron.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
+      title.appendChild(chevron);
+    }
+  });
+  const collapsibleSections = document.querySelectorAll('.settings-section--collapsible');
+  if (collapsibleSections.length) {
+    const defaults = { kickChannelSection: true };
+    const applyCollapsed = (section, toggle, collapsed) => {
+      section.classList.toggle('is-collapsed', collapsed);
+      toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    };
+    chrome.storage.local.get([COLLAPSED_SECTIONS_KEY, 'tsn_kick_section_collapsed'], (result) => {
+      if (chrome.runtime.lastError) return;
+      const stored = result?.[COLLAPSED_SECTIONS_KEY] || {};
+      if (stored.kickChannelSection === undefined && result?.tsn_kick_section_collapsed !== undefined) {
+        stored.kickChannelSection = result.tsn_kick_section_collapsed !== false;
+      }
+      collapsibleSections.forEach((section) => {
+        const toggle = section.querySelector('.section-title--toggle');
+        if (!toggle) return;
+        const collapsed = stored[section.id] !== undefined ? !!stored[section.id] : !!defaults[section.id];
+        applyCollapsed(section, toggle, collapsed);
+      });
+    });
+    collapsibleSections.forEach((section) => {
+      const toggle = section.querySelector('.section-title--toggle');
+      if (!toggle) return;
+      const flip = () => {
+        const collapsed = !section.classList.contains('is-collapsed');
+        applyCollapsed(section, toggle, collapsed);
+        chrome.storage.local.get([COLLAPSED_SECTIONS_KEY], (result) => {
+          const stored = result?.[COLLAPSED_SECTIONS_KEY] || {};
+          stored[section.id] = collapsed;
+          chrome.storage.local.set({ [COLLAPSED_SECTIONS_KEY]: stored });
+        });
+      };
+      toggle.addEventListener('click', flip);
+      toggle.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          flip();
+        }
+      });
     });
   }
 
@@ -3415,7 +3556,7 @@ chrome.runtime.onMessage.addListener((msg) => {
       const nextLogin = String(msg.state.username || '').toLowerCase();
       if (!wasPlaying || prevLogin !== nextLogin) {
         const name = msg.state.displayName || msg.state.username || '';
-        showStatus(chrome.i18n.getMessage('backgroundAudioStarted', [name]), 'success');
+        showStatus(t('backgroundAudioStarted', [name]), 'success');
       }
     }
   }
@@ -3430,9 +3571,9 @@ chrome.runtime.onMessage.addListener((msg) => {
     setStreamAudioLoading(null, false);
     updateAudioBar(null);
     if (msg.error === 'not_authorized') {
-      showStatus(chrome.i18n.getMessage('backgroundAudioNeedAuth'), 'error');
+      showStatus(t('backgroundAudioNeedAuth'), 'error');
     } else {
-      showStatus(`❌ ${msg.error || chrome.i18n.getMessage('backgroundAudioFailed')}`, 'error');
+      showStatus(`❌ ${msg.error || t('backgroundAudioFailed')}`, 'error');
     }
   }
 });
@@ -3580,7 +3721,7 @@ function i18n() {
   
   elements.forEach(element => {
     const key = element.getAttribute('data-i18n');
-    const message = chrome.i18n.getMessage(key);
+    const message = t(key);
     debugLog('Key:', key, 'Message:', message, 'Contains <br>:', message && typeof message === 'string' && message.indexOf('<br>') !== -1);
     
     if (message) {
@@ -3606,7 +3747,7 @@ function i18n() {
   const placeholderElements = document.querySelectorAll('[data-i18n-placeholder]');
   placeholderElements.forEach(element => {
     const key = element.getAttribute('data-i18n-placeholder');
-    const message = chrome.i18n.getMessage(key);
+    const message = t(key);
     if (message) {
       element.placeholder = message;
     }
@@ -3685,7 +3826,7 @@ function loadUserProfile() {
             suAvatar.src = profile_image_url;
             suName.textContent = display_name || '';
             suLogin.textContent = login ? `(@${login})` : '';
-            suCreated.textContent = created_at ? chrome.i18n.getMessage('accountCreatedAt', [new Date(created_at).toLocaleString(navigator.language)]) : '';
+            suCreated.textContent = created_at ? t('accountCreatedAt', [new Date(created_at).toLocaleString(currentLanguage === 'auto' ? navigator.language : currentLanguage.replace('_', '-'))]) : '';
             suDesc.textContent = description || '';
           }
 
@@ -3745,11 +3886,83 @@ function loadUserProfile() {
   });
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-  i18n();
-  if (typeof window.refreshDriveBackupI18n === 'function') {
-    window.refreshDriveBackupI18n();
+const tsnNativeGetMessage = chrome.i18n.getMessage.bind(chrome.i18n);
+let localeOverride = null;
+let currentLanguage = 'auto';
+function formatLocaleMessage(entry, subs) {
+  let msg = entry?.message || '';
+  const list = subs == null ? [] : (Array.isArray(subs) ? subs : [subs]);
+  if (entry?.placeholders) {
+    for (const [name, ph] of Object.entries(entry.placeholders)) {
+      const m = /^\$(\d+)$/.exec(ph?.content || '');
+      const val = m ? (list[Number(m[1]) - 1] ?? '') : '';
+      msg = msg.split('$' + name + '$').join(String(val));
+    }
   }
+  list.forEach((s, i) => { msg = msg.split('$' + (i + 1)).join(String(s)); });
+  return msg.split('$$').join('$');
+}
+function t(key, subs) {
+  const entry = localeOverride?.[key];
+  if (entry?.message) return formatLocaleMessage(entry, subs);
+  return tsnNativeGetMessage(key, subs);
+}
+function detectBrowserLocale() {
+  const ui = String(chrome.i18n.getUILanguage?.() || navigator.language || '').toLowerCase();
+  if (ui.startsWith('zh-tw') || ui.startsWith('zh-hk') || ui.startsWith('zh-hant') || ui.startsWith('zh-mo')) return 'zh_TW';
+  if (ui.startsWith('zh')) return 'zh_CN';
+  if (ui.startsWith('ja')) return 'ja';
+  if (ui.startsWith('ko')) return 'ko';
+  if (ui.startsWith('en')) return 'en';
+  return null;
+}
+async function loadLocaleOverride(lang) {
+  const valid = ['zh_TW', 'zh_CN', 'en', 'ja', 'ko'].includes(lang) ? lang : 'auto';
+  currentLanguage = valid;
+  const target = valid === 'auto' ? detectBrowserLocale() : valid;
+  if (!target) { localeOverride = null; return; }
+  try {
+    const res = await fetch(chrome.runtime.getURL(`_locales/${target}/messages.json`));
+    localeOverride = await res.json();
+  } catch (_) {
+    localeOverride = null;
+  }
+}
+async function applyLanguage(lang) {
+  await loadLocaleOverride(lang);
+  i18n();
+  if (typeof window.refreshDriveBackupI18n === 'function') window.refreshDriveBackupI18n();
+  refresh();
+  renderChannelsList();
+  checkAuthStatus();
+  if (currentAudioState) updateGlobalAudioBar(currentAudioState);
+}
+
+let currentThemeMode = 'auto';
+function applyThemeMode(mode) {
+  const valid = ['auto', 'light', 'dark'].includes(mode) ? mode : 'auto';
+  currentThemeMode = valid;
+  document.body.classList.remove('theme-auto', 'theme-light', 'theme-dark');
+  document.body.classList.add(`theme-${valid}`);
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  chrome.storage.local.get(['tsn_settings'], (result) => {
+    applyThemeMode(result?.tsn_settings?.themeMode);
+    loadLocaleOverride(result?.tsn_settings?.language).then(() => {
+      i18n();
+      if (typeof window.refreshDriveBackupI18n === 'function') window.refreshDriveBackupI18n();
+    });
+  });
+  document.querySelectorAll('.stream-list, .channels-container, .settings-container').forEach((el) => {
+    el.addEventListener('scroll', updateListFades, { passive: true });
+  });
+  const fadeObserver = new MutationObserver(() => requestAnimationFrame(updateListFades));
+  ['streamList', 'channelsList'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) fadeObserver.observe(el, { childList: true });
+  });
+  updateListFades();
   loadSettings();
   setTimeout(() => {
     refresh();
@@ -3906,7 +4119,7 @@ function showVodModal(channelId, channelName) {
   titleSvg.appendChild(titlePolygon);
   titleSvg.appendChild(titleRect);
   modalTitle.appendChild(titleSvg);
-  modalTitle.appendChild(document.createTextNode(` ${channelName} - ${chrome.i18n.getMessage('vodsShort') || 'VODs'}`));
+  modalTitle.appendChild(document.createTextNode(` ${channelName} - ${t('vodsShort') || 'VODs'}`));
   
   const closeBtnEl = document.createElement('button');
   closeBtnEl.className = 'vod-modal-close';
@@ -3925,7 +4138,7 @@ function showVodModal(channelId, channelName) {
   spinner.className = 'spinner';
   
   const loadingText = document.createElement('div');
-  loadingText.textContent = chrome.i18n.getMessage('loadingVods') || 'Loading VODs...';
+  loadingText.textContent = t('loadingVods') || 'Loading VODs...';
   
   loadingDiv.appendChild(spinner);
   loadingDiv.appendChild(loadingText);
@@ -4069,7 +4282,7 @@ function loadChannelVods(channelId, modal) {
       errorSvg.appendChild(errorLine2);
       const errorText = document.createElement('div');
       errorText.style.cssText = 'margin-top: 8px;';
-      errorText.textContent = chrome.i18n.getMessage('errorLoadingVods', [chrome.runtime.lastError.message]) || ('Error loading VODs: ' + chrome.runtime.lastError.message);
+      errorText.textContent = t('errorLoadingVods', [chrome.runtime.lastError.message]) || ('Error loading VODs: ' + chrome.runtime.lastError.message);
       errorDiv.appendChild(errorSvg);
       errorDiv.appendChild(errorText);
       modalBodyEl.appendChild(errorDiv);
@@ -4114,7 +4327,7 @@ function loadChannelVods(channelId, modal) {
       errorSvg2.appendChild(errorLine2_2);
       const errorText2 = document.createElement('div');
       errorText2.style.cssText = 'margin-top: 8px;';
-      errorText2.textContent = chrome.i18n.getMessage('errorLoadingVods', [response?.error || 'Unknown error']) || ('Error loading VODs: ' + (response?.error || 'Unknown error'));
+      errorText2.textContent = t('errorLoadingVods', [response?.error || 'Unknown error']) || ('Error loading VODs: ' + (response?.error || 'Unknown error'));
       errorDiv2.appendChild(errorSvg2);
       errorDiv2.appendChild(errorText2);
       modalBodyEl.appendChild(errorDiv2);
@@ -4156,7 +4369,7 @@ function renderVodList(vods, container, channelId = null, cursor = null) {
     const emptyText = document.createElement('div');
     emptyText.style.cssText = 'margin-top: 8px;';
     emptyText.textContent =
-      chrome.i18n.getMessage('noVodsFoundForChannel') || 'No VODs found for this channel';
+      t('noVodsFoundForChannel') || 'No VODs found for this channel';
 
     emptyDiv.appendChild(emptySvg);
     emptyDiv.appendChild(emptyText);
@@ -4194,7 +4407,7 @@ function setupVodInfiniteScroll(container, channelId, cursor) {
   const loadMore = () => {
     if (loadingMore || !nextCursor) return;
     loadingMore = true;
-    statusEl.textContent = chrome.i18n.getMessage('loadingMoreVods') || 'Loading more...';
+    statusEl.textContent = t('loadingMoreVods') || 'Loading more...';
     chrome.runtime.sendMessage(
       { type: 'vods:get', username: channelId, limit: 20, after: nextCursor },
       (response) => {
@@ -4207,7 +4420,7 @@ function setupVodInfiniteScroll(container, channelId, cursor) {
           list.appendChild(createVodItemElement(vod, channelId));
         });
         if (!nextCursor) {
-          statusEl.textContent = chrome.i18n.getMessage('noMoreVods') || 'No more VODs';
+          statusEl.textContent = t('noMoreVods') || 'No more VODs';
           observer.disconnect();
         } else {
           statusEl.textContent = '';
@@ -4270,9 +4483,9 @@ function formatDate(dateString) {
   const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
   
   if (diffDays === 0) {
-    return chrome.i18n.getMessage('todayLabel') || 'Today';
+    return t('todayLabel') || 'Today';
   } else if (diffDays === 1) {
-    return chrome.i18n.getMessage('yesterdayLabel') || 'Yesterday';
+    return t('yesterdayLabel') || 'Yesterday';
   } else {
     return date.toLocaleDateString();
   }

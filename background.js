@@ -897,7 +897,7 @@ class StreamStateManager {
               type: 'basic',
               iconUrl: 'icons/icon128.png',
               requireInteraction: true,
-              title: chrome.i18n.getMessage('streamStartedNotification', [s.channel.display_name]),
+              title: tsnI18n('streamStartedNotification', [s.channel.display_name]),
               message: `${s.channel.status} — ${s.game}`
             });
             lastTimes[login] = Date.now();
@@ -967,7 +967,7 @@ class StreamStateManager {
           type: 'basic',
           iconUrl: 'icons/icon128.png',
               requireInteraction: true,
-          title: chrome.i18n.getMessage('streamStartedNotification', [s.channel.display_name]),
+          title: tsnI18n('streamStartedNotification', [s.channel.display_name]),
           message
         });
         lastTimes[id] = Date.now();
@@ -991,7 +991,7 @@ class StreamStateManager {
         type: 'basic',
         iconUrl: 'icons/icon128.png',
               requireInteraction: true,
-        title: chrome.i18n.getMessage('streamStartedNotification', [s.channel.display_name]),
+        title: tsnI18n('streamStartedNotification', [s.channel.display_name]),
         message
       });
       lastTimes[id] = Date.now();
@@ -1398,6 +1398,17 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'tsn_poll_v1') performPollAndBroadcast();
 });
 
+async function refreshLocaleOverride() {
+  try {
+    const obj = await tracker.read([STORAGE.settings]);
+    await tsnLoadLocaleOverride(obj[STORAGE.settings]?.language);
+  } catch (_) { /* keep native locale */ }
+}
+refreshLocaleOverride();
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes[STORAGE.settings]) refreshLocaleOverride();
+});
+
 chrome.runtime.onInstalled.addListener(async () => {
   debugLog('Extension installed, setting up background polling...');
   const settingsObj = await tracker.read([STORAGE.settings]);
@@ -1490,7 +1501,9 @@ async function applySettingsImport(importData) {
     : null;
   const writes = {};
   if (isPlainObject(importData.settings)) {
-    writes[STORAGE.settings] = { ...importData.settings, pollMinutes: clampPollMinutes(importData.settings.pollMinutes) };
+    const importedTheme = ['auto', 'light', 'dark'].includes(importData.settings.themeMode) ? importData.settings.themeMode : 'auto';
+    const importedLanguage = ['auto', 'zh_TW', 'zh_CN', 'en', 'ja', 'ko'].includes(importData.settings.language) ? importData.settings.language : 'auto';
+    writes[STORAGE.settings] = { ...importData.settings, pollMinutes: clampPollMinutes(importData.settings.pollMinutes), themeMode: importedTheme, language: importedLanguage };
   }
   const cleanTwitch = cleanChannels(importData.channels);
   if (cleanTwitch) writes[STORAGE.channels] = cleanTwitch;
@@ -1925,7 +1938,7 @@ async function startBackgroundAudio(username, meta = {}) {
         displayName,
         streamTitle,
         artwork,
-        extensionName: chrome.i18n.getMessage('extensionName') || ''
+        extensionName: tsnI18n('extensionName') || ''
       }
     });
     if (!playResult?.ok) {
@@ -2018,6 +2031,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     });
     return false;
   }
+
+  let responded = false;
+  const rawSendResponse = sendResponse;
+  sendResponse = (value) => {
+    if (!responded) {
+      responded = true;
+      rawSendResponse(value);
+    }
+  };
 
   (async () => {
     if (msg?.type === 'streams:list') {
@@ -2140,8 +2162,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           type: 'basic',
           iconUrl: 'icons/icon128.png',
               requireInteraction: true,
-            title: chrome.i18n.getMessage('testNotificationTitle'),
-            message: chrome.i18n.getMessage('testNotificationMessage')
+            title: tsnI18n('testNotificationTitle'),
+            message: tsnI18n('testNotificationMessage')
         });
         sendResponse({ ok: true });
       } catch (e) {
@@ -2291,7 +2313,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 type: 'basic',
                 iconUrl: 'icons/icon128.png',
               requireInteraction: true,
-                title: chrome.i18n.getMessage('streamLiveNotification', [kickStream.channel.display_name || slugLower]),
+                title: tsnI18n('streamLiveNotification', [kickStream.channel.display_name || slugLower]),
                 message: kickMessage
               });
 
@@ -2318,7 +2340,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             type: 'basic',
             iconUrl: 'icons/icon128.png',
               requireInteraction: true,
-            title: chrome.i18n.getMessage('streamLiveNotification', [stream.channel.display_name]),
+            title: tsnI18n('streamLiveNotification', [stream.channel.display_name]),
             message: `${stream.channel.status} — ${stream.game}`
           });
           
@@ -2352,6 +2374,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const next = Object.assign({}, existingSettings, msg.settings || {});
         
         next.pollMinutes = Math.max(1, Number(next.pollMinutes || 1));
+        if (!['auto', 'light', 'dark'].includes(next.themeMode)) {
+          next.themeMode = 'auto';
+        }
+        if (!['auto', 'zh_TW', 'zh_CN', 'en', 'ja', 'ko'].includes(next.language)) {
+          next.language = 'auto';
+        }
         if (next.autoBonusEnabled === undefined) {
           next.autoBonusEnabled = true;
         }
@@ -3048,7 +3076,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       return;
     }
-  })();
+  })().catch(() => {}).finally(() => {
+    if (!responded) {
+      responded = true;
+      rawSendResponse({ ok: true });
+    }
+  });
   return true;
 });
 

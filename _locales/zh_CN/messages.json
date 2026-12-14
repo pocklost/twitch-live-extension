@@ -1,6 +1,6 @@
 {
   "extensionName": {
-    "message": "Twitch (Kick) 直播通知器 | 聊天室翻译",
+    "message": "Twitch 直播通知器 | 聊天室翻译",
     "description": "Extension name"
   },
   "extensionDescription": {
@@ -1012,5 +1012,38 @@
   "backgroundAudioSource": {
     "message": "来自此扩展",
     "description": "Media session source label for background audio"
+  },
+  "appearanceSettings": {
+    "message": "外观设置"
+  },
+  "themeMode": {
+    "message": "主题模式"
+  },
+  "themeAuto": {
+    "message": "自动（跟随浏览器）"
+  },
+  "themeLight": {
+    "message": "浅色"
+  },
+  "themeDark": {
+    "message": "深色"
+  },
+  "themeModeHelp": {
+    "message": "跟随浏览器深浅色设置"
+  },
+  "extensionLanguage": {
+    "message": "扩展语言"
+  },
+  "languageAuto": {
+    "message": "自动（跟随浏览器）"
+  },
+  "extensionLanguageHelp": {
+    "message": "跟随浏览器语言设置"
+  },
+  "supportHintText": {
+    "message": "备份完成！喜欢这个工具的话，不妨请我喝杯咖啡吧！"
+  },
+  "supportHintImportText": {
+    "message": "导入完成！喜欢这个工具的话，不妨请我喝杯咖啡吧！"
   }
 }

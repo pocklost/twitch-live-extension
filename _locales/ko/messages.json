@@ -1,6 +1,6 @@
 {
   "extensionName": {
-    "message": "Twitch (Kick) 라이브 알림 | 채팅 번역",
+    "message": "Twitch 라이브 알림 | 채팅 번역",
     "description": "Extension name"
   },
   "extensionDescription": {
@@ -1012,5 +1012,38 @@
   "backgroundAudioSource": {
     "message": "이 확장 프로그램에서",
     "description": "Media session source label for background audio"
+  },
+  "appearanceSettings": {
+    "message": "외관"
+  },
+  "themeMode": {
+    "message": "테마"
+  },
+  "themeAuto": {
+    "message": "자동(브라우저)"
+  },
+  "themeLight": {
+    "message": "라이트"
+  },
+  "themeDark": {
+    "message": "다크"
+  },
+  "themeModeHelp": {
+    "message": "브라우저 화면 모드를 따름"
+  },
+  "extensionLanguage": {
+    "message": "확장 프로그램 언어"
+  },
+  "languageAuto": {
+    "message": "자동(브라우저)"
+  },
+  "extensionLanguageHelp": {
+    "message": "브라우저 언어를 따름"
+  },
+  "supportHintText": {
+    "message": "백업 완료! 이 도구가 마음에 드셨다면 커피 한 잔 부탁해요!"
+  },
+  "supportHintImportText": {
+    "message": "가져오기 완료! 이 도구가 마음에 드셨다면 커피 한 잔 부탁해요!"
   }
 }

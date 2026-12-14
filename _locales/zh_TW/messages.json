@@ -1012,5 +1012,38 @@
   "backgroundAudioSource": {
     "message": "來自此擴充功能",
     "description": "Media session source label for background audio"
+  },
+  "appearanceSettings": {
+    "message": "外觀設定"
+  },
+  "themeMode": {
+    "message": "主題模式"
+  },
+  "themeAuto": {
+    "message": "自動（依瀏覽器）"
+  },
+  "themeLight": {
+    "message": "淺色"
+  },
+  "themeDark": {
+    "message": "深色"
+  },
+  "themeModeHelp": {
+    "message": "跟隨瀏覽器深淺色設定"
+  },
+  "extensionLanguage": {
+    "message": "擴充語言"
+  },
+  "languageAuto": {
+    "message": "自動（依瀏覽器）"
+  },
+  "extensionLanguageHelp": {
+    "message": "跟隨瀏覽器語言設定"
+  },
+  "supportHintText": {
+    "message": "備份完成！喜歡這個工具的話，不妨請我喝杯咖啡吧！"
+  },
+  "supportHintImportText": {
+    "message": "匯入完成！喜歡這個工具的話，不妨請我喝杯咖啡吧！"
   }
 }

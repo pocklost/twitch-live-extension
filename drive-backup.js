@@ -25,7 +25,7 @@
 
   function i18n(key, ...substitutions) {
     try {
-      return chrome.i18n.getMessage(key, substitutions) || key;
+      return (typeof t === 'function' ? t(key, substitutions) : chrome.i18n.getMessage(key, substitutions)) || key;
     } catch (_) {
       return key;
     }
@@ -449,6 +449,7 @@
       lastBackup = res.lastBackup || lastBackup;
       await refreshList();
       renderStatus();
+      if (typeof window.showSupportHint === 'function') window.showSupportHint(ui.upload);
     } catch (_) {}
     finally {
       updateButtons();

@@ -8,8 +8,44 @@ const BACKUP_NAME_PREFIX = 'twitch-live-notifier-backup';
 const MAX_DRIVE_BACKUPS = 30;
 const OAUTH_PLACEHOLDER = 'YOUR_CLIENT_ID';
 
+let tsnLocaleOverride = null;
+function tsnFormatLocaleMessage(entry, subs) {
+  let msg = entry?.message || '';
+  const list = subs == null ? [] : (Array.isArray(subs) ? subs : [subs]);
+  if (entry?.placeholders) {
+    for (const [name, ph] of Object.entries(entry.placeholders)) {
+      const m = /^\$(\d+)$/.exec(ph?.content || '');
+      const val = m ? (list[Number(m[1]) - 1] ?? '') : '';
+      msg = msg.split('$' + name + '$').join(String(val));
+    }
+  }
+  list.forEach((s, i) => { msg = msg.split('$' + (i + 1)).join(String(s)); });
+  return msg.split('$$').join('$');
+}
+function tsnDetectBrowserLocale() {
+  const ui = String(chrome.i18n.getUILanguage?.() || '').toLowerCase();
+  if (ui.startsWith('zh-tw') || ui.startsWith('zh-hk') || ui.startsWith('zh-hant') || ui.startsWith('zh-mo')) return 'zh_TW';
+  if (ui.startsWith('zh')) return 'zh_CN';
+  if (ui.startsWith('ja')) return 'ja';
+  if (ui.startsWith('ko')) return 'ko';
+  if (ui.startsWith('en')) return 'en';
+  return null;
+}
+async function tsnLoadLocaleOverride(lang) {
+  const valid = ['zh_TW', 'zh_CN', 'en', 'ja', 'ko'].includes(lang) ? lang : 'auto';
+  const target = valid === 'auto' ? tsnDetectBrowserLocale() : valid;
+  if (!target) { tsnLocaleOverride = null; return; }
+  try {
+    const res = await fetch(chrome.runtime.getURL(`_locales/${target}/messages.json`));
+    tsnLocaleOverride = await res.json();
+  } catch (_) {
+    tsnLocaleOverride = null;
+  }
+}
 function tsnI18n(key, substitutions) {
   try {
+    const entry = tsnLocaleOverride?.[key];
+    if (entry?.message) return tsnFormatLocaleMessage(entry, substitutions);
     const msg = chrome.i18n.getMessage(key, substitutions);
     return msg || key;
   } catch (_) {

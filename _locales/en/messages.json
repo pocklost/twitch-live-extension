@@ -1,6 +1,6 @@
 {
   "extensionName": {
-    "message": "Twitch (Kick) Live Notifier | Chat Translation",
+    "message": "Twitch Live Notifier | Chat Translation",
     "description": "Extension name"
   },
   "extensionDescription": {
@@ -1012,5 +1012,38 @@
   "backgroundAudioSource": {
     "message": "From this extension",
     "description": "Media session source label for background audio"
+  },
+  "appearanceSettings": {
+    "message": "Appearance"
+  },
+  "themeMode": {
+    "message": "Theme"
+  },
+  "themeAuto": {
+    "message": "Auto (browser)"
+  },
+  "themeLight": {
+    "message": "Light"
+  },
+  "themeDark": {
+    "message": "Dark"
+  },
+  "themeModeHelp": {
+    "message": "Follows browser appearance"
+  },
+  "extensionLanguage": {
+    "message": "Extension language"
+  },
+  "languageAuto": {
+    "message": "Auto (browser)"
+  },
+  "extensionLanguageHelp": {
+    "message": "Follows browser language"
+  },
+  "supportHintText": {
+    "message": "Backup done! If you like this tool, feel free to buy me a coffee!"
+  },
+  "supportHintImportText": {
+    "message": "Import done! If you like this tool, feel free to buy me a coffee!"
   }
 }
