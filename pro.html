@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Pro Notifications</title>
+<style>
+  :root {
+    --primary: #9146ff;
+    --primary-dark: #772ce8;
+    --bg-primary: #f7f7f8;
+    --bg-secondary: #ffffff;
+    --bg-tertiary: #efeff1;
+    --text-primary: #0e0e10;
+    --text-secondary: #53535f;
+    --text-muted: #848494;
+    --border-light: #e6e6ea;
+    --border-medium: #d3d3db;
+    --green: #16a34a;
+    --amber: #d97706;
+    --red: #e9193c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg-primary: #0e0e10;
+      --bg-secondary: #18181b;
+      --bg-tertiary: #26262c;
+      --text-primary: #efeff1;
+      --text-secondary: #adadb8;
+      --text-muted: #848494;
+      --border-light: #26262c;
+      --border-medium: #3a3a42;
+    }
+  }
+  body.theme-light {
+    --bg-primary: #f7f7f8; --bg-secondary: #ffffff; --bg-tertiary: #efeff1;
+    --text-primary: #0e0e10; --text-secondary: #53535f; --text-muted: #848494;
+    --border-light: #e6e6ea; --border-medium: #d3d3db;
+  }
+  body.theme-dark {
+    --bg-primary: #0e0e10; --bg-secondary: #18181b; --bg-tertiary: #26262c;
+    --text-primary: #efeff1; --text-secondary: #adadb8; --text-muted: #848494;
+    --border-light: #26262c; --border-medium: #3a3a42;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    line-height: 1.55;
+    padding: 32px 16px 64px;
+  }
+  .wrap { max-width: 1060px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: 10px; }
+  .page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+  .page-head .subtitle { margin: 4px 0 0; }
+  #proDeactivateBtn { flex: none; }
+  .header-icon { display: none; }
+  h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.2px; }
+  .pro-badge { background: var(--primary); color: #fff; font-size: 11px; font-weight: 700; letter-spacing: 0.5px; border-radius: 999px; padding: 2px 9px; }
+  .pro-badge[hidden] { display: none; }
+  .subtitle { color: var(--text-secondary); font-size: 13.5px; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 14px; align-items: start; }
+  .col-side { position: sticky; top: 16px; display: flex; flex-direction: column; }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } .col-side { position: static; } }
+  .card { background: var(--bg-secondary); border: 1px solid var(--border-light); border-radius: 14px; padding: 18px; margin-bottom: 14px; }
+  .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+  .card-title-row { display: flex; align-items: center; gap: 8px; }
+  .card-icon { color: var(--text-secondary); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .card-title { font-size: 15px; font-weight: 700; }
+  .card-desc { font-size: 12.5px; color: var(--text-secondary); margin-top: 2px; }
+  .card-body { margin-top: 14px; }
+  .card-body.off { opacity: 0.45; pointer-events: none; }
+  .sub-block { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border-light); }
+  .sub-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .sub-title { font-size: 13.5px; font-weight: 600; }
+  .sub-desc { font-size: 12px; color: var(--text-secondary); margin-top: 1px; }
+  .sub-body { margin-top: 10px; }
+  .sub-body.off { opacity: 0.45; pointer-events: none; }
+  .toggle-switch { position: relative; display: inline-block; width: 42px; height: 23px; flex: none; }
+  .toggle-switch input { opacity: 0; width: 0; height: 0; }
+  .toggle-slider { position: absolute; cursor: pointer; inset: 0; background: var(--border-medium); transition: .2s; border-radius: 20px; }
+  .toggle-slider:before { content: ""; position: absolute; height: 17px; width: 17px; left: 3px; bottom: 3px; background: #fff; transition: .2s; border-radius: 50%; }
+  input:checked + .toggle-slider { background: var(--primary); }
+  input:checked + .toggle-slider:before { transform: translateX(19px); }
+  input[type="text"], input[type="number"], input[type="time"] {
+    border: 1px solid var(--border-medium); border-radius: 10px; padding: 8px 12px;
+    font-size: 13.5px; background: var(--bg-secondary); color: var(--text-primary);
+  }
+  input[type="text"]:focus, input[type="number"]:focus, input[type="time"]:focus { outline: none; border-color: var(--primary); }
+  .text-input { width: 100%; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .chips:empty { margin-bottom: 0; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; background: var(--bg-tertiary); color: var(--text-primary); font-size: 12.5px; font-weight: 600; border-radius: 999px; padding: 4px 7px 4px 11px; }
+  .chip.exclude { color: var(--red); }
+  .chip-remove { border: none; background: none; color: var(--text-muted); cursor: pointer; font-size: 13px; line-height: 1; padding: 0 3px; }
+  .chip-remove:hover { color: var(--text-primary); }
+  .slider-row { display: flex; align-items: center; gap: 12px; }
+  .slider-row input[type="range"] { flex: 1; accent-color: var(--primary); min-width: 0; }
+  .slider-row input[type="number"] { width: 96px; flex: none; }
+  .slider-value { flex: none; font-size: 13.5px; font-weight: 700; color: var(--text-primary); min-width: 72px; text-align: right; font-variant-numeric: tabular-nums; }
+  .hint { font-size: 12.5px; color: var(--text-secondary); margin-top: 8px; }
+  .presets { display: flex; gap: 6px; margin-bottom: 12px; }
+  .preset { flex: 1; text-align: center; font-size: 12.5px; border: 1px solid var(--border-medium); border-radius: 10px; padding: 7px 0; background: var(--bg-secondary); color: var(--text-secondary); cursor: pointer; }
+  .preset.active { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+  .quiet-times { display: flex; gap: 14px; align-items: center; margin-bottom: 12px; }
+  .quiet-times[hidden] { display: none; }
+  .quiet-times label { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-secondary); }
+  .day-chips { display: flex; gap: 6px; margin: 4px 0 12px; flex-wrap: wrap; }
+  .day-chip { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border-medium); background: var(--bg-secondary); color: var(--text-secondary); font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  .day-chip.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .timeline { height: 10px; border-radius: 5px; background: var(--bg-tertiary); position: relative; overflow: hidden; }
+  .timeline-seg { position: absolute; top: 0; bottom: 0; background: var(--primary); }
+  .timeline-hours { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--text-muted); margin-top: 4px; }
+  .seg { display: flex; background: var(--bg-tertiary); border-radius: 999px; padding: 3px; margin-bottom: 12px; }
+  .seg button { flex: 1; text-align: center; font-size: 12.5px; padding: 7px 0; border: none; border-radius: 999px; background: none; color: var(--text-secondary); cursor: pointer; }
+  .seg button.active { background: var(--primary); color: #fff; font-weight: 600; }
+  .preview-item { display: flex; align-items: center; gap: 9px; padding: 8px 0; border-top: 1px solid var(--border-light); font-size: 13.5px; }
+  .preview-item:first-child { border-top: none; }
+  .avatar { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex: none; }
+  .avatar-fallback { width: 28px; height: 28px; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center; background: var(--bg-tertiary); color: var(--text-secondary); font-size: 12px; font-weight: 700; }
+  .preview-main { flex: 1; min-width: 0; }
+  .preview-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .preview-sub { font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .decision-pill { flex: none; font-size: 11.5px; font-weight: 700; border-radius: 999px; padding: 3px 10px; background: var(--bg-tertiary); }
+  .pill-ok { color: var(--green); }
+  .pill-defer { color: var(--amber); }
+  .pill-suppress { color: var(--red); }
+  .empty { font-size: 12.5px; color: var(--text-secondary); padding: 4px 0; }
+  .log-item { display: flex; align-items: center; gap: 9px; font-size: 12.5px; padding: 7px 0; border-top: 1px solid var(--border-light); }
+  .log-item:first-child { border-top: none; }
+  .log-time { color: var(--text-muted); flex: none; font-variant-numeric: tabular-nums; }
+  .log-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .btn-primary { background: var(--primary); color: #fff; border: none; border-radius: 999px; padding: 9px 18px; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+  .btn-primary:hover { background: var(--primary-dark); }
+  .btn-secondary { background: var(--bg-secondary); color: var(--text-primary); border: 1px solid var(--border-medium); border-radius: 999px; padding: 8px 16px; font-size: 12.5px; cursor: pointer; }
+  .license-row { display: flex; gap: 8px; margin-top: 12px; }
+  .license-row input { flex: 1; min-width: 0; }
+  .license-row[hidden] { display: none; }
+  .message { margin-top: 10px; padding: 8px 12px; border-radius: 8px; font-size: 12.5px; line-height: 1.5; background: var(--bg-tertiary); color: var(--text-secondary); }
+  .message.error { background: rgba(233, 25, 60, 0.1); color: var(--red); }
+  .message[hidden] { display: none; }
+  .locked-note { font-size: 13.5px; color: var(--text-secondary); }
+  .features.locked { opacity: 0.45; pointer-events: none; }
+  #licenseCard.bare { display: none; }
+  #licenseCard.bare .card-title-row, #licenseCard.bare .locked-note { display: none; }
+  #licenseCard.bare .license-row { margin-top: 0; justify-content: flex-end; }
+  .saved-indicator { position: fixed; bottom: 20px; right: 20px; background: var(--text-primary); color: var(--bg-primary); font-size: 12.5px; border-radius: 999px; padding: 8px 16px; opacity: 0; transition: opacity .3s; pointer-events: none; }
+  .saved-indicator.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="page-head">
+    <div class="page-head-text">
+      <header>
+        <h1 data-i18n="proSectionTitle">Pro Notifications</h1>
+        <span class="pro-badge" id="proBadge" hidden>PRO</span>
+      </header>
+      <div class="subtitle" data-i18n="proPageSubtitle">Precise control over which live notifications reach you.</div>
+    </div>
+    <button type="button" class="btn-secondary" id="proDeactivateBtn" hidden><span data-i18n="proDeactivate">Deactivate</span></button>
+  </div>
+
+  <div class="card" id="licenseCard">
+    <div class="card-title-row">
+      <span class="card-icon"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg></span>
+      <div class="card-title" data-i18n="proLicenseTitle">License</div>
+    </div>
+    <div class="locked-note" id="proStatusText" style="margin-top:10px" data-i18n="proLockedNote">Sponsor once to unlock precise notifications.</div>
+    <div class="license-row" id="proLicenseRow">
+      <input type="text" id="proLicenseKey" autocomplete="off" spellcheck="false" />
+      <button type="button" class="btn-primary" id="proActivateBtn"><span data-i18n="proActivate">Activate</span></button>
+      <button type="button" class="btn-secondary" id="proBuyBtn"><span data-i18n="proBuy">Get Pro</span></button>
+    </div>
+    <div class="license-row" id="proUnlockedRow" hidden>
+      <span class="locked-note" data-i18n="proUnlockedStatus">Pro unlocked. Thank you for sponsoring!</span>
+    </div>
+    <div class="message" id="proMessage" hidden></div>
+  </div>
+
+  <div class="features locked" id="proFeatures">
+  <div class="layout">
+  <div class="col-main">
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title-row">
+          <span class="card-icon"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg></span>
+          <div>
+            <div class="card-title" data-i18n="proKeywords">Keyword filter</div>
+            <div class="card-desc" data-i18n="proKeywordsDesc">Notify only when the title or category contains a keyword.</div>
+          </div>
+        </div>
+        <label class="toggle-switch"><input type="checkbox" id="proKeywordsEnabled" /><span class="toggle-slider"></span></label>
+      </div>
+      <div class="card-body" id="proKeywordsBody">
+        <div class="chips" id="proKeywordChips"></div>
+        <input type="text" class="text-input" id="proKeywordInput" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="sub-block">
+        <div class="sub-head">
+          <div>
+            <div class="sub-title" data-i18n="proExcludeKeywords">Exclude keywords</div>
+            <div class="sub-desc" data-i18n="proExcludeDesc">Skip notifications when the title or category contains an excluded keyword.</div>
+          </div>
+          <label class="toggle-switch"><input type="checkbox" id="proExcludeEnabled" /><span class="toggle-slider"></span></label>
+        </div>
+        <div class="sub-body" id="proExcludeBody">
+          <div class="chips" id="proExcludeChips"></div>
+          <input type="text" class="text-input" id="proExcludeInput" autocomplete="off" spellcheck="false" />
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title-row">
+          <span class="card-icon"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+          <div>
+            <div class="card-title" data-i18n="proViewerThreshold">Viewer threshold</div>
+            <div class="card-desc" data-i18n="proThresholdDesc">Notify at or above this count; crossing later still notifies.</div>
+          </div>
+        </div>
+        <label class="toggle-switch"><input type="checkbox" id="proThresholdEnabled" /><span class="toggle-slider"></span></label>
+      </div>
+      <div class="card-body" id="proThresholdBody">
+        <div class="slider-row">
+          <input type="range" id="proThresholdSlider" min="0" max="1000" step="10" value="0" />
+          <input type="number" id="proViewerThreshold" value="0" min="0" max="1000000" />
+        </div>
+        <div class="hint" id="proThresholdHint"></div>
+      </div>
+      <div class="sub-block">
+        <div class="sub-head">
+          <div>
+            <div class="sub-title" data-i18n="proCooldown">Restart cooldown</div>
+            <div class="sub-desc" data-i18n="proCooldownDesc">If a channel restarts within the cooldown, do not notify again.</div>
+          </div>
+          <label class="toggle-switch"><input type="checkbox" id="proCooldownEnabled" /><span class="toggle-slider"></span></label>
+        </div>
+        <div class="sub-body" id="proCooldownBody">
+          <div class="slider-row">
+            <input type="range" id="proCooldownSlider" min="5" max="180" step="5" value="30" />
+            <span class="slider-value" id="proCooldownValue"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title-row">
+          <span class="card-icon"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></span>
+          <div>
+            <div class="card-title" data-i18n="proQuietHours">Quiet hours</div>
+            <div class="card-desc" data-i18n="proQuietDesc">No notifications during this window; live streams notify after it ends.</div>
+          </div>
+        </div>
+        <label class="toggle-switch"><input type="checkbox" id="proQuietEnabled" /><span class="toggle-slider"></span></label>
+      </div>
+      <div class="card-body" id="proQuietBody">
+        <div class="presets">
+          <button type="button" class="preset" data-preset="night" data-i18n="proQuietPresetNight">Night 23-08</button>
+          <button type="button" class="preset" data-preset="work" data-i18n="proQuietPresetWork">Work 09-18</button>
+          <button type="button" class="preset" data-preset="custom" data-i18n="proQuietPresetCustom">Custom</button>
+        </div>
+        <div class="quiet-times" id="proQuietTimes" hidden>
+          <label><span data-i18n="proQuietStart">From</span><input type="time" id="proQuietStart" value="23:00" /></label>
+          <label><span data-i18n="proQuietEnd">To</span><input type="time" id="proQuietEnd" value="08:00" /></label>
+        </div>
+        <div class="sub-title" style="margin-bottom:8px" data-i18n="proQuietDays">Days</div>
+        <div class="day-chips" id="proQuietDays"></div>
+        <div class="timeline" id="proTimeline"></div>
+        <div class="timeline-hours"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title-row">
+          <span class="card-icon"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 9 5 3-5 3z"/></svg></span>
+          <div>
+            <div class="card-title" data-i18n="proVodNotify">New VOD notifications</div>
+            <div class="card-desc" data-i18n="proVodNotifyHelp">Notify when a tracked channel posts a new VOD.</div>
+          </div>
+        </div>
+        <label class="toggle-switch"><input type="checkbox" id="proVodNotify" /><span class="toggle-slider"></span></label>
+      </div>
+      <div class="sub-block">
+        <div class="sub-head">
+          <div>
+            <div class="sub-title" data-i18n="proVodKeywordFilter">VOD keyword filter</div>
+            <div class="sub-desc" data-i18n="proVodKeywordFilterDesc">Apply the keyword and exclude filters to new VOD titles too.</div>
+          </div>
+          <label class="toggle-switch"><input type="checkbox" id="proVodKeywordFilter" /><span class="toggle-slider"></span></label>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title-row">
+        <span class="card-icon"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg></span>
+        <div class="card-title" data-i18n="proExceptions">Per-channel exceptions</div>
+      </div>
+      <div class="card-body">
+        <div class="sub-title" style="margin-bottom:8px" data-i18n="proNotifyMode">Notification mode</div>
+        <div class="seg">
+          <button type="button" id="proModeAll" class="active" data-i18n="proNotifyModeAll">All channels</button>
+          <button type="button" id="proModeWhitelist" data-i18n="proNotifyModeWhitelist">Whitelist only</button>
+        </div>
+        <div class="card-desc" id="proNotifyModeHelp" data-i18n="proNotifyModeHelp" hidden>In whitelist mode, only channels in the always-notify list get notifications.</div>
+        <div class="seg" style="margin-top:14px">
+          <button type="button" id="proSegAlways" class="active" data-i18n="proAlwaysNotify">Always notify</button>
+          <button type="button" id="proSegNever" data-i18n="proNeverNotify">Never notify</button>
+        </div>
+        <div class="chips" id="proExceptionChips"></div>
+        <input type="text" class="text-input" id="proExceptionInput" list="proChannelSuggestions" autocomplete="off" spellcheck="false" />
+        <datalist id="proChannelSuggestions"></datalist>
+        <div class="card-desc" style="margin-top:10px" data-i18n="proExceptionsHelp">Always-notify channels bypass filters; never-notify channels get no notifications.</div>
+      </div>
+    </div>
+
+    </div>
+  <div class="col-side">
+      <div class="card">
+        <div class="card-title-row">
+          <span class="card-icon"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></span>
+          <div class="card-title" data-i18n="proPreview">Live preview</div>
+        </div>
+        <div class="card-body" id="proPreviewBody"></div>
+      </div>
+      <div class="card">
+        <div class="card-title-row">
+          <span class="card-icon"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></span>
+          <div class="card-title" data-i18n="proLog">Recent notification log</div>
+        </div>
+        <div class="card-body" id="proLogBody"></div>
+        <button type="button" class="btn-secondary" id="proLogClearBtn" style="margin-top:12px"><span data-i18n="proLogClear">Clear log</span></button>
+      </div>
+  </div>
+  </div>
+  </div>
+</div>
+<div class="saved-indicator" id="savedIndicator"></div>
+<script src="pro.js"></script>
+</body>
+</html>

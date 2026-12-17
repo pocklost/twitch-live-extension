@@ -1664,6 +1664,144 @@
         padding-bottom: 30px;
       }
 
+      .insights-container { height: calc(100vh - 50px); overflow-y: auto; overflow-x: hidden; padding: 14px 12px 44px; }
+      .insights-container.insights-noscroll { overflow-y: hidden; }
+      .insights-card { background: var(--bg-secondary); border: 1px solid var(--border-light); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+      .insights-card-title { font-size: 14px; font-weight: 700; margin-bottom: 10px; }
+      .insights-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      .insights-record-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 2px 2px 12px; }
+      .insights-record-title { font-size: 13px; font-weight: 600; }
+      .insights-record-desc { font-size: 11px; color: var(--text-muted); margin-top: 1px; }
+      .insights-card-desc { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+      .insights-stage { position: relative; }
+      .insights-grayed { filter: grayscale(1); opacity: 0.5; pointer-events: none; }
+      .insights-overlay { position: fixed; left: 16px; right: 16px; top: 43%; transform: translateY(-50%); z-index: 30; display: flex; justify-content: center; pointer-events: none; }
+      .schedule-container { position: relative; }
+      .schedule-container.schedule-noscroll::after { content: ''; position: absolute; left: 0; right: 0; top: 96px; bottom: 0; z-index: 29; pointer-events: none; background: linear-gradient(to bottom, rgba(0,0,0,0), rgba(0,0,0,0.6) 28px, rgba(0,0,0,0.6)); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
+      .insights-overlay-card { pointer-events: auto; }
+      .insights-message { margin-top: 6px; padding: 5px 10px; border-radius: 8px; font-size: 12px; line-height: 1.5; background: rgba(233, 25, 60, 0.1); color: #e9193c; min-height: 28px; box-sizing: border-box; }
+      .insights-message[hidden] { display: block; visibility: hidden; }
+      .insights-overlay[hidden] { display: none; }
+      .insights-overlay-card { background: var(--bg-secondary); border: 1px solid var(--border-light); border-radius: 20px; padding: 18px; width: 100%; box-shadow: var(--shadow-medium); }
+      .insights-overlay-title { display: flex; align-items: center; gap: 7px; font-size: 15px; font-weight: 700; margin-bottom: 8px; }
+      .insights-overlay-title svg { color: var(--primary); flex: none; }
+      .insights-overlay-card p { font-size: 12.5px; color: var(--text-muted); line-height: 1.5; margin: 0 0 14px; }
+      .insights-overlay-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+      .insights-overlay-actions button { width: 100%; height: 38px; border-radius: 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
+      .insights-overlay-actions .btn-primary { border: none; }
+      .insights-key-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+      .insights-key-row .pro-key-input { flex: 1; min-width: 0; }
+      .insights-skeleton-bar { height: 10px; border-radius: 5px; background: var(--bg-tertiary); margin: 10px 0; }
+      .insights-empty { font-size: 13px; color: var(--text-secondary); text-align: center; padding: 16px 0; }
+      .weekly-big { display: flex; gap: 24px; margin-bottom: 10px; }
+      .weekly-big .num { font-size: 20px; font-weight: 700; }
+      .weekly-big .lbl { font-size: 11px; color: var(--text-secondary); }
+      .bar-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 12px; }
+      .bar-name { width: 84px; flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+      .bar-track { flex: 1; height: 9px; border-radius: 5px; background: var(--bg-tertiary); overflow: hidden; }
+      .bar-fill { height: 100%; background: var(--primary); border-radius: 5px; }
+      .bar-val { flex: none; color: var(--text-secondary); }
+      .weekly-more-btn { display: block; width: 100%; margin-top: 10px; padding: 8px 0; border: 1px solid var(--border-light); border-radius: 10px; background: var(--bg-tertiary); color: var(--text-secondary); font-size: 12.5px; font-weight: 600; cursor: pointer; }
+      .weekly-more-btn:hover { color: var(--text-primary); }
+      select.channel-select { width: 100%; border: 1px solid var(--border-medium); border-radius: 9px; padding: 8px 10px; font-size: 13px; background: var(--bg-secondary); color: var(--text-primary); margin-bottom: 10px; }
+      .channel-picker-btn { width: 100%; display: flex; align-items: center; gap: 9px; border: 1px solid var(--border-medium); border-radius: 10px; padding: 7px 10px; font-size: 13px; font-weight: 600; background: var(--bg-secondary); color: var(--text-primary); margin-bottom: 10px; cursor: pointer; }
+      .channel-picker-btn:hover { background: var(--bg-tertiary); }
+      .channel-picker-btn .picker-name { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .channel-picker-btn svg { flex: none; color: var(--text-muted); }
+      .picker-avatar { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; flex: none; }
+      .picker-avatar-fallback { width: 24px; height: 24px; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center; background: var(--primary); color: #fff; font-size: 11px; font-weight: 700; }
+      .picker-overlay { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center; padding: 16px; }
+      .insights-delete-row { padding: 2px 0 6px; }
+      .insights-delete-btn { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; border: 1px solid var(--border-light); background: var(--bg-secondary); color: #e9193c; font-size: 13px; font-weight: 600; padding: 11px 0; border-radius: 14px; cursor: pointer; transition: border-color .15s, background .15s; }
+      .insights-delete-btn:hover { border-color: rgba(233,25,60,.55); background: rgba(233,25,60,.06); }
+      .insights-delete-btn svg { width: 15px; height: 15px; flex-shrink: 0; }
+      .confirm-card { padding: 18px; }
+      .confirm-title { font-size: 15px; font-weight: 700; color: var(--text-primary); margin-bottom: 8px; }
+      .confirm-desc { font-size: 12.5px; color: var(--text-secondary); line-height: 1.5; margin: 0 0 16px; }
+      .confirm-actions { display: flex; gap: 8px; }
+      .confirm-cancel { flex: 1; border: 1px solid var(--border-light); background: var(--bg-tertiary); color: var(--text-primary); font-size: 13px; font-weight: 600; padding: 9px 0; border-radius: 999px; cursor: pointer; }
+      .confirm-delete { flex: 1; border: none; background: #e9193c; color: #fff; font-size: 13px; font-weight: 700; padding: 9px 0; border-radius: 999px; cursor: pointer; }
+      .picker-overlay[hidden] { display: none; }
+      .picker-card { background: var(--bg-secondary); border: 1px solid var(--border-light); border-radius: 20px; width: 100%; max-height: 78vh; display: flex; flex-direction: column; box-shadow: var(--shadow-medium); overflow: hidden; }
+      .picker-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 10px; }
+      .picker-title { font-size: 15px; font-weight: 700; }
+      .picker-close { width: 28px; height: 28px; border-radius: 50%; border: none; background: var(--bg-tertiary); color: var(--text-primary); font-size: 15px; cursor: pointer; line-height: 1; }
+      .picker-search { margin: 0 16px 10px; border: 1px solid var(--border-medium); border-radius: 10px; padding: 8px 10px; font-size: 13px; background: var(--bg-secondary); color: var(--text-primary); }
+      .picker-list { overflow-y: auto; padding: 0 8px 10px; }
+      .picker-row { display: flex; align-items: center; gap: 10px; width: 100%; border: none; background: transparent; padding: 8px; border-radius: 12px; cursor: pointer; text-align: left; color: var(--text-primary); }
+      .picker-row:hover { background: var(--bg-tertiary); }
+      .picker-row.selected { background: var(--bg-tertiary); }
+      .picker-row .picker-avatar, .picker-row .picker-avatar-fallback { width: 30px; height: 30px; font-size: 13px; }
+      .picker-row-name { flex: 1; font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .picker-row-meta { flex: none; font-size: 11.5px; color: var(--text-muted); display: inline-flex; align-items: center; gap: 5px; }
+      .picker-meta-live { color: #e9193c; font-weight: 600; }
+      .picker-row-meta svg { flex: none; }
+      .picker-empty { font-size: 13px; color: var(--text-secondary); text-align: center; padding: 18px 0; }
+      .chart-wrap { width: 100%; position: relative; }
+      .chart-wrap svg { width: 100%; height: auto; display: block; }
+      .trend-grid { stroke: var(--border-light); stroke-width: 1; stroke-dasharray: 3 4; }
+      .trend-baseline { stroke: var(--border-medium); stroke-width: 1; }
+      .trend-dayline { stroke: var(--border-light); stroke-width: 1; opacity: 0.6; }
+      .trend-axis { font-size: 9px; fill: var(--text-muted); }
+      .trend-line { stroke: var(--primary); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      .trend-dot { fill: var(--primary); }
+      .trend-peak-dot { fill: var(--primary); stroke: var(--bg-secondary); stroke-width: 2; }
+      .trend-peak-label { font-size: 11px; font-weight: 700; fill: var(--text-primary); }
+      .trend-now-dot { fill: var(--primary); stroke: var(--bg-secondary); stroke-width: 2; }
+      .trend-now-halo { fill: var(--primary); opacity: 0.18; }
+      .trend-bar { fill: var(--primary); opacity: 0.85; }
+      .trend-bar-hover { opacity: 1; }
+      .trend-bar-empty { fill: var(--bg-tertiary); }
+      .trend-bar-label { font-size: 10px; font-weight: 700; fill: var(--text-secondary); }
+      .trend-avg-line { fill: none; stroke: #f5c518; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      .trend-avg-dot { fill: #f5c518; stroke: var(--bg-secondary); stroke-width: 1.5; }
+      .schedule-container { height: calc(100vh - 50px); overflow-y: auto; padding: 12px; box-sizing: border-box; overflow-x: hidden; }
+      #overviewStats .insights-container { height: auto; overflow: visible; padding: 0; }
+      #overviewStats { padding-top: 14px; }
+      #scheduleMain .schedule-actions { padding-top: 2px; }
+      .schedule-subtabs { margin-bottom: 12px; }
+      .schedule-container.schedule-noscroll { overflow-y: hidden; }
+      .schedule-subtabs { display: flex; gap: 4px; background: var(--bg-tertiary); border-radius: 999px; padding: 3px; margin-bottom: 4px; }
+      .schedule-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 6px 2px 0; }
+      .schedule-actions .schedule-toggle { margin-left: 0; }
+      .schedule-subtab { flex: 1; border: none; background: none; color: var(--text-secondary); font-size: 12.5px; font-weight: 600; padding: 6px 0; border-radius: 999px; cursor: pointer; }
+      .schedule-subtab.active { background: var(--primary); color: #fff; }
+      .schedule-subtab-note { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--text-muted); padding: 10px 2px 2px; line-height: 1.5; white-space: nowrap; }
+      .schedule-subtab-note::before, .schedule-subtab-note::after { content: ''; flex: 1; height: 1px; background: var(--border-light); }
+      .schedule-subtab-note[hidden] { display: none; }
+      .schedule-day { display: flex; align-items: center; gap: 6px; margin: 16px 0 8px; }
+      .schedule-day:first-child { margin-top: 4px; }
+      .schedule-date { font-size: 13px; font-weight: 700; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+      .schedule-weekday { font-size: 12px; color: var(--text-muted); }
+      .schedule-rel { font-size: 10.5px; font-weight: 700; color: var(--primary); background: rgba(145,70,255,.14); border-radius: 999px; padding: 2px 7px; }
+      .schedule-row { display: flex; align-items: center; gap: 11px; background: var(--bg-secondary); border: 1px solid var(--border-light); border-radius: 14px; padding: 10px 12px; margin-bottom: 8px; cursor: pointer; }
+      .schedule-row .picker-avatar, .schedule-row .picker-avatar-fallback { width: 32px; height: 32px; }
+      .schedule-main { flex: 1; min-width: 0; }
+      .schedule-name-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+      .schedule-name { font-size: 13px; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .schedule-rel-text { flex-shrink: 0; font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+      .schedule-rel-text.rel-low { color: #e9193c; }
+      .schedule-sub { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+      .schedule-side { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 1px; line-height: 1.35; }
+      .schedule-time { font-size: 13px; font-weight: 700; color: var(--text-primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .schedule-elapsed { font-size: 11.5px; color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .schedule-row.is-live { border-color: #e9193c; }
+      .schedule-toggle { background: none; border: none; color: var(--text-muted); font-size: 11.5px; cursor: pointer; padding: 2px 0; margin-left: auto; }
+      .schedule-toggle:hover { color: var(--text-secondary); }
+      .schedule-refresh { background: none; border: none; color: var(--text-muted); font-size: 11.5px; cursor: pointer; padding: 2px 0; }
+      .schedule-refresh:hover { color: var(--text-secondary); }
+      .schedule-refresh:disabled { opacity: .5; cursor: default; }
+      #scheduleMain.schedule-grayed { filter: grayscale(1); opacity: .5; pointer-events: none; }
+      .trend-cross { stroke: var(--text-muted); stroke-width: 1; stroke-dasharray: 3 3; }
+      .trend-hover-dot { fill: var(--primary); stroke: var(--bg-secondary); stroke-width: 2; }
+      .trend-tooltip { position: absolute; transform: translate(-50%, -100%); background: var(--text-primary); color: var(--bg-primary); font-size: 11px; font-weight: 600; border-radius: 7px; padding: 4px 8px; white-space: nowrap; pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,0.18); }
+      .trend-days { display: flex; margin-top: 5px; padding-left: 9.2%; }
+      .trend-days span { flex: 1; text-align: center; font-size: 10px; color: var(--text-muted); }
+      .stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+      .stat-cell { background: var(--bg-tertiary); border-radius: 10px; padding: 8px 10px; }
+      .stat-cell .num { font-size: 15px; font-weight: 700; }
+      .stat-cell .lbl { font-size: 11px; color: var(--text-secondary); }
+
       .settings-section {
         margin-bottom: 14px;
         background: var(--bg-secondary);
@@ -2796,15 +2934,19 @@
       .channel-name { color: var(--text-primary); font-size: 13.5px; font-weight: 600; gap: 8px !important; }
       .channel-name:hover { color: var(--primary); }
       .channel-avatar { width: 28px !important; height: 28px !important; border: none !important; }
-      .channel-details { font-size: 12px; margin-bottom: 8px; }
-      .channel-desc { color: var(--text-muted); line-height: 1.45; }
-      .follow-age { font-size: 11.5px; color: var(--text-muted); }
+      .channel-details { font-size: 12px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 2px; }
+      .channel-desc { color: var(--text-secondary); line-height: 1.45; overflow-wrap: anywhere; margin-bottom: 2px; }
+      .follow-age { order: 2; font-size: 11.5px; color: var(--text-muted); }
       .channel-footer { gap: 8px; }
       .channel-hr { background: var(--border-light); }
       .notification-label { font-size: 12.5px; }
       .btn-go-channel { background: var(--bg-tertiary); border: none; color: var(--text-primary); padding: 6px 12px; font-size: 12px; border-radius: 999px; }
       .btn-go-channel:hover { background: var(--border-light); color: var(--text-primary); transform: none; }
       .btn-vod { padding: 6px 12px; font-size: 12px; border-radius: 999px; }
+      .channel-footer .channel-actions { flex-wrap: wrap; }
+      .channel-footer .btn-go-channel, .channel-footer .btn-vod { flex: 1 1 auto; min-width: fit-content; max-width: 100%; justify-content: center; padding: 6px 8px; gap: 3px; font-size: 11.5px; }
+      .channel-footer .btn-go-channel svg, .channel-footer .btn-vod svg { flex: none; }
+      .btn-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
       /* ===== v12: streams top matches channels top ===== */
       #streamsSearchContainer { padding: 10px 14px 8px; background: var(--bg-primary); backdrop-filter: none; border-bottom: none; }
@@ -2821,15 +2963,15 @@
       .stream-thumbnail { width: 132px; height: 74px; border-radius: 12px; }
       .streamer-name { font-size: 14px; font-weight: 600; }
       .stream-title { font-size: 14px; font-weight: 600; line-height: 1.4; margin: 2px 0 4px; }
-      .viewer-icon { display: none; }
-      .viewer-count { color: var(--text-primary); font-size: 12.5px; font-weight: 600; }
-      .viewer-count::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #ef4444; margin-right: 5px; vertical-align: 1px; }
-      .game-name { font-size: 12px; }
+      .viewer-icon { display: inline-flex; align-items: center; color: #e9193c; }
+      .viewer-icon svg { fill: currentColor; }
+      .viewer-count { color: #e9193c; font-size: 12.5px; font-weight: 600; }
+      .game-name { font-size: 11px; font-weight: 600; background: var(--bg-tertiary); color: var(--text-secondary); border: none; border-radius: 999px; padding: 3px 7px; margin-left: 4px; }
       .stream-item .btn-fav, .stream-item .remove-btn, .stream-item .btn-audio { border-radius: 50%; }
       .offline-title { font-size: 15px; font-weight: 700; color: var(--text-primary); letter-spacing: -0.2px; }
       .offline-card { padding: 12px 14px; }
       .channel-item { padding: 14px; }
-      .channel-name { font-size: 14px; }
+      .channel-name { font-size: 14.5px; font-weight: 700; }
       .btn-go-channel, .btn-vod { padding: 7px 14px; font-size: 12.5px; }
       .channels-container { padding-left: 12px !important; padding-right: 12px !important; }
       .settings-container { padding-left: 12px !important; padding-right: 12px !important; }
@@ -2883,7 +3025,7 @@
       #belowSearchBar { bottom: 106px; }
 
       /* ===== v15: fade lists out above the bottom panel (only while more content below) ===== */
-      .stream-list.fade-bottom, .channels-container.fade-bottom, .settings-container.fade-bottom {
+      .stream-list.fade-bottom, .channels-container.fade-bottom, .settings-container.fade-bottom, .schedule-container.fade-bottom {
         -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent 100%);
         mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent 100%);
       }
@@ -2939,6 +3081,86 @@
         background: rgba(10, 10, 12, 0.72); color: #fff;
         font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
       }
+      .pro-badge {
+        display: inline-flex; align-items: center; margin-left: 8px;
+        background: var(--primary, #9146ff); color: #fff;
+        font-size: 10px; font-weight: 800; letter-spacing: 0.04em;
+        padding: 2px 7px; border-radius: 999px; vertical-align: middle;
+      }
+      .pro-badge[hidden] { display: none; }
+      .pro-status-row { font-size: 12.5px; color: var(--text-muted); line-height: 1.5; }
+      .pro-license-row { display: flex; gap: 8px; align-items: center; }
+      .pro-license-row[hidden] { display: none; }
+      .pro-key-input, .pro-text-input {
+        flex: 1; min-width: 0; height: 34px; padding: 0 10px;
+        background: var(--bg-tertiary); color: var(--text-primary);
+        border: 1px solid var(--border-color, rgba(128,128,128,0.25));
+        border-radius: 10px; font-size: 12.5px; outline: none;
+      }
+      .pro-key-input:focus, .pro-text-input:focus { border-color: var(--primary, #9146ff); }
+      .pro-activate-btn, .pro-buy-btn { height: 34px; padding: 0 14px; border-radius: 10px; font-size: 12.5px; flex-shrink: 0; }
+      .pro-buy-btn { width: 100%; }
+      .pro-unlocked-text { flex: 1; font-size: 12.5px; color: var(--text-primary); }
+      .pro-deactivate-btn { height: 30px; padding: 0 12px; border-radius: 10px; font-size: 12px; flex-shrink: 0; }
+      .pro-message { margin-top: 8px; padding: 7px 10px; border-radius: 8px; font-size: 12px; line-height: 1.5; background: var(--bg-tertiary); color: var(--text-secondary); }
+      .pro-message.is-error { background: rgba(233, 25, 60, 0.1); color: #e9193c; }
+      .pro-message[hidden] { display: none; }
+      #belowSearchBar { z-index: 31; }
+      .pro-features { border: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+      .pro-features.pro-locked { opacity: 0.45; pointer-events: none; }
+      .pro-card { background: var(--bg-secondary); border: 1px solid var(--border-light); border-radius: 14px; padding: 12px 14px; }
+      .pro-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+      .pro-card-title { font-size: 14px; font-weight: 600; color: var(--text-primary); }
+      .pro-card-desc { font-size: 12px; color: var(--text-secondary); margin-top: 2px; line-height: 1.5; }
+      .pro-card-body { margin-top: 12px; }
+      .pro-card-body.pro-off { opacity: 0.45; pointer-events: none; }
+      .pro-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+      .pro-chips:empty { margin-bottom: 0; }
+      .pro-chip { display: inline-flex; align-items: center; gap: 6px; background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary); font-size: 12px; border-radius: 999px; padding: 4px 6px 4px 10px; }
+      .pro-chip-remove { border: none; background: none; color: inherit; cursor: pointer; font-size: 13px; line-height: 1; padding: 0 3px; opacity: 0.7; }
+      .pro-chip-remove:hover { opacity: 1; }
+      .pro-chip-input { width: 100%; box-sizing: border-box; }
+      .pro-slider-row { display: flex; align-items: center; gap: 10px; }
+      .pro-slider-row input[type="range"] { flex: 1; accent-color: var(--primary); min-width: 0; }
+      .pro-slider-row .number-input { width: 84px; flex: none; }
+      .pro-threshold-hint { font-size: 12px; color: var(--text-secondary); margin-top: 6px; }
+      .pro-presets { display: flex; gap: 6px; margin-bottom: 10px; }
+      .pro-preset { flex: 1; text-align: center; font-size: 12px; border: 1px solid var(--border-light); border-radius: 9px; padding: 7px 0; background: var(--bg-primary); color: var(--text-primary); cursor: pointer; }
+      .pro-preset.active { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+      .pro-timeline { height: 10px; border-radius: 5px; background: var(--bg-tertiary, rgba(127,127,140,0.18)); position: relative; overflow: hidden; }
+      .pro-timeline-seg { position: absolute; top: 0; bottom: 0; background: var(--text-secondary); opacity: 0.75; }
+      .pro-timeline-hours { display: flex; justify-content: space-between; font-size: 10px; color: var(--text-secondary); margin-top: 3px; }
+      .pro-seg { display: flex; background: var(--bg-tertiary, rgba(127,127,140,0.15)); border-radius: 9px; padding: 3px; margin-bottom: 10px; }
+      .pro-seg button { flex: 1; text-align: center; font-size: 12px; padding: 6px 0; border: none; border-radius: 7px; background: none; color: var(--text-secondary); cursor: pointer; }
+      .pro-seg button.active { background: var(--bg-primary); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+      .pro-preview-item { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--border-light); font-size: 13px; }
+      .pro-preview-item:first-child { border-top: none; }
+      .pro-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+      .pro-dot--ok { background: #16a34a; }
+      .pro-dot--defer { background: #d97706; }
+      .pro-dot--suppress { background: #e9193c; }
+      .pro-preview-name { font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .pro-preview-reason { margin-left: auto; font-size: 12px; color: var(--text-secondary); flex: none; }
+      .pro-preview-empty { font-size: 12px; color: var(--text-secondary); padding: 4px 0; }
+      .pro-log-item { display: flex; gap: 8px; font-size: 12px; padding: 6px 0; border-top: 1px solid var(--border-light); color: var(--text-primary); }
+      .pro-log-item:first-child { border-top: none; }
+      .pro-log-time { color: var(--text-secondary); flex: none; }
+      .pro-log-reason { margin-left: auto; color: var(--text-secondary); flex: none; }
+      .pro-log-clear { margin-top: 8px; }
+      .pro-summary { font-size: 12px; color: var(--text-secondary); padding: 2px 0 8px; }
+      .pro-open-page-btn { width: 100%; height: 36px; border-radius: 10px; font-size: 12.5px; margin-top: 10px; background: var(--bg-tertiary); color: var(--text-primary); border: 1px solid var(--border-color, rgba(128,128,128,0.25)); }
+      .pro-open-page-btn:hover { border-color: var(--primary, #9146ff); }
+      #proBuyRow { margin-top: 10px; }
+      #proLicenseRow { margin-top: 10px; }
+      .pro-quiet-times { display: flex; gap: 12px; align-items: center; padding: 2px 0 4px 2px; }
+      .pro-quiet-times[hidden] { display: none; }
+      .pro-time-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-muted); }
+      .pro-time-input {
+        height: 30px; padding: 0 8px; background: var(--bg-tertiary); color: var(--text-primary);
+        border: 1px solid var(--border-color, rgba(128,128,128,0.25)); border-radius: 8px; font-size: 12.5px; outline: none;
+      }
+      .pro-next-stream { order: 1; font-size: 11.5px; color: var(--text-muted); }
+      .pro-next-stream:empty { display: none; }
       .vod-content { gap: 4px; }
       .vod-title { font-size: 14px; line-height: 1.4; }
       .vod-item:hover .vod-title { color: var(--text-primary); }
@@ -2998,7 +3220,7 @@
       .stream-item .btn-audio:hover { background: #9146ff; transform: scale(1.08); }
       .stream-item .btn-audio.active { opacity: 1; visibility: visible; background: #9146ff; }
       .stream-item .remove-btn:hover { background: #e9193c; transform: scale(1.08); }
-      .btn-fav.is-fav { opacity: 1 !important; visibility: visible !important; background: #e9193c !important; }
+      .btn-fav.is-fav { background: #e9193c !important; }
       .btn-fav.is-fav .fav-icon { fill: #ffffff !important; stroke: #ffffff !important; }
       .channel-item .btn-fav {
         border-radius: 50% !important;
@@ -3040,7 +3262,7 @@
       /* ===== v26: category uses all remaining space ===== */
       .stream-stats { width: 100%; }
       .viewer-section { flex: 1 1 auto; min-width: 0; }
-      .game-name { max-width: none; flex: 1 1 auto; min-width: 0; }
+      .game-name { max-width: none; flex: 0 1 auto; min-width: 0; }
 
       /* ===== v31: contextual support hint ===== */
       .support-hint {
@@ -3109,6 +3331,7 @@
     <div class="tabs">
       <button class="tab-btn active" id="streamsTab" data-i18n="streamsTab">Streams</button>
       <button class="tab-btn" id="channelsTab" data-i18n="channelsTab">Channels</button>
+      <button class="tab-btn" id="scheduleTab" data-i18n="proOverviewTab">Overview</button>
       <button class="tab-btn" id="settingsTab" data-i18n="settingsTab">Settings</button>
     </div>
 
@@ -3266,6 +3489,122 @@
           </div>
           
           <div class="channels-grid" id="channelsList">
+          </div>
+        </div>
+      </div>
+
+      <div class="tab-content" id="scheduleContent">
+        <div class="status-bar" id="scheduleStatusBar">
+          <span id="scheduleStatus" data-i18n="loading">Loading...</span>
+          <div class="update-info" id="scheduleUpdateInfo" style="display: none;">
+            <div class="countdown-timer">
+              <svg class="countdown-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <polyline points="1 20 1 14 7 14"></polyline>
+                <path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4-5.64 5.64A9 9 0 0 1 3.51 15"></path>
+              </svg>
+              <span id="scheduleCountdown">--</span>
+            </div>
+            <span class="separator">|</span>
+            <span id="scheduleLastUpdate"></span>
+          </div>
+        </div>
+        <div class="schedule-container" id="scheduleContainer">
+          <div class="schedule-subtabs">
+            <button type="button" class="schedule-subtab active" id="scheduleSubStats" data-i18n="proInsightsTab">Stats</button>
+            <button type="button" class="schedule-subtab" id="scheduleSubOfficial" data-i18n="proScheduleOfficialTab">Official schedule</button>
+            <button type="button" class="schedule-subtab" id="scheduleSubTypical" data-i18n="proScheduleTypicalTab">Typical start</button>
+          </div>
+          <div id="overviewStats">
+        <div class="insights-container">
+          <div class="insights-stage">
+          <div class="insights-record-row">
+            <div class="insights-record-title" data-i18n="proInsights">Data insights</div>
+            <label class="toggle-switch"><input type="checkbox" id="insightsRecord" checked /><span class="toggle-slider"></span></label>
+          </div>
+          <div id="insightsMain" hidden>
+            <div class="insights-card" id="insightsTrendCard">
+              <div class="insights-card-title" data-i18n="proInsightsTrend">Viewer trend (7 days)</div>
+              <button type="button" class="channel-picker-btn" id="insightsChannelBtn">
+                <span id="insightsChannelAvatar"></span>
+                <span class="picker-name" id="insightsChannelName"></span>
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+              <div class="chart-wrap" id="insightsChart"></div>
+              <div class="stat-grid" id="insightsStats"></div>
+            </div>
+            <div class="insights-card" id="insightsWeeklyCard">
+              <div class="insights-card-title" data-i18n="proInsightsWeekly">This week</div>
+              <div id="insightsWeeklyBody"></div>
+            </div>
+            <div class="insights-delete-row"><button type="button" class="insights-delete-btn" id="insightsDeleteBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M10 11v6M14 11v6"/></svg><span data-i18n="proInsightsDelete">Delete records</span></button></div>
+            <div class="insights-card" id="insightsRecordOffCard" hidden>
+              <div class="insights-empty" data-i18n="proInsightsRecordOff">Recording is off. Turn it on to start collecting data.</div>
+            </div>
+          </div>
+          <div class="insights-overlay" id="insightsOverlay" hidden>
+            <div class="insights-overlay-card">
+              <div class="insights-overlay-title">
+                <span data-i18n="proUnlockTitle">Advanced features</span><span class="pro-badge">PRO</span>
+              </div>
+              <p data-i18n="proInsightsUnlockCta">Buy Pro or enter a license key to unlock.</p>
+              <div class="insights-key-row">
+                <input type="text" class="pro-key-input" id="insightsLicenseKey" autocomplete="off" spellcheck="false" data-i18n-placeholder="proLicenseKeyPlaceholder" placeholder="Enter license key" />
+                <button type="button" class="btn-primary pro-activate-btn" id="insightsActivateBtn"><span data-i18n="proActivate">Activate</span></button>
+              </div>
+              <div class="insights-message" id="insightsMessage" hidden></div>
+              <div class="insights-overlay-actions">
+                <button type="button" class="btn-primary" id="insightsBuyBtn"><span data-i18n="proBuy">Buy Pro</span></button>
+              </div>
+            </div>
+          </div>
+          </div>
+        </div>
+        <div class="picker-overlay" id="insightsDeleteConfirm" hidden>
+          <div class="picker-card confirm-card">
+            <div class="confirm-title" data-i18n="proInsightsDeleteTitle">Delete stats records?</div>
+            <p class="confirm-desc" data-i18n="proInsightsDeleteDesc">Viewer, stream and watch records will all be deleted. This cannot be undone.</p>
+            <div class="confirm-actions">
+              <button type="button" class="confirm-cancel" id="insightsDeleteCancel" data-i18n="cancel">Cancel</button>
+              <button type="button" class="confirm-delete" id="insightsDeleteOk" data-i18n="proInsightsDeleteConfirm">Delete</button>
+            </div>
+          </div>
+        </div>
+        <div class="picker-overlay" id="insightsPicker" hidden>
+          <div class="picker-card">
+            <div class="picker-head">
+              <span class="picker-title" data-i18n="proInsightsPickChannel">Choose channel</span>
+              <button type="button" class="picker-close" id="insightsPickerClose">×</button>
+            </div>
+            <input type="text" class="picker-search" id="insightsPickerSearch" data-i18n-placeholder="searchChannels" placeholder="Search channels" />
+            <div class="picker-list" id="insightsPickerList"></div>
+          </div>
+        </div>
+          </div>
+          <div id="scheduleMain" hidden>
+            <div class="schedule-subtab-note" id="scheduleOfficialNote" data-i18n="proScheduleOfficialNote">Schedules set by the streamers themselves.</div>
+            <div class="schedule-subtab-note" id="scheduleTypicalNote" data-i18n="proScheduleTypicalNote" hidden>Estimated from past VOD start times.</div>
+            <div class="schedule-actions">
+              <button type="button" class="schedule-toggle" id="scheduleToggle" hidden></button>
+              <button type="button" class="schedule-refresh" id="scheduleRefresh" data-i18n="proScheduleRefresh">Refresh</button>
+            </div>
+            <div id="scheduleBody"></div>
+          </div>
+          <div class="insights-overlay" id="scheduleOverlay" hidden>
+            <div class="insights-overlay-card">
+              <div class="insights-overlay-title">
+                <span data-i18n="proUnlockTitle">Advanced features</span><span class="pro-badge">PRO</span>
+              </div>
+              <p data-i18n="proInsightsUnlockCta">Buy Pro or enter a license key to unlock.</p>
+              <div class="insights-key-row">
+                <input type="text" class="pro-key-input" id="scheduleLicenseKey" autocomplete="off" spellcheck="false" data-i18n-placeholder="proLicenseKeyPlaceholder" placeholder="Enter license key" />
+                <button type="button" class="btn-primary pro-activate-btn" id="scheduleActivateBtn"><span data-i18n="proActivate">Activate</span></button>
+              </div>
+              <div class="insights-message" id="scheduleMessage" hidden></div>
+              <div class="insights-overlay-actions">
+                <button type="button" class="btn-primary" id="scheduleBuyBtn"><span data-i18n="proBuy">Buy Pro</span></button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -3661,6 +4000,34 @@
                         <span class="option-subtitle" data-i18n="settingsRefreshHint">After changing settings, refresh the Twitch page for changes to take effect.</span>
                       </span>
                     </label>
+                  </div>
+                </div>
+
+                <div class="settings-section" id="proSection">
+                  <div class="section-divider"></div>
+                  <h3 class="section-title"><span aria-hidden="true" style="display:inline-flex;align-items:center;gap:6px;vertical-align:middle;">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 2l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 14.4 7.2 16.9l.9-5.4L4.2 7.7l5.4-.8z"/>
+                    </svg>
+                  </span> <span data-i18n="proSectionTitle">Pro Notifications</span><span class="pro-badge" id="proBadge">PRO</span></h3>
+                  <div class="settings-grid">
+                    <div class="pro-status-row">
+                      <span id="proStatusText" data-i18n="proLockedNote">Sponsor once to unlock precise notifications.</span>
+                    </div>
+                    <div class="pro-license-row" id="proLicenseRow">
+                      <input type="text" class="pro-key-input" id="proLicenseKey" autocomplete="off" spellcheck="false" />
+                      <button type="button" class="btn-primary pro-activate-btn" id="proActivateBtn"><span data-i18n="proActivate">Activate</span></button>
+                    </div>
+                    <div class="pro-license-row" id="proUnlockedRow" hidden>
+                      <span class="pro-unlocked-text" data-i18n="proUnlockedStatus">Pro unlocked. Thank you for sponsoring!</span>
+                      <button type="button" class="btn-secondary pro-deactivate-btn" id="proDeactivateBtn"><span data-i18n="proDeactivate">Deactivate</span></button>
+                    </div>
+                    <div class="pro-message" id="proMessage" hidden></div>
+                    <div class="pro-license-row" id="proBuyRow">
+                      <button type="button" class="btn-primary pro-buy-btn" id="proBuyBtn"><span data-i18n="proBuy">Get Pro</span></button>
+                    </div>
+                    <div class="pro-summary" id="proSummary" hidden></div>
+                    <button type="button" class="btn-primary pro-open-page-btn" id="proOpenPageBtn"><span data-i18n="proOpenSettingsPage">Open Pro settings page</span></button>
                   </div>
                 </div>
 

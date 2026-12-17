@@ -3666,3 +3666,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ ok: true });
   }
 });
+
+(() => {
+  const RESERVED = new Set(['directory', 'videos', 'settings', 'subscriptions', 'following', 'search', 'p', 'popout', 'embed', 'login', 'signup', 'turbo', 'prime', 'wallet', 'drops', 'bits', 'friends', 'messages', 'notifications', 'clips', 'clip', 'event', 'team', 'teams', 'store', 'jobs', 'press', 'legal', 'privacy', 'terms', 'cookies', 'about', 'partners', 'creators', 'developer', 'extensions', 'community', 'watch', 'moderator', 'u', 'collections', 'dashboard', 'broadcast', 'whisper', 'inventory', 'achievements']);
+  function currentLogin() {
+    const seg = location.pathname.split('/').filter(Boolean)[0] || '';
+    const login = seg.toLowerCase();
+    if (!/^[a-z0-9_]{1,30}$/.test(login) || RESERVED.has(login)) return '';
+    return login;
+  }
+  function sendTick() {
+    try {
+      const login = currentLogin();
+      if (!login) return;
+      const video = document.querySelector('video');
+      if (!video) return;
+      const playing = !video.paused && !video.ended && video.readyState > 2;
+      chrome.runtime.sendMessage({ type: 'watch:tick', login, playing }, () => {
+        void chrome.runtime.lastError;
+      });
+    } catch (_) {}
+  }
+  setInterval(sendTick, 10000);
+  setTimeout(sendTick, 2000);
+  document.addEventListener('visibilitychange', sendTick);
+  window.addEventListener('focus', sendTick);
+})();

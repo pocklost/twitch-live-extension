@@ -242,7 +242,7 @@ function createStreamAudioBar(state) {
 
 let belowBarObserver = null;
 function updateListFades() {
-  document.querySelectorAll('.stream-list, .channels-container, .settings-container').forEach((el) => {
+  document.querySelectorAll('.stream-list, .channels-container, .settings-container, .schedule-container').forEach((el) => {
     const more = el.scrollHeight - el.scrollTop - el.clientHeight > 4;
     el.classList.toggle('fade-bottom', more);
   });
@@ -270,6 +270,20 @@ function fitListsAboveAudioBar() {
     }
     channels.style.height = `${Math.max(0, Math.floor(limit - top))}px`;
     channels.style.paddingBottom = '12px';
+  }
+  const schedule = document.querySelector('#scheduleContent .schedule-container');
+  if (schedule && document.getElementById('scheduleContent')?.classList.contains('active')) {
+    const top = schedule.getBoundingClientRect().top;
+    let limit;
+    if (barVisible) {
+      limit = bar.getBoundingClientRect().top;
+    } else {
+      const status = document.getElementById('scheduleStatus')?.closest('.status-bar');
+      const tabs = document.querySelector('.tabs');
+      limit = status ? status.getBoundingClientRect().top : (tabs ? tabs.getBoundingClientRect().top : window.innerHeight);
+    }
+    schedule.style.height = `${Math.max(0, Math.floor(limit - top))}px`;
+    schedule.style.paddingBottom = '12px';
   }
   updateListFades();
 }
@@ -871,7 +885,10 @@ function loadSettings() {
       addListenerOnce(sharedChatSourceEnabledEl, 'change', saveSharedChatSourceSetting, 'sharedChat');
     }
     sharedChatSourceEnabledState = s.sharedChatSourceEnabled === true;
-    
+
+    renderProSummary(s);
+    refreshProSection();
+
     viewerCountSettings.useKDisplay = s.useKDisplay === true;
     
     pollInterval = Number(s.pollMinutes || 1) * 60;
@@ -1065,6 +1082,968 @@ function toggleOfflineSection(event) {
   }
 }
 
+let proUnlockedState = false;
+let proCheckoutUrlState = '';
+
+function showProMessage(text, isError = false) {
+  const el = document.getElementById('proMessage');
+  if (!el) return;
+  if (!text) {
+    el.hidden = true;
+    el.textContent = '';
+    return;
+  }
+  el.hidden = false;
+  el.textContent = text;
+  el.classList.toggle('is-error', !!isError);
+}
+
+function renderProSummary(s) {
+  const el = document.getElementById('proSummary');
+  if (!el) return;
+  if (!proUnlockedState) {
+    el.hidden = true;
+    return;
+  }
+  const settings = s || {};
+  const keywords = String(settings.proKeywords || '').split(/[,，、\n]+/).map((k) => k.trim()).filter(Boolean);
+  const featuresOn = [
+    settings.proKeywordsEnabled !== undefined ? settings.proKeywordsEnabled === true : keywords.length > 0,
+    settings.proExcludeEnabled === true,
+    settings.proThresholdEnabled !== undefined ? settings.proThresholdEnabled === true : Number(settings.proViewerThreshold) > 0,
+    settings.proCooldownEnabled === true,
+    settings.proQuietEnabled === true,
+    settings.proVodNotify === true,
+    settings.proNotifyMode === 'whitelist'
+  ].filter(Boolean).length;
+  const exceptions = (Array.isArray(settings.proAlwaysNotify) ? settings.proAlwaysNotify.length : 0)
+    + (Array.isArray(settings.proNeverNotify) ? settings.proNeverNotify.length : 0);
+  const parts = [];
+  parts.push(featuresOn > 0 ? t('proSummaryFeatures', [String(featuresOn)]) : t('proSummaryNone'));
+  if (exceptions > 0) parts.push(t('proSummaryExceptions', [String(exceptions)]));
+  el.textContent = parts.join(' · ');
+  el.hidden = false;
+}
+
+function refreshProSection() {
+  chrome.runtime.sendMessage({ type: 'pro:status' }, (res) => {
+    if (chrome.runtime.lastError) return;
+    const unlocked = res?.unlocked === true;
+    proUnlockedState = unlocked;
+    proCheckoutUrlState = res?.checkoutUrl || '';
+    const badge = document.getElementById('proBadge');
+    const statusText = document.getElementById('proStatusText');
+    const licenseRow = document.getElementById('proLicenseRow');
+    const unlockedRow = document.getElementById('proUnlockedRow');
+    const buyRow = document.getElementById('proBuyRow');
+    if (badge) badge.hidden = false;
+    if (statusText) {
+      statusText.textContent = t('proLockedNote');
+      statusText.parentElement.hidden = unlocked;
+    }
+    if (licenseRow) licenseRow.hidden = unlocked;
+    if (unlockedRow) unlockedRow.hidden = !unlocked;
+    if (buyRow) buyRow.hidden = unlocked || !proCheckoutUrlState;
+    if (unlocked) {
+      chrome.runtime.sendMessage({ type: 'settings:get' }, (sres) => {
+        if (!chrome.runtime.lastError) renderProSummary(sres?.settings || {});
+      });
+    } else {
+      renderProSummary({});
+    }
+  });
+}
+
+function fillProSchedules(root) {
+  const spans = Array.from((root || document).querySelectorAll('[data-pro-schedule]'));
+  if (!spans.length) return;
+  chrome.runtime.sendMessage({ type: 'pro:status' }, (res) => {
+    if (chrome.runtime.lastError || res?.unlocked !== true) return;
+    spans.forEach((span) => {
+      const login = span.getAttribute('data-pro-schedule');
+      if (!login || span.dataset.filled) return;
+      chrome.runtime.sendMessage({ type: 'schedule:get', username: login }, (schedRes) => {
+        if (chrome.runtime.lastError || !schedRes?.ok) return;
+        if (!schedRes.nextStart) {
+          if (schedRes.patternText) {
+            span.dataset.filled = '1';
+            span.textContent = schedRes.patternText;
+          }
+          return;
+        }
+        span.dataset.filled = '1';
+        const when = new Date(schedRes.nextStart);
+        if (Number.isNaN(when.getTime())) return;
+        const label = when.toLocaleString(navigator.language, {
+          month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false
+        });
+        span.textContent = t('nextStreamAt', [label]);
+      });
+    });
+  });
+}
+
+// ---- 數據洞察分頁 ----
+let popupInsightsData = null;
+
+function formatSessionLength(totalMin) {
+  const min = Math.max(0, Math.round(totalMin || 0));
+  const h = String(Math.floor(min / 60)).padStart(2, '0');
+  const m = String(min % 60).padStart(2, '0');
+  return `${h} ${t('proHourShort')} ${m} ${t('proMinuteShort')}`;
+}
+
+function formatInsightsMinutes(totalMin) {
+  const min = Math.max(0, Math.round(totalMin || 0));
+  if (min < 60) return `${min} ${t('proMinutesUnit')}`;
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return m ? `${h} ${t('proHoursUnit')} ${m} ${t('proMinutesUnit')}` : `${h} ${t('proHoursUnit')}`;
+}
+
+let scheduleTabLoaded = false;
+let scheduleSubTab = 'stats';
+let scheduleLastRes = null;
+
+async function loadScheduleTab() {
+  const body = document.getElementById('scheduleBody');
+  if (!body) return;
+  if (!scheduleTabLoaded) {
+    body.textContent = '';
+    for (let i = 0; i < 3; i++) {
+      const row = document.createElement('div');
+      row.className = 'skeleton-row';
+      row.innerHTML = '<span class="skeleton-avatar"></span><span class="skeleton-bar" style="width:45%"></span><span class="skeleton-bar" style="width:22%;margin-left:auto"></span>';
+      body.appendChild(row);
+    }
+  }
+  let res = null;
+  try {
+    res = await new Promise((resolve) => {
+      chrome.runtime.sendMessage({ type: 'schedule:upcoming', showUnreliable: scheduleShowUnreliable }, (r) => resolve(r || null));
+    });
+  } catch (_) {}
+  scheduleTabLoaded = true;
+  const unlocked = res?.unlocked === true;
+  const main = document.getElementById('scheduleMain');
+  const overlay = document.getElementById('scheduleOverlay');
+  const container = document.getElementById('scheduleContainer');
+  if (main) main.classList.toggle('schedule-grayed', !unlocked);
+  if (overlay) overlay.hidden = unlocked;
+  if (container) {
+    container.classList.toggle('schedule-noscroll', !unlocked);
+    if (!unlocked) container.scrollTop = 0;
+  }
+  const toggle = document.getElementById('scheduleToggle');
+  if (toggle) {
+    toggle.hidden = !res?.unreliableCount;
+    toggle.textContent = scheduleShowUnreliable
+      ? t('proScheduleHideUnreliable')
+      : t('proScheduleShowUnreliable', [String(res.unreliableCount)]);
+  }
+  scheduleLastRes = res;
+  renderScheduleBody();
+}
+
+function renderScheduleBody() {
+  const body = document.getElementById('scheduleBody');
+  if (!body) return;
+  const res = scheduleLastRes;
+  const note = document.getElementById('scheduleTypicalNote');
+  const officialNote = document.getElementById('scheduleOfficialNote');
+  if (officialNote) officialNote.hidden = scheduleSubTab !== 'official';
+  if (note) note.hidden = scheduleSubTab !== 'typical';
+  const toggle = document.getElementById('scheduleToggle');
+  if (toggle) toggle.hidden = scheduleSubTab !== 'official' || !res?.unreliableCount;
+  const refreshBtn = document.getElementById('scheduleRefresh');
+  if (refreshBtn) refreshBtn.hidden = scheduleSubTab !== 'official';
+  body.textContent = '';
+  if (scheduleSubTab === 'typical') {
+    renderScheduleTypical(body, res?.typical || []);
+    return;
+  }
+  const items = res?.items || [];
+  const now = Date.now();
+  const fmtTime = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const groups = new Map();
+  items.forEach((item) => {
+    const start = new Date(item.start);
+    const end = new Date(item.end);
+    if (Number.isNaN(start.getTime())) return;
+    if (end.getTime() <= now && !(item.live && start.getTime() <= now)) return;
+    const dayStart = new Date(start.getFullYear(), start.getMonth(), start.getDate()).getTime();
+    const todayStart = new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()).getTime();
+    const offset = Math.round((dayStart - todayStart) / 86400000);
+    if (offset < 0 || offset > 7) return;
+    if (!groups.has(offset)) groups.set(offset, []);
+    groups.get(offset).push({ item, start, end });
+  });
+  if (!groups.size && !res?.unreliableCount) {
+    const empty = document.createElement('div');
+    empty.className = 'insights-empty';
+    empty.textContent = t('proScheduleEmpty');
+    body.appendChild(empty);
+    return;
+  }
+  [...groups.keys()].sort((a, b) => a - b).forEach((offset) => {
+    const rows = groups.get(offset).sort((a, b) => a.start - b.start);
+    const date = rows[0].start;
+    const head = document.createElement('div');
+    head.className = 'schedule-day';
+    const dateText = document.createElement('span');
+    dateText.className = 'schedule-date';
+    dateText.textContent = date.toLocaleDateString(navigator.language, { month: 'numeric', day: 'numeric' });
+    head.appendChild(dateText);
+    const weekday = document.createElement('span');
+    weekday.className = 'schedule-weekday';
+    weekday.textContent = date.toLocaleDateString(navigator.language, { weekday: 'short' });
+    head.appendChild(weekday);
+    if (offset === 0 || offset === 1) {
+      const rel = document.createElement('span');
+      rel.className = 'schedule-rel';
+      rel.textContent = offset === 0 ? t('proScheduleToday') : t('proScheduleTomorrow');
+      head.appendChild(rel);
+    }
+    body.appendChild(head);
+    rows.forEach(({ item, start, end }) => {
+      const row = document.createElement('div');
+      row.className = 'schedule-row';
+      row.appendChild(insightsAvatarEl({ name: item.name, avatar: item.avatar }));
+      const main = document.createElement('div');
+      main.className = 'schedule-main';
+      const nameRow = document.createElement('div');
+      nameRow.className = 'schedule-name-row';
+      const name = document.createElement('span');
+      name.className = 'schedule-name';
+      name.textContent = item.name;
+      nameRow.appendChild(name);
+      const rel = item.reliability;
+      if (rel && rel.total >= 3) {
+        const relText = document.createElement('span');
+        relText.className = 'schedule-rel-text' + (rel.rate < 0.5 ? ' rel-low' : '');
+        relText.textContent = t('proScheduleReliability', [String(Math.round(rel.rate * 100))]);
+        nameRow.appendChild(relText);
+      }
+      main.appendChild(nameRow);
+      const sub = document.createElement('div');
+      sub.className = 'schedule-sub';
+      sub.textContent = item.title || item.category || '';
+      if (sub.textContent) main.appendChild(sub);
+      row.appendChild(main);
+      if (item.live) row.classList.add('is-live');
+      const side = document.createElement('div');
+      side.className = 'schedule-side';
+      const time = document.createElement('span');
+      time.className = 'schedule-time';
+      const actualStart = item.live && item.actualStart ? new Date(item.actualStart) : null;
+      time.textContent = actualStart && !Number.isNaN(actualStart.getTime())
+        ? t('proScheduleActualStart', [fmtTime(actualStart)])
+        : `${fmtTime(start)}–${fmtTime(end)}`;
+      side.appendChild(time);
+      if (actualStart && !Number.isNaN(actualStart.getTime())) {
+        const elapsed = document.createElement('span');
+        elapsed.className = 'schedule-elapsed';
+        elapsed.dataset.startedAt = String(actualStart.getTime());
+        elapsed.textContent = formatElapsedLive(actualStart.getTime());
+        side.appendChild(elapsed);
+        ensureElapsedTicker();
+      }
+      row.appendChild(side);
+      row.addEventListener('click', () => {
+        chrome.tabs.create({ url: `https://www.twitch.tv/${item.id}` });
+      });
+      body.appendChild(row);
+    });
+  });
+}
+function formatElapsedLive(startedAtMs) {
+  const totalSec = Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (h >= 1) return t('proScheduleElapsedHourSec', [String(h), String(m).padStart(2, '0'), String(s).padStart(2, '0')]);
+  if (m >= 1) return t('proScheduleElapsedMinSec', [String(m), String(s).padStart(2, '0')]);
+  return t('proScheduleElapsedSec', [String(s)]);
+}
+let elapsedTickerId = null;
+function ensureElapsedTicker() {
+  if (elapsedTickerId) return;
+  elapsedTickerId = setInterval(() => {
+    const nodes = document.querySelectorAll('.schedule-elapsed[data-started-at]');
+    if (!nodes.length) { clearInterval(elapsedTickerId); elapsedTickerId = null; return; }
+    nodes.forEach((el) => { el.textContent = formatElapsedLive(Number(el.dataset.startedAt)); });
+  }, 1000);
+}
+function renderScheduleTypical(body, typical) {
+  if (!typical.length) {
+    const empty = document.createElement('div');
+    empty.className = 'insights-empty';
+    empty.textContent = t('proScheduleTypicalEmpty');
+    body.appendChild(empty);
+    return;
+  }
+  typical.forEach((item) => {
+    const row = document.createElement('div');
+    row.className = 'schedule-row';
+    row.appendChild(insightsAvatarEl({ name: item.name, avatar: item.avatar }));
+    const main = document.createElement('div');
+    main.className = 'schedule-main';
+    const nameRow = document.createElement('div');
+    nameRow.className = 'schedule-name-row';
+    const name = document.createElement('span');
+    name.className = 'schedule-name';
+    name.textContent = item.name;
+    nameRow.appendChild(name);
+    main.appendChild(nameRow);
+    const sub = document.createElement('div');
+    sub.className = 'schedule-sub';
+    sub.textContent = t('proScheduleTypicalMeta', [formatSessionLength(item.avgMin), String(item.sessionsWeek)]);
+    main.appendChild(sub);
+    row.appendChild(main);
+    const side = document.createElement('div');
+    side.className = 'schedule-side';
+    if (item.live) row.classList.add('is-live');
+    const time = document.createElement('span');
+    time.className = 'schedule-time';
+    const h1 = item.hours[0];
+    const h2 = item.hours[1] ?? h1;
+    time.textContent = h1 === h2
+      ? `${String(h1).padStart(2, '0')}:00`
+      : `${String(h1).padStart(2, '0')}:00–${String(h2).padStart(2, '0')}:00`;
+    side.appendChild(time);
+    row.appendChild(side);
+    row.addEventListener('click', () => {
+      chrome.tabs.create({ url: `https://www.twitch.tv/${item.id}` });
+    });
+    body.appendChild(row);
+  });
+}
+
+document.getElementById('scheduleSubOfficial')?.addEventListener('click', () => showOverviewSubTab('official'));
+
+document.getElementById('scheduleSubTypical')?.addEventListener('click', () => showOverviewSubTab('typical'));
+
+function renderInsightsWeekly() {
+  const body = document.getElementById('insightsWeeklyBody');
+  if (!body) return;
+  body.textContent = '';
+  const weekly = popupInsightsData?.weekly;
+  if (!weekly || !weekly.totalWatchMin) {
+    const empty = document.createElement('div');
+    empty.className = 'insights-empty';
+    empty.textContent = t('proInsightsWatchEmpty');
+    body.appendChild(empty);
+    return;
+  }
+  const big = document.createElement('div');
+  big.className = 'weekly-big';
+  const watchCell = document.createElement('div');
+  const watchNum = document.createElement('div');
+  watchNum.className = 'num';
+  watchNum.textContent = formatSessionLength(weekly.totalWatchMin);
+  const watchLbl = document.createElement('div');
+  watchLbl.className = 'lbl';
+  watchLbl.textContent = t('proInsightsWatchTotal');
+  watchCell.appendChild(watchNum);
+  watchCell.appendChild(watchLbl);
+  const chanCell = document.createElement('div');
+  const chanNum = document.createElement('div');
+  chanNum.className = 'num';
+  chanNum.textContent = String(weekly.watchChannelCount || 0);
+  const chanLbl = document.createElement('div');
+  chanLbl.className = 'lbl';
+  chanLbl.textContent = t('proInsightsWatchChannels');
+  chanCell.appendChild(chanNum);
+  chanCell.appendChild(chanLbl);
+  big.appendChild(watchCell);
+  big.appendChild(chanCell);
+  body.appendChild(big);
+
+  const maxWatch = Math.max(...weekly.top.map((x) => x.watchMin), 1);
+  const visibleTop = weekly.top;
+  visibleTop.forEach((entry) => {
+    const row = document.createElement('div');
+    row.className = 'bar-row';
+    row.appendChild(insightsAvatarEl(entry));
+    const name = document.createElement('span');
+    name.className = 'bar-name';
+    name.textContent = entry.name;
+    const track = document.createElement('div');
+    track.className = 'bar-track';
+    const fill = document.createElement('div');
+    fill.className = 'bar-fill';
+    fill.style.width = `${Math.max(2, (entry.watchMin / maxWatch) * 100)}%`;
+    track.appendChild(fill);
+    const val = document.createElement('span');
+    val.className = 'bar-val';
+    val.textContent = formatSessionLength(entry.watchMin);
+    row.appendChild(name);
+    row.appendChild(track);
+    row.appendChild(val);
+    body.appendChild(row);
+  });
+}
+
+function smoothTrendPath(pts) {
+  if (pts.length < 3) {
+    return pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+  }
+  let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+    const c1x = p1[0] + (p2[0] - p0[0]) / 6;
+    const c1y = p1[1] + (p2[1] - p0[1]) / 6;
+    const c2x = p2[0] - (p3[0] - p1[0]) / 6;
+    const c2y = p2[1] - (p3[1] - p1[1]) / 6;
+    d += ` C${c1x.toFixed(1)},${c1y.toFixed(1)} ${c2x.toFixed(1)},${c2y.toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+  }
+  return d;
+}
+
+function renderInsightsChart(channel) {
+  const wrap = document.getElementById('insightsChart');
+  const statsEl = document.getElementById('insightsStats');
+  if (!wrap || !statsEl) return;
+  wrap.textContent = '';
+  statsEl.textContent = '';
+  if (!channel) return;
+  const hasSeries = channel.series.some((v) => v !== null);
+  if (hasSeries) {
+    const W = 368;
+    const H = 132;
+    const PAD_L = 34;
+    const PAD_R = 10;
+    const PAD_T = 18;
+    const PAD_B = 8;
+    const iw = W - PAD_L - PAD_R;
+    const ih = H - PAD_T - PAD_B;
+    const nowHour = Math.floor(Date.now() / 3600000);
+    const dayKeyOf = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    const days = [];
+    for (let offset = 6; offset >= 0; offset--) {
+      const date = new Date();
+      date.setDate(date.getDate() - offset);
+      days.push({ key: dayKeyOf(date), date, values: [] });
+    }
+    channel.series.forEach((v, i) => {
+      if (v === null) return;
+      const bucketDate = new Date((nowHour - (167 - i)) * 3600000);
+      const day = days.find((d) => d.key === dayKeyOf(bucketDate));
+      if (day) day.values.push(v);
+    });
+    days.forEach((d) => {
+      d.peak = d.values.length ? Math.max(...d.values) : 0;
+      d.avg = d.values.length ? Math.round(d.values.reduce((a, b) => a + b, 0) / d.values.length) : 0;
+      d.hours = d.values.length;
+    });
+    const max = Math.max(channel.peak, 1);
+    const magnitude = Math.pow(10, Math.floor(Math.log10(max)));
+    const steps = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+    const yMax = (steps.find((s) => s * magnitude >= max * 1.08) || 10) * magnitude;
+    const y = (v) => PAD_T + ih - (v / yMax) * ih;
+    const fmtK = (v) => {
+      if (v < 10000) return v.toLocaleString();
+      const lang = (localeOverride?.locale || navigator.language || '').toLowerCase();
+      const wan = (v / 10000).toFixed(1).replace(/\.0$/, '');
+      if (lang.startsWith('ko')) return `${wan}만`;
+      if (lang.startsWith('ja')) return `${wan}万`;
+      if (lang.startsWith('zh')) return `${wan}萬`;
+      return `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+    };
+    const slot = iw / 7;
+    const barW = Math.min(30, slot * 0.52);
+    const cxOf = (dI) => PAD_L + slot * dI + slot / 2;
+
+    let svgInner = '';
+    [0.25, 0.5, 0.75, 1].forEach((f) => {
+      const gy = y(yMax * f);
+      svgInner += `<line x1="${PAD_L}" y1="${gy}" x2="${W - PAD_R}" y2="${gy}" class="trend-grid"/>`
+        + `<text x="${PAD_L - 5}" y="${gy + 3}" text-anchor="end" class="trend-axis">${fmtK(Math.round(yMax * f))}</text>`;
+    });
+    svgInner += `<line x1="${PAD_L}" y1="${PAD_T + ih}" x2="${W - PAD_R}" y2="${PAD_T + ih}" class="trend-baseline"/>`;
+    days.forEach((d, dI) => {
+      const cx = cxOf(dI);
+      if (d.peak > 0) {
+        const by = y(d.peak);
+        svgInner += `<rect class="trend-bar" data-day="${dI}" x="${(cx - barW / 2).toFixed(1)}" y="${by.toFixed(1)}" width="${barW}" height="${(PAD_T + ih - by).toFixed(1)}" rx="5"/>`;
+        svgInner += `<text x="${cx}" y="${(by - 5).toFixed(1)}" text-anchor="middle" class="trend-bar-label">${fmtK(d.peak)}</text>`;
+      } else {
+        svgInner += `<rect class="trend-bar-empty" x="${(cx - barW / 2).toFixed(1)}" y="${PAD_T + ih - 4}" width="${barW}" height="4" rx="2"/>`;
+      }
+    });
+    const avgPts = days.map((d, dI) => d.peak > 0 ? { dI, px: cxOf(dI), py: y(d.avg) } : null).filter(Boolean);
+    if (avgPts.length > 1) {
+      svgInner += `<polyline points="${avgPts.map((p) => `${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(' ')}" class="trend-avg-line"/>`;
+    }
+    avgPts.forEach((p) => {
+      svgInner += `<circle class="trend-avg-dot" data-day="${p.dI}" cx="${p.px.toFixed(1)}" cy="${p.py.toFixed(1)}" r="3"/>`;
+    });
+
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.setAttribute('role', 'img');
+    svg.innerHTML = svgInner;
+    wrap.appendChild(svg);
+
+    const tooltip = document.createElement('div');
+    tooltip.className = 'trend-tooltip';
+    tooltip.hidden = true;
+    wrap.appendChild(tooltip);
+    const bars = Array.from(svg.querySelectorAll('.trend-bar'));
+    const dots = Array.from(svg.querySelectorAll('.trend-avg-dot'));
+    svg.addEventListener('mousemove', (e) => {
+      const rect = svg.getBoundingClientRect();
+      const px = ((e.clientX - rect.left) / rect.width) * W;
+      const dI = Math.max(0, Math.min(6, Math.floor((px - PAD_L) / slot)));
+      const d = days[dI];
+      const dateLabel = d.date.toLocaleDateString(navigator.language, { month: 'numeric', day: 'numeric' });
+      tooltip.textContent = d.peak > 0
+        ? t('proInsightsDayTooltip', [dateLabel, d.peak.toLocaleString(), d.avg.toLocaleString(), String(d.hours)])
+        : `${dateLabel} · ${t('proInsightsNoDataDay')}`;
+      tooltip.hidden = false;
+      const wrapRect = wrap.getBoundingClientRect();
+      const tipW = tooltip.offsetWidth;
+      const centerX = e.clientX - wrapRect.left;
+      const clampedX = Math.max(tipW / 2 + 2, Math.min(wrapRect.width - tipW / 2 - 2, centerX));
+      tooltip.style.left = `${clampedX}px`;
+      tooltip.style.top = `${(d.peak > 0 ? y(d.peak) : PAD_T + ih) / H * rect.height - 6}px`;
+      bars.forEach((b) => b.classList.toggle('trend-bar-hover', Number(b.dataset.day) === dI));
+      dots.forEach((dot) => dot.setAttribute('r', Number(dot.dataset.day) === dI ? '4' : '3'));
+    });
+    svg.addEventListener('mouseleave', () => {
+      tooltip.hidden = true;
+      bars.forEach((b) => b.classList.remove('trend-bar-hover'));
+      dots.forEach((dot) => dot.setAttribute('r', '3'));
+    });
+
+    const dayRow = document.createElement('div');
+    dayRow.className = 'trend-days';
+    days.forEach((d, dI) => {
+      const span = document.createElement('span');
+      span.textContent = dI === 6 ? t('proInsightsNow') : d.date.toLocaleDateString(navigator.language, { weekday: 'short' });
+      dayRow.appendChild(span);
+    });
+    wrap.appendChild(dayRow);
+  }
+  const fmtHour = (h) => `${String(h).padStart(2, '0')}:00`;
+  const typical = channel.typicalHours?.length
+    ? (channel.typicalHours.length === 1 ? fmtHour(channel.typicalHours[0]) : `${fmtHour(channel.typicalHours[0])}–${fmtHour(channel.typicalHours[channel.typicalHours.length - 1])}`)
+    : '—';
+  const cells = [
+    [channel.peak.toLocaleString(), t('proInsightsPeak')],
+    [channel.avg.toLocaleString(), t('proInsightsAvg')],
+    [typical, t('proInsightsTypical')],
+    [channel.avgSessionMin ? formatSessionLength(channel.avgSessionMin) : '—', t('proInsightsAvgSession')],
+    [channel.watchMin ? formatSessionLength(channel.watchMin) : '—', t('proInsightsWatchTotal')],
+    [String(channel.sessionsWeek), t('proInsightsSessionsWeek')]
+  ];
+  cells.forEach(([num, lbl]) => {
+    const cell = document.createElement('div');
+    cell.className = 'stat-cell';
+    const numEl = document.createElement('div');
+    numEl.className = 'num';
+    numEl.textContent = num;
+    const lblEl = document.createElement('div');
+    lblEl.className = 'lbl';
+    lblEl.textContent = lbl;
+    cell.appendChild(numEl);
+    cell.appendChild(lblEl);
+    statsEl.appendChild(cell);
+  });
+}
+
+function renderInsightsPlaceholder() {
+  const weeklyBody = document.getElementById('insightsWeeklyBody');
+  if (weeklyBody) {
+    weeklyBody.textContent = '';
+    const big = document.createElement('div');
+    big.className = 'weekly-big';
+    [t('proInsightsWatchTotal'), t('proInsightsWatchChannels')].forEach((lbl) => {
+      const cell = document.createElement('div');
+      const numEl = document.createElement('div');
+      numEl.className = 'num';
+      numEl.textContent = '—';
+      const lblEl = document.createElement('div');
+      lblEl.className = 'lbl';
+      lblEl.textContent = lbl;
+      cell.appendChild(numEl);
+      cell.appendChild(lblEl);
+      big.appendChild(cell);
+    });
+    weeklyBody.appendChild(big);
+    [72, 54, 88, 40, 63].forEach((w) => {
+      const row = document.createElement('div');
+      row.className = 'bar-row';
+      const av = document.createElement('span');
+      av.className = 'avatar-fallback';
+      av.style.background = 'var(--bg-tertiary)';
+      av.style.width = '26px';
+      av.style.height = '26px';
+      av.style.borderRadius = '50%';
+      av.style.flex = 'none';
+      row.appendChild(av);
+      const track = document.createElement('div');
+      track.className = 'bar-track';
+      const fill = document.createElement('div');
+      fill.className = 'bar-fill';
+      fill.style.width = `${w}%`;
+      fill.style.background = 'var(--bg-tertiary)';
+      track.appendChild(fill);
+      row.appendChild(track);
+      weeklyBody.appendChild(row);
+    });
+  }
+  const wrap = document.getElementById('insightsChart');
+  if (wrap) {
+    const skelBars = [52, 40, 68, 80, 46, 58, 64].map((h, i) => {
+      const cx = 34 + (324 / 7) * i + (324 / 7) / 2;
+      return `<rect x="${(cx - 13).toFixed(1)}" y="${124 - h}" width="26" height="${h}" rx="5" fill="var(--bg-tertiary)"/>`;
+    }).join('');
+    wrap.innerHTML = '<svg viewBox="0 0 368 132" xmlns="http://www.w3.org/2000/svg" role="img">'
+      + skelBars
+      + '<line x1="34" y1="124" x2="358" y2="124" stroke="var(--border-medium)"/>'
+      + '</svg>';
+    const days = document.createElement('div');
+    days.className = 'trend-days';
+    for (let i = 6; i >= 0; i--) {
+      const span = document.createElement('span');
+      if (i === 0) {
+        span.textContent = t('proInsightsNow');
+      } else {
+        const d = new Date(Date.now() - i * 86400000);
+        span.textContent = d.toLocaleDateString(navigator.language, { weekday: 'short' });
+      }
+      days.appendChild(span);
+    }
+    wrap.appendChild(days);
+  }
+  const statsEl = document.getElementById('insightsStats');
+  if (statsEl) {
+    statsEl.textContent = '';
+    [t('proInsightsPeak'), t('proInsightsAvg'), t('proInsightsTypical'), t('proInsightsAvgSession'), t('proInsightsWatchTotal'), t('proInsightsSessionsWeek')].forEach((lbl) => {
+      const cell = document.createElement('div');
+      cell.className = 'stat-cell';
+      const numEl = document.createElement('div');
+      numEl.className = 'num';
+      numEl.textContent = '—';
+      const lblEl = document.createElement('div');
+      lblEl.className = 'lbl';
+      lblEl.textContent = lbl;
+      cell.appendChild(numEl);
+      cell.appendChild(lblEl);
+      statsEl.appendChild(cell);
+    });
+  }
+}
+
+let insightsCheckoutUrl = '';
+
+function applyInsightsRecordVisibility(recordOn) {
+  const weeklyCard = document.getElementById('insightsWeeklyCard');
+  const trendCard = document.getElementById('insightsTrendCard');
+  const offCard = document.getElementById('insightsRecordOffCard');
+  if (weeklyCard) weeklyCard.hidden = !recordOn;
+  if (trendCard) trendCard.hidden = !recordOn;
+  if (offCard) offCard.hidden = recordOn;
+}
+
+let scheduleShowUnreliable = false;
+let insightsSelectedId = '';
+let insightsWeeklyExpanded = false;
+
+function insightsAvatarEl(channel, sizeClass) {
+  if (channel?.avatar) {
+    const img = document.createElement('img');
+    img.className = 'picker-avatar';
+    img.src = smallAvatarUrl(channel.avatar);
+    img.alt = '';
+    img.loading = 'lazy';
+    img.addEventListener('error', () => {
+      img.replaceWith(insightsAvatarFallback(channel));
+    });
+    return img;
+  }
+  return insightsAvatarFallback(channel);
+}
+
+function insightsAvatarFallback(channel) {
+  const span = document.createElement('span');
+  span.className = 'picker-avatar-fallback';
+  span.textContent = (channel?.name || '?').trim().charAt(0).toUpperCase() || '?';
+  return span;
+}
+
+function updateInsightsChannelButton(channel) {
+  const avatarSlot = document.getElementById('insightsChannelAvatar');
+  const nameEl = document.getElementById('insightsChannelName');
+  if (avatarSlot) {
+    avatarSlot.textContent = '';
+    if (channel) avatarSlot.appendChild(insightsAvatarEl(channel));
+  }
+  if (nameEl) {
+    nameEl.textContent = channel
+      ? (channel.platform === 'kick' ? `${channel.name} (Kick)` : channel.name)
+      : t('proInsightsPickChannel');
+  }
+}
+
+function closeInsightsPicker() {
+  document.getElementById('insightsPicker')?.setAttribute('hidden', '');
+  document.getElementById('scheduleContainer')?.classList.remove('schedule-noscroll');
+}
+
+function renderInsightsPicker(filterText) {
+  const list = document.getElementById('insightsPickerList');
+  if (!list) return;
+  list.textContent = '';
+  const query = String(filterText || '').trim().toLowerCase();
+  const channels = (popupInsightsData?.channels || []).filter((channel) => {
+    if (!query) return true;
+    return channel.name.toLowerCase().includes(query) || channel.id.toLowerCase().includes(query);
+  });
+  if (!channels.length) {
+    const empty = document.createElement('div');
+    empty.className = 'picker-empty';
+    empty.textContent = t('noChannels');
+    list.appendChild(empty);
+    return;
+  }
+  channels.forEach((channel) => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'picker-row' + (channel.id === insightsSelectedId ? ' selected' : '');
+    row.appendChild(insightsAvatarEl(channel));
+    const name = document.createElement('span');
+    name.className = 'picker-row-name';
+    name.textContent = channel.platform === 'kick' ? `${channel.name} (Kick)` : channel.name;
+    row.appendChild(name);
+    const meta = document.createElement('span');
+    meta.className = 'picker-row-meta';
+    const personIcon = '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M5 7a5 5 0 1 1 6.192 4.857A2 2 0 0 0 13 13h1a3 3 0 0 1 3 3v2h-2v-2a1 1 0 0 0-1-1h-1a3.99 3.99 0 0 1-3-1.354A3.99 3.99 0 0 1 7 15H6a1 1 0 0 0-1 1v2H3v-2a3 3 0 0 1 3-3h1a2 2 0 0 0 1.808-1.143A5.002 5.002 0 0 1 5 7zm5 3a3 3 0 1 1 0-6 3 3 0 0 1 0 6z" clip-rule="evenodd"></path></svg>';
+    if (channel.live) {
+      meta.classList.add('picker-meta-live');
+      meta.innerHTML = personIcon;
+      meta.appendChild(document.createTextNode(channel.viewers.toLocaleString()));
+    } else if (channel.typicalHours?.length) {
+      const fmtH = (h) => `${String(h).padStart(2, '0')}:00`;
+      const range = channel.typicalHours.length === 1
+        ? fmtH(channel.typicalHours[0])
+        : `${fmtH(channel.typicalHours[0])}–${fmtH(channel.typicalHours[channel.typicalHours.length - 1])}`;
+      meta.title = t('proInsightsTypical');
+      meta.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
+      meta.appendChild(document.createTextNode(range));
+    } else if (channel.peak > 0) {
+      meta.title = `${t('proInsightsPeak')} ${channel.peak.toLocaleString()}`;
+      meta.innerHTML = personIcon;
+      meta.appendChild(document.createTextNode(channel.peak.toLocaleString()));
+    }
+    row.appendChild(meta);
+    row.addEventListener('click', () => {
+      insightsSelectedId = channel.id;
+      closeInsightsPicker();
+      updateInsightsChannelButton(channel);
+      renderInsightsChart(channel);
+    });
+    list.appendChild(row);
+  });
+}
+
+function loadInsights() {
+  chrome.runtime.sendMessage({ type: 'pro:status' }, (res) => {
+    const overlay = document.getElementById('insightsOverlay');
+    const main = document.getElementById('insightsMain');
+    if (!overlay || !main) return;
+    insightsCheckoutUrl = res?.checkoutUrl || '';
+    const buyBtn = document.getElementById('insightsBuyBtn');
+    if (buyBtn) buyBtn.hidden = !insightsCheckoutUrl;
+    const unlocked = !chrome.runtime.lastError && res?.unlocked === true;
+    main.hidden = false;
+    main.classList.toggle('insights-grayed', !unlocked);
+    overlay.hidden = unlocked;
+    const container = document.getElementById('scheduleContainer');
+    if (container) {
+      container.classList.toggle('schedule-noscroll', !unlocked);
+      if (!unlocked) container.scrollTop = 0;
+    }
+    chrome.runtime.sendMessage({ type: 'settings:get' }, (settingsRes) => {
+      const toggle = document.getElementById('insightsRecord');
+      if (toggle && !chrome.runtime.lastError) {
+        toggle.checked = settingsRes?.settings?.proInsightsRecord !== false;
+      }
+      applyInsightsRecordVisibility(settingsRes?.settings?.proInsightsRecord !== false);
+    });
+    chrome.runtime.sendMessage({ type: 'insights:get' }, (insRes) => {
+      if (chrome.runtime.lastError || !insRes?.ok) {
+        renderInsightsPlaceholder();
+        return;
+      }
+      popupInsightsData = insRes;
+      renderInsightsWeekly();
+      const channels = insRes.channels || [];
+      if (!channels.some((c) => c.id === insightsSelectedId)) {
+        const topWatchId = insRes.weekly?.top?.[0]?.id || '';
+        insightsSelectedId = channels.some((c) => c.id === topWatchId) ? topWatchId : (channels[0]?.id || '');
+      }
+      const current = channels.find((c) => c.id === insightsSelectedId) || channels[0] || null;
+      updateInsightsChannelButton(current);
+      renderInsightsChart(current);
+    });
+  });
+}
+
+function bindInsightsDelete() {
+  const btn = document.getElementById('insightsDeleteBtn');
+  const modal = document.getElementById('insightsDeleteConfirm');
+  const cancel = document.getElementById('insightsDeleteCancel');
+  const ok = document.getElementById('insightsDeleteOk');
+  if (!btn || !modal || !cancel || !ok) return;
+  btn.addEventListener('click', () => { modal.hidden = false; });
+  cancel.addEventListener('click', () => { modal.hidden = true; });
+  modal.addEventListener('click', (e) => { if (e.target === modal) modal.hidden = true; });
+  ok.addEventListener('click', async () => {
+    ok.disabled = true;
+    const res = await new Promise((resolve) => {
+      try { chrome.runtime.sendMessage({ type: 'insights:clear' }, (r) => resolve(r || {})); } catch (_) { resolve({}); }
+    });
+    ok.disabled = false;
+    modal.hidden = true;
+    if (res?.ok) {
+      popupInsightsData = null;
+      loadInsights();
+    }
+  });
+}
+function bindInsightsTab() {
+  document.getElementById('insightsBuyBtn')?.addEventListener('click', () => {
+    if (insightsCheckoutUrl) chrome.tabs.create({ url: insightsCheckoutUrl });
+  });
+  const insightsActivate = () => {
+    const keyInput = document.getElementById('insightsLicenseKey');
+    const messageEl = document.getElementById('insightsMessage');
+    const activateBtn = document.getElementById('insightsActivateBtn');
+    const showInsightsMessage = (text, isError) => {
+      if (!messageEl) return;
+      messageEl.textContent = text || '';
+      messageEl.hidden = !text;
+      messageEl.classList.toggle('is-error', !!isError);
+    };
+    const key = keyInput?.value?.trim() || '';
+    if (!key) {
+      showInsightsMessage(t('proInvalidKey'), true);
+      return;
+    }
+    if (activateBtn) activateBtn.disabled = true;
+    chrome.runtime.sendMessage({ type: 'pro:activate', key }, (res) => {
+      if (activateBtn) activateBtn.disabled = false;
+      if (chrome.runtime.lastError || !res?.ok) {
+        const keyByError = {
+          invalid: 'proInvalidKey',
+          disabled: 'proDisabledKey',
+          limit: 'proLimitReached',
+          network: 'proNetworkError',
+          not_configured: 'proNotConfigured',
+          empty: 'proInvalidKey'
+        };
+        showInsightsMessage(t(keyByError[res?.error] || 'proNetworkError'), true);
+        return;
+      }
+      showInsightsMessage('');
+      if (keyInput) keyInput.value = '';
+      loadInsights();
+      refreshProSection();
+    });
+  };
+  document.getElementById('insightsActivateBtn')?.addEventListener('click', insightsActivate);
+  document.getElementById('insightsLicenseKey')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') insightsActivate();
+  });
+  document.getElementById('insightsChannelBtn')?.addEventListener('click', () => {
+    document.getElementById('scheduleContainer')?.classList.add('schedule-noscroll');
+    renderInsightsPicker('');
+    const search = document.getElementById('insightsPickerSearch');
+    if (search) search.value = '';
+    document.getElementById('insightsPicker')?.removeAttribute('hidden');
+    search?.focus();
+  });
+  document.getElementById('insightsPickerClose')?.addEventListener('click', closeInsightsPicker);
+  document.getElementById('insightsPicker')?.addEventListener('click', (e) => {
+    if (e.target.id === 'insightsPicker') closeInsightsPicker();
+  });
+  document.getElementById('insightsPickerSearch')?.addEventListener('input', (e) => {
+    renderInsightsPicker(e.target.value);
+  });
+  document.getElementById('insightsRecord')?.addEventListener('change', (e) => {
+    applyInsightsRecordVisibility(e.target.checked);
+    chrome.runtime.sendMessage({ type: 'settings:save', settings: { proInsightsRecord: e.target.checked } });
+    if (e.target.checked) loadInsights();
+  });
+}
+
+function bindProSection() {
+  const activateBtn = document.getElementById('proActivateBtn');
+  const deactivateBtn = document.getElementById('proDeactivateBtn');
+  const buyBtn = document.getElementById('proBuyBtn');
+  const keyInput = document.getElementById('proLicenseKey');
+  if (keyInput) keyInput.placeholder = t('proLicenseKeyPlaceholder');
+
+  const doActivate = () => {
+    const key = keyInput?.value?.trim() || '';
+    if (!key) {
+      showProMessage(t('proInvalidKey'), true);
+      return;
+    }
+    if (activateBtn) activateBtn.disabled = true;
+    chrome.runtime.sendMessage({ type: 'pro:activate', key }, (res) => {
+      if (activateBtn) activateBtn.disabled = false;
+      if (chrome.runtime.lastError || !res?.ok) {
+        const err = res?.error || 'network';
+        const keyByError = {
+          invalid: 'proInvalidKey',
+          disabled: 'proDisabledKey',
+          limit: 'proLimitReached',
+          network: 'proNetworkError',
+          not_configured: 'proNotConfigured',
+          empty: 'proInvalidKey'
+        };
+        showProMessage(t(keyByError[err] || 'proNetworkError'), true);
+        return;
+      }
+      showProMessage(t('proUnlockedStatus'));
+      if (keyInput) keyInput.value = '';
+      refreshProSection();
+    });
+  };
+  if (activateBtn) activateBtn.addEventListener('click', doActivate);
+  if (keyInput) {
+    keyInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') doActivate();
+    });
+  }
+  if (deactivateBtn) {
+    deactivateBtn.addEventListener('click', () => {
+      chrome.runtime.sendMessage({ type: 'pro:deactivate' }, () => {
+        showProMessage('');
+        refreshProSection();
+      });
+    });
+  }
+  if (buyBtn) {
+    buyBtn.addEventListener('click', () => {
+      if (proCheckoutUrlState) chrome.tabs.create({ url: proCheckoutUrlState });
+    });
+  }
+  const openPageBtn = document.getElementById('proOpenPageBtn');
+  if (openPageBtn) {
+    openPageBtn.addEventListener('click', () => {
+      chrome.tabs.create({ url: chrome.runtime.getURL('pro.html') });
+    });
+  }
+  refreshProSection();
+}
+
 function saveSettings() {
   const muteNotificationsEl = document.getElementById('muteNotifications');
   const hidePreviewsEl = document.getElementById('hidePreviews');
@@ -1099,7 +2078,7 @@ function saveSettings() {
       ? sharedChatSourceEnabledEl.checked
       : sharedChatSourceEnabledState === true,
     themeMode: themeModeEl ? themeModeEl.value : currentThemeMode,
-    language: extensionLanguageEl ? extensionLanguageEl.value : currentLanguage
+    language: extensionLanguageEl ? extensionLanguageEl.value : currentLanguage,
   };
   applyThemeMode(settings.themeMode);
   if (settings.language !== currentLanguage) applyLanguage(settings.language);
@@ -1221,6 +2200,11 @@ function saveSharedChatSourceSetting() {
 
 function showStatus() {}
 
+function smallAvatarUrl(url) {
+  if (!url) return url;
+  return String(url).replace(/-profile_image-\d+x\d+\./, '-profile_image-70x70.').replace(/\/300x300\//, '/70x70/');
+}
+
 function getPreviewUrl(username, width = 320, height = 180) {
   const login = String(username || '').toLowerCase();
   return `https://static-cdn.jtvnw.net/previews-ttv/live_user_${login}-${width}x${height}.jpg`;
@@ -1275,6 +2259,30 @@ function getVodThumbnailCandidates(vod, channelLogin, width = 320, height = 180)
   }
 
   return [...new Set(candidates.filter(Boolean))];
+}
+
+function showPreviewImage(previewImg, currentSrc, upgradeCandidates) {
+  if (currentSrc) {
+    previewImg.src = currentSrc;
+  }
+  const candidates = (upgradeCandidates || []).filter((c) => c && c !== currentSrc);
+  if (!candidates.length) {
+    if (!currentSrc) previewImg.style.display = 'none';
+    return;
+  }
+  let index = 0;
+  const tryNext = () => {
+    if (index >= candidates.length) return;
+    const url = candidates[index];
+    index += 1;
+    const preloader = new Image();
+    preloader.onload = () => {
+      if (previewImg.isConnected) previewImg.src = url;
+    };
+    preloader.onerror = tryNext;
+    preloader.src = url;
+  };
+  tryNext();
 }
 
 function applyImageFallback(img, candidates, retryOnce = false) {
@@ -1394,7 +2402,7 @@ function createVodItemElement(vod, channelLogin) {
     ].join(';');
     const previewImg = document.createElement('img');
     previewImg.style.cssText = 'display:block;width:320px;height:180px;object-fit:cover;';
-    applyImageFallback(previewImg, hoverCandidates.length ? hoverCandidates : [getPreviewUrl(channelLogin, 640, 360)]);
+    showPreviewImage(previewImg, thumbnailDiv.querySelector('img')?.src || '', hoverCandidates.length ? hoverCandidates : [getPreviewUrl(channelLogin, 640, 360)]);
     previewEl.appendChild(previewImg);
     document.body.appendChild(previewEl);
     positionPreview(e);
@@ -1465,6 +2473,16 @@ async function renderStreamList(streams, settings) {
       settingsStatus.className = 'status success';
     }
 
+    const insightsStatus = document.getElementById('insightsStatus');
+    if (insightsStatus) {
+      insightsStatus.textContent = noStreamsText;
+    }
+
+    const scheduleStatus = document.getElementById('scheduleStatus');
+    if (scheduleStatus) {
+      scheduleStatus.textContent = noStreamsText;
+    }
+
     streamList.querySelectorAll('.stream-item, .offline-section').forEach((el) => el.remove());
     setupStreamTitleTooltips();
     return;
@@ -1481,7 +2499,17 @@ async function renderStreamList(streams, settings) {
     settingsStatus.textContent = statusText;
     settingsStatus.className = 'status success';
   }
-  
+
+  const insightsStatus = document.getElementById('insightsStatus');
+  if (insightsStatus) {
+    insightsStatus.textContent = statusText;
+  }
+
+  const scheduleStatus = document.getElementById('scheduleStatus');
+  if (scheduleStatus) {
+    scheduleStatus.textContent = statusText;
+  }
+
   const lastUpdate = document.getElementById('lastUpdate');
   const settingsLastUpdate = document.getElementById('settingsLastUpdate');
   const channelsLastUpdate = document.getElementById('channelsLastUpdate');
@@ -1502,6 +2530,15 @@ async function renderStreamList(streams, settings) {
   
   if (channelsLastUpdate) {
     channelsLastUpdate.textContent = timeText;
+  }
+
+  const insightsLastUpdate = document.getElementById('insightsLastUpdate');
+  if (insightsLastUpdate) {
+    insightsLastUpdate.textContent = timeText;
+  }
+  const scheduleLastUpdate = document.getElementById('scheduleLastUpdate');
+  if (scheduleLastUpdate) {
+    scheduleLastUpdate.textContent = timeText;
   }
   
 
@@ -1774,7 +2811,7 @@ function updateStreamItemContent(item, stream, settings) {
   const img = item.querySelector('.stream-thumbnail img');
   if (img) {
     if (!isKick) {
-      const newUrl = getPreviewUrl(stream.username, 640, 360) + `?t=${Date.now()}`;
+      const newUrl = getPreviewUrl(stream.username, 320, 180) + `?t=${Math.floor(Date.now() / 300000)}`;
       if (!(img.dataset.pendingSrc === newUrl || img.src === newUrl)) {
         img.dataset.pendingSrc = newUrl;
         const preloader = new Image();
@@ -1821,7 +2858,7 @@ function updateStreamItemContent(item, stream, settings) {
   
   const avatar = item.querySelector('.streamer-avatar');
   if (avatar && stream.channel.profile_image_url) {
-    avatar.src = stream.channel.profile_image_url;
+    avatar.src = smallAvatarUrl(stream.channel.profile_image_url);
     avatar.alt = stream.channel.display_name;
   }
   
@@ -1872,6 +2909,7 @@ async function createStreamItem(stream, settings) {
         stopBackgroundAudioIfMatching(stream.username);
       }
       const url = isKick ? `https://kick.com/${stream.username}` : `https://www.twitch.tv/${stream.username}`;
+      try { chrome.runtime.sendMessage({ type: 'stats:open', id: isKick ? `kick:${String(stream.username).toLowerCase()}` : String(stream.username).toLowerCase() }); } catch (_) {}
       chrome.tabs.create({ url });
     });
     
@@ -1964,18 +3002,16 @@ async function createStreamItem(stream, settings) {
           ${thumbnailHtml}
           <div class="stream-info">
             <div class=\"stream-header\" style=\"display: flex; align-items: center; gap: 6px; margin-bottom: 4px; min-width: 0;\">
-              ${safeHttpsUrl(stream.channel.profile_image_url) ? `<img src=\"${escapeHtml(safeHttpsUrl(stream.channel.profile_image_url))}\" alt=\"${escapeHtml(stream.channel.display_name)}\" loading=\"lazy\" decoding=\"async\" class=\"streamer-avatar\" style=\"width: 24px; height: 24px; border-radius: 50%; object-fit: cover; flex-shrink: 0;\">` : ''}
+              ${safeHttpsUrl(stream.channel.profile_image_url) ? `<img src=\"${escapeHtml(smallAvatarUrl(safeHttpsUrl(stream.channel.profile_image_url)))}\" alt=\"${escapeHtml(stream.channel.display_name)}\" loading=\"lazy\" decoding=\"async\" class=\"streamer-avatar\" style=\"width: 24px; height: 24px; border-radius: 50%; object-fit: cover; flex-shrink: 0;\">` : ''}
               ${isKick ? `<span class=\"kick-badge\">KICK</span>` : ''}
               <span class=\"streamer-name\">${escapeHtml(stream.channel.display_name)}</span>
           </div>
             <div class="stream-title" data-full="${escapeHtml(originalTitle)}" data-translated="${escapeHtml(displayTitle)}">${escapeHtml(displayTitle)}</div>
             
           <div class="stream-stats">
-              <div class="viewer-section" style="gap:8px;">
+              <div class="viewer-section" style="gap:3px;">
               <div class="viewer-icon">
-                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-                  <path fill-rule="evenodd" d="M5 7a5 5 0 1 1 6.192 4.857A2 2 0 0 0 13 13h1a3 3 0 0 1 3 3v2h-2v-2a1 1 0 0 0-1-1h-1a3.99 3.99 0 0 1-3-1.354A3.99 3.99 0 0 1 7 15H6a1 1 0 0 0-1 1v2H3v-2a3 3 0 0 1 3-3h1a2 2 0 0 0 1.808-1.143A5.002 5.002 0 0 1 5 7zm5 3a3 3 0 1 1 0-6 3 3 0 0 1 0 6z" clip-rule="evenodd"></path>
-                </svg>
+                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 20 20" aria-hidden="true"><path fill-rule="evenodd" d="M5 7a5 5 0 1 1 6.192 4.857A2 2 0 0 0 13 13h1a3 3 0 0 1 3 3v2h-2v-2a1 1 0 0 0-1-1h-1a3.99 3.99 0 0 1-3-1.354A3.99 3.99 0 0 1 7 15H6a1 1 0 0 0-1 1v2H3v-2a3 3 0 0 1 3-3h1a2 2 0 0 0 1.808-1.143A5.002 5.002 0 0 1 5 7zm5 3a3 3 0 1 1 0-6 3 3 0 0 1 0 6z" clip-rule="evenodd"></path></svg>
               </div>
               <strong class="viewer-count">${formatViewerCount(stream.viewers || 0)}</strong>
               <p class="viewer-label">${t('viewerCount')}: ${formatViewerCount(stream.viewers || 0)}</p>
@@ -2026,7 +3062,9 @@ async function createStreamItem(stream, settings) {
           ].join(';');
           const previewImg = document.createElement('img');
           previewImg.style.cssText = 'display:block;width:320px;height:180px;object-fit:cover;';
-          applyImageFallback(previewImg, previewCandidates);
+          // Live previews always serve the newest frame, so upgrading would
+          // swap in a different image than the card shows. Keep the card image.
+          showPreviewImage(previewImg, thumbEl.querySelector('img')?.src || '', []);
           previewEl.appendChild(previewImg);
           document.body.appendChild(previewEl);
           positionPreview(e);
@@ -2156,8 +3194,9 @@ function filterStreams(searchTerm) {
   streamItems.forEach(item => {
     const streamerName = item.querySelector('.streamer-name')?.textContent.toLowerCase() || '';
     const title = item.querySelector('.stream-title')?.textContent.toLowerCase() || '';
+    const login = String(item.getAttribute('data-username') || '').replace(/^(twitch|kick):/, '').toLowerCase();
     
-    if (streamerName.includes(searchLower) || title.includes(searchLower)) {
+    if (streamerName.includes(searchLower) || title.includes(searchLower) || login.includes(searchLower)) {
       item.style.display = 'block';
     } else {
       item.style.display = 'none';
@@ -2171,8 +3210,9 @@ function filterChannels(searchTerm) {
   
   channelItems.forEach(item => {
     const channelName = item.querySelector('.channel-name')?.textContent.toLowerCase() || '';
+    const login = String(item.getAttribute('data-channel-id') || '').toLowerCase();
     
-    if (channelName.includes(searchLower)) {
+    if (channelName.includes(searchLower) || login.includes(searchLower)) {
       item.style.display = 'flex';
     } else {
       item.style.display = 'none';
@@ -2348,15 +3388,13 @@ function renderChannelsList() {
           followTitle = followedDate.toLocaleString(navigator.language);
         }
         
-          const nameLine = (displayName && displayName.toLowerCase() !== String(login).toLowerCase())
-            ? `${displayName} (${login})`
-            : login;
+          const nameLine = displayName || login;
 
               return `
               <div class="channel-item fade-in" data-channel-id="${escapeHtml(login)}" style="position: relative;">
             <div class="channel-header" style="position: relative; padding-right: 24px;">
               <div class="channel-name" style="display: flex; align-items: center; gap: 8px;">
-                ${safeHttpsUrl(uinfo.profile_image_url) ? `<img src="${escapeHtml(safeHttpsUrl(uinfo.profile_image_url))}" alt="${escapeHtml(displayName)}" loading="lazy" decoding="async" class="channel-avatar" style="width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex-shrink: 0;">` : ''}
+                ${safeHttpsUrl(uinfo.profile_image_url) ? `<img src="${escapeHtml(smallAvatarUrl(safeHttpsUrl(uinfo.profile_image_url)))}" alt="${escapeHtml(displayName)}" loading="lazy" decoding="async" class="channel-avatar" style="width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex-shrink: 0;">` : ''}
                 <span>${escapeHtml(nameLine)}</span>
                     <button class="btn-fav${isFav(login) ? ' is-fav' : ''}" data-channel-id="${escapeHtml(login)}" style="position:absolute; right:4px; top:50%; transform: translateY(-50%); width:28px; height:28px; padding:0; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; opacity:0; visibility:hidden; transition:all 0.15s ease;">
                       <svg class="fav-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transition:all 0.2s ease;">
@@ -2368,6 +3406,7 @@ function renderChannelsList() {
             <div class="channel-details">
               ${description ? `<div class="channel-desc" data-full="${escapeHtml(description)}">${escapeHtml(description)}</div>` : ''}
               <span class="follow-age" data-full="${escapeHtml(followTitle)}">${escapeHtml(followDisplay)}</span>
+              ${channel.channel ? '' : `<span class="pro-next-stream" data-pro-schedule="${escapeHtml(loginKey)}"></span>`}
             </div>
 			
             <div class="channel-footer">
@@ -2384,7 +3423,7 @@ function renderChannelsList() {
                   <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M3 12h13"></path><path d="m11 18 6-6-6-6"></path>
                   </svg>
-                  ${t('goToChannel') || 'Go to channel'}
+                  <span class="btn-label">${t('goToChannel') || 'Go to channel'}</span>
                 </button>
                 <button class="btn-vod" data-channel-id="${escapeHtml(login)}" data-channel-name="${escapeHtml(displayName)}" title="${t('viewVods') || 'View VODs'}">
                 <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -2392,7 +3431,7 @@ function renderChannelsList() {
                   <line x1="8" y1="21" x2="16" y2="21"></line>
                   <line x1="12" y1="17" x2="12" y2="21"></line>
                 </svg>
-                  ${t('vodsShort') || 'VODs'}
+                  <span class="btn-label">${t('vodsShort') || 'VODs'}</span>
               </button>
               </div>
             </div>
@@ -2443,6 +3482,8 @@ function renderChannelsList() {
             if (channelsEmpty) channelsEmpty.classList.add('hidden');
             if (channelsError) channelsError.classList.add('hidden');
             
+            fillProSchedules(channelsList);
+
             const items = Array.from(channelsList.querySelectorAll('.channel-item'));
             items.forEach(it => {
               const btn = it.querySelector('.btn-fav');
@@ -2748,6 +3789,99 @@ document.getElementById('streamsTab').addEventListener('click', () => switchTab(
 document.getElementById('channelsTab').addEventListener('click', () => {
   switchTab('channels');
   renderChannelsList();
+});
+
+function showOverviewSubTab(name) {
+  scheduleSubTab = name;
+  ['Stats', 'Official', 'Typical'].forEach((key) => {
+    document.getElementById(`scheduleSub${key}`)?.classList.toggle('active', key.toLowerCase() === name);
+  });
+  const stats = document.getElementById('overviewStats');
+  const main = document.getElementById('scheduleMain');
+  const overlay = document.getElementById('scheduleOverlay');
+  const container = document.getElementById('scheduleContainer');
+  if (stats) stats.hidden = name !== 'stats';
+  if (main) main.hidden = name === 'stats';
+  if (overlay && name === 'stats') overlay.hidden = true;
+  if (container) container.scrollTop = 0;
+  if (name === 'stats') {
+    if (!popupInsightsData) {
+      const insightsMain = document.getElementById('insightsMain');
+      if (insightsMain) insightsMain.hidden = false;
+      renderInsightsPlaceholder();
+    }
+    loadInsights();
+  } else {
+    loadScheduleTab();
+  }
+  updateBelowSearchLayout();
+}
+
+document.getElementById('scheduleSubStats')?.addEventListener('click', () => showOverviewSubTab('stats'));
+
+document.getElementById('scheduleToggle')?.addEventListener('click', () => {
+  scheduleShowUnreliable = !scheduleShowUnreliable;
+  loadScheduleTab();
+});
+
+document.getElementById('scheduleRefresh')?.addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    await new Promise((resolve) => chrome.runtime.sendMessage({ type: 'schedule:refresh' }, () => resolve()));
+    await loadScheduleTab();
+  } catch (_) {}
+  btn.disabled = false;
+});
+
+document.getElementById('scheduleTab')?.addEventListener('click', () => {
+  switchTab('schedule');
+  showOverviewSubTab(scheduleSubTab);
+});
+
+document.getElementById('scheduleBuyBtn')?.addEventListener('click', () => {
+  if (insightsCheckoutUrl) chrome.tabs.create({ url: insightsCheckoutUrl });
+});
+
+const scheduleActivate = () => {
+  const keyInput = document.getElementById('scheduleLicenseKey');
+  const messageEl = document.getElementById('scheduleMessage');
+  const activateBtn = document.getElementById('scheduleActivateBtn');
+  const showMessage = (text) => {
+    if (!messageEl) return;
+    messageEl.textContent = text || '';
+    messageEl.hidden = !text;
+  };
+  const key = keyInput?.value?.trim() || '';
+  if (!key) {
+    showMessage(t('proInvalidKey'));
+    return;
+  }
+  if (activateBtn) activateBtn.disabled = true;
+  chrome.runtime.sendMessage({ type: 'pro:activate', key }, (res) => {
+    if (activateBtn) activateBtn.disabled = false;
+    if (chrome.runtime.lastError || !res?.ok) {
+      const keyByError = {
+        invalid: 'proInvalidKey',
+        disabled: 'proDisabledKey',
+        limit: 'proLimitReached',
+        network: 'proNetworkError',
+        not_configured: 'proNotConfigured',
+        empty: 'proInvalidKey'
+      };
+      showMessage(t(keyByError[res?.error] || 'proInvalidKey'));
+      return;
+    }
+    if (keyInput) keyInput.value = '';
+    showMessage('');
+    loadScheduleTab();
+    refreshProSection();
+  });
+};
+
+document.getElementById('scheduleActivateBtn')?.addEventListener('click', scheduleActivate);
+document.getElementById('scheduleLicenseKey')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') scheduleActivate();
 });
 
 document.getElementById('settingsTab').addEventListener('click', () => switchTab('settings'));
@@ -3549,7 +4683,14 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 chrome.runtime.onMessage.addListener((msg) => {
+    if (msg?.type === 'insights:update') {
+      if (document.getElementById('scheduleContent')?.classList.contains('active') && scheduleSubTab === 'stats') loadInsights();
+      if (document.getElementById('scheduleContent')?.classList.contains('active')) loadScheduleTab();
+      return;
+    }
   if (msg?.type === 'streams:update') {
+    if (document.body.dataset.activeTab === 'schedule' && scheduleSubTab === 'stats') loadInsights();
+    if (document.body.dataset.activeTab === 'schedule' && scheduleSubTab !== 'stats') loadScheduleTab();
     chrome.runtime.sendMessage({ type: 'settings:get' }, async (res) => {
       if (chrome.runtime.lastError) {
         debugLog('Error loading settings in message listener:', chrome.runtime.lastError.message);
@@ -3684,7 +4825,9 @@ function updateCountdown() {
       const countdownElements = [
         document.getElementById('countdown'),
         document.getElementById('channelsCountdown'),
-        document.getElementById('settingsCountdown')
+        document.getElementById('settingsCountdown'),
+        document.getElementById('insightsCountdown'),
+        document.getElementById('scheduleCountdown')
       ];
       
       countdownElements.forEach(element => {
@@ -3696,7 +4839,9 @@ function updateCountdown() {
       const updateInfoElements = [
         document.getElementById('updateInfo'),
         document.getElementById('channelsUpdateInfo'),
-        document.getElementById('settingsUpdateInfo')
+        document.getElementById('settingsUpdateInfo'),
+        document.getElementById('insightsUpdateInfo'),
+        document.getElementById('scheduleUpdateInfo')
       ];
       
       updateInfoElements.forEach(element => {
@@ -3790,7 +4935,7 @@ function loadUserProfile() {
           const headerAuthBtn = document.getElementById('headerAuthBtn');
           
           if (userAvatar && userName) {
-            userAvatar.src = profile_image_url;
+            userAvatar.src = smallAvatarUrl(profile_image_url);
             userAvatar.style.display = 'block';
             userName.textContent = display_name;
             userName.style.display = 'block';
@@ -3804,7 +4949,7 @@ function loadUserProfile() {
           const headerAuthBtn2 = document.getElementById('headerAuthBtn2');
           
           if (userAvatar2 && userName2) {
-            userAvatar2.src = profile_image_url;
+            userAvatar2.src = smallAvatarUrl(profile_image_url);
             userAvatar2.style.display = 'block';
             userName2.textContent = display_name;
             userName2.style.display = 'block';
@@ -3820,7 +4965,7 @@ function loadUserProfile() {
           const uiDesc = document.getElementById('channelsUserDesc');
           if (uiWrap && uiAvatar && uiName && uiEmail && uiDesc) {
             uiWrap.style.display = 'block';
-            uiAvatar.src = profile_image_url;
+            uiAvatar.src = smallAvatarUrl(profile_image_url);
             uiName.textContent = `${display_name} (@${login})`;
             uiEmail.textContent = email ? `· ${email}` : '';
             uiDesc.textContent = description || '';
@@ -3835,7 +4980,7 @@ function loadUserProfile() {
           const suDesc = document.getElementById('settingsUserDesc');
           if (suWrap && suAvatar && suName && suLogin && suCreated && suDesc) {
             suWrap.style.display = 'block';
-            suAvatar.src = profile_image_url;
+            suAvatar.src = smallAvatarUrl(profile_image_url);
             suName.textContent = display_name || '';
             suLogin.textContent = login ? `(@${login})` : '';
             suCreated.textContent = created_at ? t('accountCreatedAt', [new Date(created_at).toLocaleString(currentLanguage === 'auto' ? navigator.language : currentLanguage.replace('_', '-'))]) : '';
@@ -3966,15 +5111,18 @@ document.addEventListener('DOMContentLoaded', () => {
       if (typeof window.refreshDriveBackupI18n === 'function') window.refreshDriveBackupI18n();
     });
   });
-  document.querySelectorAll('.stream-list, .channels-container, .settings-container').forEach((el) => {
+  document.querySelectorAll('.stream-list, .channels-container, .settings-container, .schedule-container').forEach((el) => {
     el.addEventListener('scroll', updateListFades, { passive: true });
   });
   const fadeObserver = new MutationObserver(() => requestAnimationFrame(updateListFades));
-  ['streamList', 'channelsList'].forEach((id) => {
+  ['streamList', 'channelsList', 'scheduleContainer'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) fadeObserver.observe(el, { childList: true });
   });
   updateListFades();
+  bindProSection();
+  bindInsightsTab();
+  bindInsightsDelete();
   loadSettings();
   setTimeout(() => {
     refresh();

@@ -4,7 +4,7 @@
     "description": "Extension name"
   },
   "extensionDescription": {
-    "message": "當選定的 Twitch (Kick) 實況主開台時通知，並在彈出視窗中顯示實況資訊。包含聊天室翻譯與多語言支援。",
+    "message": "當選定的 Twitch／Kick 實況主開台時通知，並在彈出視窗中顯示實況資訊。包含聊天室翻譯與多語言支援。",
     "description": "Extension description"
   },
   "extensionTitle": {
@@ -1045,5 +1045,471 @@
   },
   "supportHintImportText": {
     "message": "匯入完成！喜歡這個工具的話，不妨請我喝杯咖啡吧！"
+  },
+  "proSectionTitle": {
+    "message": "進階通知"
+  },
+  "proLockedNote": {
+    "message": "一次性贊助，解鎖更精準的通知。"
+  },
+  "proLicenseKeyPlaceholder": {
+    "message": "貼上序號"
+  },
+  "proActivate": {
+    "message": "啟用"
+  },
+  "proBuy": {
+    "message": "取得 Pro"
+  },
+  "proUnlockedStatus": {
+    "message": "Pro 已解鎖，謝謝你的贊助！"
+  },
+  "proDeactivate": {
+    "message": "停用"
+  },
+  "proKeywords": {
+    "message": "關鍵字／分類過濾"
+  },
+  "proKeywordsHelp": {
+    "message": "用逗號分隔。標題或分類符合才通知。"
+  },
+  "proQuietHours": {
+    "message": "勿擾時段"
+  },
+  "proQuietStart": {
+    "message": "從"
+  },
+  "proQuietEnd": {
+    "message": "到"
+  },
+  "proViewerThreshold": {
+    "message": "觀眾數門檻"
+  },
+  "proViewerThresholdHelp": {
+    "message": "觀眾數達到門檻才通知。0 表示關閉。"
+  },
+  "proVodNotify": {
+    "message": "VOD 新片通知"
+  },
+  "proVodNotifyHelp": {
+    "message": "追蹤的實況主上新 VOD 時通知。"
+  },
+  "proInvalidKey": {
+    "message": "序號無效，請確認後再試。"
+  },
+  "proDisabledKey": {
+    "message": "這組序號已被停用（可能已退款）。"
+  },
+  "proLimitReached": {
+    "message": "這組序號已在其他裝置啟用。請先在該裝置停用；若該裝置已移除擴充，請聯絡賣家重置後再啟用。"
+  },
+  "proNetworkError": {
+    "message": "連線失敗，請稍後再試。"
+  },
+  "proNotConfigured": {
+    "message": "序號驗證尚未設定完成。"
+  },
+  "vodNewNotification": {
+    "message": "$1 上新 VOD 了",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "nextStreamAt": {
+    "message": "下次開播：$1",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "proKeywordsDesc": {
+    "message": "標題或分類包含任一關鍵字才通知"
+  },
+  "proKeywordPlaceholder": {
+    "message": "輸入關鍵字，按 Enter 加入"
+  },
+  "proThresholdDesc": {
+    "message": "達到人數才通知，之後跨過也會補通知"
+  },
+  "proThresholdHint": {
+    "message": "目前開播中 $1 個頻道，其中 $2 個低於門檻會被擋下"
+  },
+  "proQuietDesc": {
+    "message": "時段內不通知，結束後開播中的會補通知"
+  },
+  "proQuietPresetNight": {
+    "message": "深夜 23–08"
+  },
+  "proQuietPresetWork": {
+    "message": "上班 09–18"
+  },
+  "proQuietPresetCustom": {
+    "message": "自訂"
+  },
+  "proExceptions": {
+    "message": "個別頻道例外"
+  },
+  "proAlwaysNotify": {
+    "message": "永遠通知"
+  },
+  "proNeverNotify": {
+    "message": "永不通知"
+  },
+  "proExceptionPlaceholder": {
+    "message": "輸入頻道名稱加入"
+  },
+  "proExceptionsHelp": {
+    "message": "「永遠通知」不受關鍵字、門檻、勿擾限制；「永不通知」完全不跳通知"
+  },
+  "proPreview": {
+    "message": "即時預覽"
+  },
+  "proPreviewEmpty": {
+    "message": "目前沒有開播中的頻道"
+  },
+  "proPreviewNotify": {
+    "message": "會通知"
+  },
+  "proPreviewAlways": {
+    "message": "永遠通知"
+  },
+  "proPreviewThreshold": {
+    "message": "被門檻擋下"
+  },
+  "proPreviewKeywords": {
+    "message": "關鍵字不符"
+  },
+  "proPreviewQuiet": {
+    "message": "勿擾時段中"
+  },
+  "proPreviewNever": {
+    "message": "永不通知"
+  },
+  "proPreviewMore": {
+    "message": "還有 $1 個"
+  },
+  "proViewersUnit": {
+    "message": "人"
+  },
+  "proLog": {
+    "message": "最近通知紀錄"
+  },
+  "proLogClear": {
+    "message": "清除紀錄"
+  },
+  "proLogEmpty": {
+    "message": "尚無紀錄"
+  },
+  "proLogLive": {
+    "message": "開播"
+  },
+  "proLogVod": {
+    "message": "新 VOD"
+  },
+  "proLogNotified": {
+    "message": "已通知"
+  },
+  "proLogThreshold": {
+    "message": "門檻未達"
+  },
+  "proLogKeywords": {
+    "message": "關鍵字不符"
+  },
+  "proLogQuiet": {
+    "message": "勿擾時段"
+  },
+  "proLogNever": {
+    "message": "永不通知"
+  },
+  "proPageSubtitle": {
+    "message": "精準控制哪些開播通知要送到你面前。"
+  },
+  "proLicenseTitle": {
+    "message": "授權"
+  },
+  "proSaved": {
+    "message": "已儲存"
+  },
+  "proOpenSettingsPage": {
+    "message": "開啟進階通知設定"
+  },
+  "proSummaryFeatures": {
+    "message": "$1 項過濾啟用中"
+  },
+  "proSummaryExceptions": {
+    "message": "例外名單 $1 個頻道"
+  },
+  "proSummaryNone": {
+    "message": "尚未啟用任何過濾"
+  },
+  "proInsights": {
+    "message": "數據洞察"
+  },
+  "proInsightsRecordDesc": {
+    "message": "在本機記錄觀眾數、開播時間與你的觀看時長，不會上傳。"
+  },
+  "proInsightsWeekly": {
+    "message": "觀看統計"
+  },
+  "proInsightsTrend": {
+    "message": "觀眾數趨勢（7 天）"
+  },
+  "proInsights7dAgo": {
+    "message": "7 天前"
+  },
+  "proInsightsNow": {
+    "message": "現在"
+  },
+  "proInsightsPeak": {
+    "message": "最高觀眾"
+  },
+  "proInsightsAvg": {
+    "message": "平均觀眾"
+  },
+  "proInsightsTypical": {
+    "message": "通常開播"
+  },
+  "proInsightsAvgSession": {
+    "message": "平均時長"
+  },
+  "proInsightsSessionsWeek": {
+    "message": "本週開播次數"
+  },
+  "proInsightsAudioTime": {
+    "message": "背景播放"
+  },
+  "proInsightsOpens": {
+    "message": "開啟次數"
+  },
+  "proInsightsOpensUnit": {
+    "message": "次"
+  },
+  "proInsightsEmpty": {
+    "message": "尚無足夠數據，累積幾天後會顯示。"
+  },
+  "proPatternEstimate": {
+    "message": "通常 $1 左右開播"
+  },
+  "proMinutesUnit": {
+    "message": "分鐘"
+  },
+  "proHoursUnit": {
+    "message": "小時"
+  },
+  "proInsightsLockedNote": {
+    "message": "解鎖 Pro 後可查看觀眾數趨勢與本週統計。"
+  },
+  "proGoToSettings": {
+    "message": "前往設定"
+  },
+  "proInsightsTab": {
+    "message": "統計"
+  },
+  "proInsightsUnlockCta": {
+    "message": "購買 Pro 或填入序號即可解鎖查看。"
+  },
+  "proEnterKey": {
+    "message": "填入序號"
+  },
+  "proInsightsRecordOff": {
+    "message": "記錄已關閉，開啟後開始累積數據。"
+  },
+  "proHourShort": {
+    "message": "時"
+  },
+  "proMinuteShort": {
+    "message": "分"
+  },
+  "proInsightsPickChannel": {
+    "message": "選擇頻道"
+  },
+  "proInsightsWatchTotal": {
+    "message": "本週觀看"
+  },
+  "proInsightsWatchChannels": {
+    "message": "觀看頻道"
+  },
+  "proInsightsWatchEmpty": {
+    "message": "尚無觀看紀錄，在 Twitch 看直播或背景播放後會開始累積。"
+  },
+  "proInsightsWatchingNow": {
+    "message": "正在觀看"
+  },
+  "proExcludeKeywords": {
+    "message": "排除關鍵字"
+  },
+  "proExcludeDesc": {
+    "message": "標題或分類含有排除關鍵字時，不通知。"
+  },
+  "proCooldown": {
+    "message": "重開播冷卻"
+  },
+  "proCooldownDesc": {
+    "message": "同一頻道在冷卻時間內重開播，不重複通知。"
+  },
+  "proQuietDays": {
+    "message": "適用星期"
+  },
+  "proDay0": {
+    "message": "日"
+  },
+  "proDay1": {
+    "message": "一"
+  },
+  "proDay2": {
+    "message": "二"
+  },
+  "proDay3": {
+    "message": "三"
+  },
+  "proDay4": {
+    "message": "四"
+  },
+  "proDay5": {
+    "message": "五"
+  },
+  "proDay6": {
+    "message": "六"
+  },
+  "proNotifyMode": {
+    "message": "通知模式"
+  },
+  "proNotifyModeAll": {
+    "message": "全部頻道"
+  },
+  "proNotifyModeWhitelist": {
+    "message": "只通知名單"
+  },
+  "proNotifyModeHelp": {
+    "message": "白名單模式下，只有「永遠通知」名單內的頻道會通知。"
+  },
+  "proVodKeywordFilter": {
+    "message": "VOD 關鍵字過濾"
+  },
+  "proVodKeywordFilterDesc": {
+    "message": "新 VOD 通知也套用上面的關鍵字與排除關鍵字。"
+  },
+  "proPreviewExcluded": {
+    "message": "排除關鍵字"
+  },
+  "proPreviewWhitelist": {
+    "message": "不在白名單"
+  },
+  "proPreviewCooldown": {
+    "message": "冷卻中"
+  },
+  "proLogExcluded": {
+    "message": "排除關鍵字"
+  },
+  "proLogWhitelist": {
+    "message": "不在白名單"
+  },
+  "proLogCooldown": {
+    "message": "重開播冷卻"
+  },
+  "proSaveFailed": {
+    "message": "儲存失敗，請重新載入擴充功能後再試一次。"
+  },
+  "proInsightsShowMore": {
+    "message": "顯示更多"
+  },
+  "proInsightsShowLess": {
+    "message": "收合"
+  },
+  "proInsightsDayTooltip": {
+    "message": "$1 · 最高 $2 · 平均 $3 · 開播 $4 小時"
+  },
+  "proInsightsNoDataDay": {
+    "message": "無數據"
+  },
+  "proScheduleTitle": {
+    "message": "開播時間表"
+  },
+  "proScheduleToday": {
+    "message": "今天"
+  },
+  "proScheduleTomorrow": {
+    "message": "明天"
+  },
+  "proScheduleLive": {
+    "message": "直播中"
+  },
+  "proScheduleReliability": {
+    "message": "準時率 $1%"
+  },
+  "proScheduleShowUnreliable": {
+    "message": "顯示未驗證排程 ($1)"
+  },
+  "proScheduleHideUnreliable": {
+    "message": "隱藏未驗證排程"
+  },
+  "proScheduleEmpty": {
+    "message": "你追蹤的頻道目前都沒有設定官方排程。實況主設定排程後，會自動出現在這裡。"
+  },
+  "proScheduleRefresh": {
+    "message": "重新整理"
+  },
+  "proScheduleUpcoming": {
+    "message": "即將開播"
+  },
+  "proScheduleTab": {
+    "message": "時間表"
+  },
+  "proScheduleOfficialTab": {
+    "message": "實況主排程"
+  },
+  "proScheduleTypicalTab": {
+    "message": "通常開播"
+  },
+  "proScheduleTypicalNote": {
+    "message": "依過去 VOD 的開播時間平均推測，僅供參考，實際開播以實況主為準。"
+  },
+  "proScheduleTypicalEmpty": {
+    "message": "尚無足夠 VOD 資料可推測通常開播時間。"
+  },
+  "proScheduleTypicalMeta": {
+    "message": "平均時長 $1 · 本週開播 $2 次"
+  },
+  "proOverviewTab": {
+    "message": "總覽"
+  },
+  "proUnlockTitle": {
+    "message": "進階功能"
+  },
+  "proScheduleActualStart": {
+    "message": "$1 開播"
+  },
+  "proScheduleElapsedMin": {
+    "message": "已開播 $1 分"
+  },
+  "proScheduleElapsedHour": {
+    "message": "已開播 $1 時 $2 分"
+  },
+  "proScheduleElapsedSec": {
+    "message": "$1 秒"
+  },
+  "proScheduleElapsedMinSec": {
+    "message": "$1 分 $2 秒"
+  },
+  "proScheduleElapsedHourSec": {
+    "message": "$1 時 $2 分 $3 秒"
+  },
+  "proScheduleOfficialNote": {
+    "message": "實況主排的排程，非推測，實際開播以實況主為準。"
+  },
+  "proInsightsDelete": {
+    "message": "刪除紀錄"
+  },
+  "proInsightsDeleteTitle": {
+    "message": "刪除統計紀錄？"
+  },
+  "proInsightsDeleteDesc": {
+    "message": "觀眾數、開播與觀看紀錄都會刪除，無法復原。"
+  },
+  "proInsightsDeleteConfirm": {
+    "message": "刪除"
   }
 }

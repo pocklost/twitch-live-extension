@@ -1,14 +1,14 @@
 {
   "extensionName": {
-    "message": "Twitch ライブ通知 | チャット翻訳",
+    "message": "Twitch 生配信通知 | 会話翻訳",
     "description": "Extension name"
   },
   "extensionDescription": {
-    "message": "選択した Twitch (Kick) ストリーマーのライブ開始を通知し、ポップアップに配信情報を表示。チャット翻訳と多言語対応を含みます。",
+    "message": "選択した Twitch／Kick 配信者の生配信開始を通知し、小窓に配信情報を表示。会話翻訳と多言語対応を含みます。",
     "description": "Extension description"
   },
   "extensionTitle": {
-    "message": "Twitch ライブ",
+    "message": "Twitch 生配信",
     "description": "Extension title"
   },
   "streamsTab": {
@@ -16,7 +16,7 @@
     "description": "Streams tab label"
   },
   "channelsTab": {
-    "message": "チャンネル",
+    "message": "配信者",
     "description": "Channels tab label"
   },
   "settingsTab": {
@@ -28,7 +28,7 @@
     "description": "Loading text"
   },
   "checkingStreamStatus": {
-    "message": "配信ステータスを確認中",
+    "message": "配信状態を確認中",
     "description": "Checking stream status text"
   },
   "noStreams": {
@@ -36,7 +36,7 @@
     "description": "No streams message"
   },
   "noStreamsDescription": {
-    "message": "現在追跡中のストリーマーはライブ配信していません<br>設定タブをクリックしてストリーマーを追加してください",
+    "message": "現在追跡中の配信者は生配信配信していません<br>設定頁を押下して配信者を追加してください",
     "description": "No streams description"
   },
   "loadFailed": {
@@ -44,11 +44,11 @@
     "description": "Load failed message"
   },
   "unableToLoadStreamData": {
-    "message": "配信データを読み込めません",
+    "message": "配信記録を読み込めません",
     "description": "Unable to load stream data message"
   },
   "streamsLive": {
-    "message": "$1 件の配信がライブ中",
+    "message": "$1 件の配信が生配信中",
     "description": "Streams live status message",
     "placeholders": {
       "count": {
@@ -62,7 +62,7 @@
     }
   },
   "streamsOffline": {
-    "message": "$1 人のストリーマーがオフライン",
+    "message": "$1 人の配信者が配信外",
     "description": "Streams offline status message",
     "placeholders": {
       "count": {
@@ -80,7 +80,7 @@
     "description": "Streamer management section title"
   },
   "channelInputPlaceholder": {
-    "message": "Twitch ログイン名またはURLを入力、複数はカンマで区切り",
+    "message": "Twitch 履歴イン名またはURLを入力、複数はカンマで区切り",
     "description": "Channel input placeholder"
   },
   "add": {
@@ -88,15 +88,15 @@
     "description": "Add button"
   },
   "channelInputHelp": {
-    "message": "ストリーマーの Twitch ID または URL を入力（例：kaicenat, https://www.twitch.tv/kaicenat）",
+    "message": "配信者の Twitch ID または URL を入力（例：kaicenat, https://www.twitch.tv/kaicenat）",
     "description": "Channel input help text"
   },
   "kickStreamerManagement": {
-    "message": "Kick チャンネル管理",
+    "message": "Kick 配信者管理",
     "description": "Kick channel management section title"
   },
   "kickChannelInputPlaceholder": {
-    "message": "Kick チャンネル名またはURLを入力、複数はカンマで区切り",
+    "message": "Kick 配信者名またはURLを入力、複数はカンマで区切り",
     "description": "Kick channel input placeholder"
   },
   "kickChannelInputHelp": {
@@ -108,15 +108,15 @@
     "description": "Kick notification settings label"
   },
   "deleteAllKickChannels": {
-    "message": "すべての Kick チャンネルを削除",
+    "message": "すべての Kick 配信者を削除",
     "description": "Delete all Kick channels button"
   },
   "deleteAllKickChannelsConfirm": {
-    "message": "すべての Kick チャンネルを削除しますか？<br>この操作は元に戻せません。",
+    "message": "すべての Kick 配信者を削除しますか？<br>この操作は元に戻せません。",
     "description": "Delete all Kick channels confirmation message"
   },
   "allKickChannelsDeleted": {
-    "message": "すべての Kick チャンネルを削除しました",
+    "message": "すべての Kick 配信者を削除しました",
     "description": "All Kick channels deleted success message"
   },
   "twitchAuth": {
@@ -124,15 +124,15 @@
     "description": "Twitch authorization section title"
   },
   "authorizeTwitchAccount": {
-    "message": "Twitch アカウントを認証",
+    "message": "Twitch 口座を認証",
     "description": "Authorize Twitch account button"
   },
   "authorizeHelp": {
-    "message": "上記のボタンをクリックして Twitch アカウントを認証してください",
+    "message": "上記のボタンを押下して Twitch 口座を認証してください",
     "description": "Authorization help text"
   },
   "authNeedsManualReloginHelp": {
-    "message": "認証が無効、またはアカウント状態に問題があります。手動で再ログインし、Twitch 連携の許可を確認してください。",
+    "message": "認証が無効、または口座状態に問題があります。手動で再履歴インし、Twitch 連携の許可を確認してください。",
     "description": "Shown when auth token is invalid and user needs manual re-login"
   },
   "autoTracking": {
@@ -140,19 +140,19 @@
     "description": "Auto tracking section title"
   },
   "autoFollowStreamers": {
-    "message": "フォロー中のストリーマーを自動取得",
+    "message": "登録中の配信者を自動取得",
     "description": "Auto follow streamers checkbox"
   },
   "autoFollowHelp": {
-    "message": "有効にすると、Twitch アカウントでフォローしているストリーマーが自動的に同期されます",
+    "message": "有効にすると、Twitch 口座で登録している配信者が自動的に同期されます",
     "description": "Auto follow help text"
   },
   "manualTriggerAutoFetch": {
-    "message": "自動取得を手動でトリガー",
+    "message": "自動取得を手動で実行",
     "description": "Manual trigger auto fetch button"
   },
   "manualTriggerHelp": {
-    "message": "自動取得が失敗した場合、このボタンをクリックして手動でトリガーしてください",
+    "message": "自動取得が失敗した場合、このボタンを押下して手動で実行してください",
     "description": "Manual trigger help text"
   },
   "notificationSettings": {
@@ -160,63 +160,63 @@
     "description": "Notification settings section title"
   },
   "muteNotifications": {
-    "message": "通知をミュート",
+    "message": "通知を無音",
     "description": "Mute notifications checkbox"
   },
   "hideOfflineStreamers": {
-    "message": "オフラインのストリーマーを非表示",
+    "message": "配信外の配信者を非表示",
     "description": "Hide offline streamers checkbox"
   },
   "hidePreviews": {
-    "message": "プレビューを非表示",
+    "message": "表示確認を非表示",
     "description": "Hide previews checkbox"
   },
   "featureAutoBonus": {
-    "message": "チャンネルポイントを自動受け取り",
+    "message": "配信者点数を自動受け取り",
     "description": "Auto claim channel points feature label"
   },
   "featureChattersCount": {
-    "message": "Twitch チャッター数",
+    "message": "Twitch 視聴者数",
     "description": "Twitch Chatters Count feature label"
   },
   "featureSharedChatSource": {
-    "message": "共有チャット送信元の識別",
+    "message": "共有会話送信元の識別",
     "description": "Shared chat source identifier feature label"
   },
   "settingsRefreshHint": {
-    "message": "設定を変更した後、Twitch ページを再読み込みして反映してください。",
+    "message": "設定を変更した後、Twitch 画面を再読み込みして反映してください。",
     "description": "Notice shown under settings"
   },
   "checkInterval": {
-    "message": "チェック間隔（分）",
+    "message": "確認間隔（分）",
     "description": "Check interval label"
   },
   "checkIntervalHelp": {
-    "message": "配信ステータスをチェックする頻度、1-5分を推奨",
+    "message": "配信状態を確認する頻度、1-5分を推奨",
     "description": "Check interval help text"
   },
   "channelNotificationSettings": {
-    "message": "チャンネル通知設定",
+    "message": "配信者通知設定",
     "description": "Channel notification settings section title"
   },
   "channelNotificationHelp": {
-    "message": "ライブ通知を受け取るチャンネルを選択（自動取得モードでのみ有効）",
+    "message": "生配信通知を受け取る配信者を選択（自動取得方式でのみ有効）",
     "description": "Channel notification help text"
   },
   "noChannels": {
-    "message": "チャンネルなし",
+    "message": "配信者なし",
     "description": "No channels message"
   },
   "noChannelsDescription": {
-    "message": "まだチャンネルが追加されていません<br>設定タブでチャンネルを追加してください",
+    "message": "まだ配信者が追加されていません<br>設定頁で配信者を追加してください",
     "description": "No channels description"
   },
   "unableToLoadChannels": {
-    "message": "チャンネルデータを読み込めません",
+    "message": "配信者記録を読み込めません",
     "description": "Unable to load channels data message"
   },
   "loadChannelsFailed": {
-    "message": "チャンネルの読み込みに失敗",
+    "message": "配信者の読み込みに失敗",
     "description": "Load channels failed message"
   },
   "remove": {
@@ -236,7 +236,7 @@
     "description": "Minutes text"
   },
   "liveStreamDuration": {
-    "message": "ライブ配信時間 $1",
+    "message": "生配信配信時間 $1",
     "description": "Live stream duration message",
     "placeholders": {
       "duration": {
@@ -246,7 +246,7 @@
     }
   },
   "offlineStreamers": {
-    "message": "オフラインストリーマー ($1)",
+    "message": "配信外配信者 ($1)",
     "description": "Offline streamers section title",
     "placeholders": {
       "count": {
@@ -256,7 +256,7 @@
     }
   },
   "offline": {
-    "message": "オフライン",
+    "message": "配信外",
     "description": "Offline status"
   },
   "authorizing": {
@@ -282,7 +282,7 @@
     }
   },
   "fetchSuccess": {
-    "message": "取得成功！$1 人の新しいフォローストリーマーを追加",
+    "message": "取得成功！$1 人の新しい登録配信者を追加",
     "description": "Fetch success message",
     "placeholders": {
       "count": {
@@ -292,7 +292,7 @@
     }
   },
   "fetchComplete": {
-    "message": "取得完了！$1 人のフォローストリーマーを同期（新規追加なし）",
+    "message": "取得完了！$1 人の登録配信者を同期（新規追加なし）",
     "description": "Fetch complete message",
     "placeholders": {
       "count": {
@@ -312,7 +312,7 @@
     }
   },
   "pleaseEnterChannelName": {
-    "message": "チャンネル名を入力してください",
+    "message": "配信者名を入力してください",
     "description": "Please enter channel name error"
   },
   "addFailed": {
@@ -326,7 +326,7 @@
     }
   },
   "addedChannels": {
-    "message": "$1 個のチャンネルを追加",
+    "message": "$1 個の配信者を追加",
     "description": "Added channels success message",
     "placeholders": {
       "count": {
@@ -336,11 +336,11 @@
     }
   },
   "addChannelFailed": {
-    "message": "チャンネル追加に失敗",
+    "message": "配信者追加に失敗",
     "description": "Add channel failed message"
   },
   "channelRemoved": {
-    "message": "チャンネルを削除",
+    "message": "配信者を削除",
     "description": "Channel removed success message"
   },
   "settingsAutoSaved": {
@@ -348,19 +348,19 @@
     "description": "Settings auto saved message"
   },
   "deleteAllChannels": {
-    "message": "すべてのチャンネルを削除",
+    "message": "すべての配信者を削除",
     "description": "Delete all channels button"
   },
   "deleteAllChannelsConfirm": {
-    "message": "すべてのチャンネルを削除してもよろしいですか？<br>この操作は元に戻せません。",
+    "message": "すべての配信者を削除してもよろしいですか？<br>この操作は元に戻せません。",
     "description": "Delete all channels confirmation message"
   },
   "allChannelsDeleted": {
-    "message": "すべてのチャンネルを削除しました",
+    "message": "すべての配信者を削除しました",
     "description": "All channels deleted success message"
   },
   "cancel": {
-    "message": "キャンセル",
+    "message": "取消",
     "description": "Cancel button"
   },
   "deleteFailed": {
@@ -380,11 +380,11 @@
     "description": "Search streams placeholder"
   },
   "searchChannels": {
-    "message": "チャンネルを検索...",
+    "message": "配信者を検索...",
     "description": "Search channels placeholder"
   },
   "channelManagement": {
-    "message": "チャンネル管理",
+    "message": "配信者管理",
     "description": "Channel management title"
   },
   "addedOn": {
@@ -392,7 +392,7 @@
     "description": "Added on label"
   },
   "followedOn": {
-    "message": "フォロー日",
+    "message": "登録日",
     "description": "Followed on label"
   },
   "enableNotifications": {
@@ -404,7 +404,7 @@
     "description": "Viewer count label"
   },
   "confirmDeleteChannel": {
-    "message": "チャンネル「$1」を削除してもよろしいですか？",
+    "message": "配信者「$1」を削除してもよろしいですか？",
     "description": "Confirm delete channel message",
     "placeholders": {
       "channelName": {
@@ -414,7 +414,7 @@
     }
   },
   "trackedChannelsCount": {
-    "message": "$1 個の追跡チャンネル",
+    "message": "$1 個の追跡配信者",
     "description": "Tracked channels count message",
     "placeholders": {
       "count": {
@@ -434,7 +434,7 @@
     }
   },
   "streamLiveNotification": {
-    "message": "$1 がライブ配信中です！",
+    "message": "$1 が生配信配信中です！",
     "description": "Stream live notification title",
     "placeholders": {
       "streamerName": {
@@ -448,7 +448,7 @@
     "description": "Multi platform live notification title"
   },
   "testNotificationTitle": {
-    "message": "テスト通知",
+    "message": "試行通知",
     "description": "Test notification title"
   },
   "testNotificationMessage": {
@@ -456,7 +456,7 @@
     "description": "Test notification message"
   },
   "settingsBackup": {
-    "message": "設定バックアップ",
+    "message": "設定保存",
     "description": "Settings backup section title"
   },
   "exportSettings": {
@@ -468,19 +468,19 @@
     "description": "Import settings button"
   },
   "settingsBackupHelp": {
-    "message": "設定をファイルにエクスポート、またはファイルからインポート",
+    "message": "設定を書類に書き出し、または書類から読み込み",
     "description": "Settings backup help text"
   },
   "driveBackupTitle": {
-    "message": "Google Drive クラウドバックアップ",
+    "message": "Google Drive 雲端保存",
     "description": "Google Drive backup section title"
   },
   "driveChromeOnlyHint": {
-    "message": "Chrome ブラウザのみ対応",
+    "message": "Chrome 閲覧器のみ対応",
     "description": "Drive backup Chrome-only notice"
   },
   "driveBackupLoading": {
-    "message": "クラウドバックアップの状態を読み込み中…",
+    "message": "雲端保存の状態を読み込み中…",
     "description": "Drive backup loading status"
   },
   "driveConnect": {
@@ -492,7 +492,7 @@
     "description": "Disconnect Google Drive button"
   },
   "driveUpload": {
-    "message": "クラウドにバックアップ",
+    "message": "雲端に保存",
     "description": "Upload backup to Drive button"
   },
   "driveRefreshList": {
@@ -500,11 +500,11 @@
     "description": "Refresh backup list button"
   },
   "driveOpenBackupList": {
-    "message": "バックアップ履歴を表示",
+    "message": "保存履歴を表示",
     "description": "Open backup list modal button"
   },
   "driveOpenBackupListCount": {
-    "message": "バックアップ履歴を表示（$1件）",
+    "message": "保存履歴を表示（$1件）",
     "description": "Open backup list with count",
     "placeholders": {
       "count": {
@@ -514,7 +514,7 @@
     }
   },
   "driveModalTitle": {
-    "message": "クラウドバックアップ履歴",
+    "message": "雲端保存履歴",
     "description": "Drive backup modal title"
   },
   "driveModalClose": {
@@ -522,11 +522,11 @@
     "description": "Close drive modal"
   },
   "driveModalLoading": {
-    "message": "バックアップ一覧を読み込み中…",
+    "message": "保存一覧を読み込み中…",
     "description": "Drive modal loading"
   },
   "driveBackupListTitle": {
-    "message": "バックアップ履歴",
+    "message": "保存履歴",
     "description": "Backup list section title (legacy)"
   },
   "driveRestoreSelected": {
@@ -538,11 +538,11 @@
     "description": "Delete selected backup button"
   },
   "driveBackupListEmpty": {
-    "message": "クラウドバックアップがありません。先に「クラウドにバックアップ」を押してください。",
+    "message": "雲端保存がありません。先に「雲端に保存」を押してください。",
     "description": "Empty backup list message"
   },
   "driveBackupCount": {
-    "message": "クラウドバックアップ $1件",
+    "message": "雲端保存 $1件",
     "description": "Number of cloud backups",
     "placeholders": {
       "count": {
@@ -552,7 +552,7 @@
     }
   },
   "driveBackupItemMeta": {
-    "message": "サイズ：$1",
+    "message": "大きさ：$1",
     "description": "Backup list item size",
     "placeholders": {
       "size": {
@@ -562,23 +562,23 @@
     }
   },
   "driveSelectBackupFirst": {
-    "message": "一覧からバックアップを選択してください",
+    "message": "一覧から保存を選択してください",
     "description": "No backup selected prompt"
   },
   "driveDeleteConfirm": {
-    "message": "選択したクラウドバックアップを削除しますか？この操作は元に戻せません。",
+    "message": "選択した雲端保存を削除しますか？この操作は元に戻せません。",
     "description": "Delete backup confirm"
   },
   "driveDeleteConfirmTitle": {
-    "message": "バックアップ削除の確認",
+    "message": "保存削除の確認",
     "description": "Delete backup confirm title"
   },
   "driveDeleteSuccess": {
-    "message": "クラウドバックアップを削除しました",
+    "message": "雲端保存を削除しました",
     "description": "Delete backup success"
   },
   "driveDeleteFailed": {
-    "message": "バックアップの削除に失敗しました：$1",
+    "message": "保存の削除に失敗しました：$1",
     "description": "Delete backup failed",
     "placeholders": {
       "error": {
@@ -588,7 +588,7 @@
     }
   },
   "driveBackupHelp": {
-    "message": "バックアップは Google の非表示アプリデータ領域に保存され、「マイドライブ」には表示されません。最大30件まで保持されます。",
+    "message": "保存は Google の非表示道具記録領域に保存され、「マイド生配信」には表示されません。最大30件まで保持されます。",
     "description": "Drive backup help"
   },
   "driveSetupHint": {
@@ -600,7 +600,7 @@
     "description": "Drive OAuth not configured"
   },
   "driveNotConnected": {
-    "message": "Google アカウントを連携すると、設定のバックアップと復元ができます",
+    "message": "Google 口座を連携すると、設定の保存と復元ができます",
     "description": "Drive not connected"
   },
   "driveConnected": {
@@ -614,11 +614,11 @@
     }
   },
   "driveConnectedUnknown": {
-    "message": "Google アカウント",
+    "message": "Google 口座",
     "description": "Unknown Google account label"
   },
   "driveLastBackup": {
-    "message": "前回のバックアップ：$1",
+    "message": "前回の保存：$1",
     "description": "Last backup time",
     "placeholders": {
       "time": {
@@ -628,7 +628,7 @@
     }
   },
   "driveNeverBackedUp": {
-    "message": "クラウドバックアップはまだありません",
+    "message": "雲端保存はまだありません",
     "description": "Never backed up to drive"
   },
   "driveConnectSuccess": {
@@ -640,11 +640,11 @@
     "description": "Drive disconnect success"
   },
   "driveUploadSuccess": {
-    "message": "Google Drive にバックアップしました",
+    "message": "Google Drive に保存しました",
     "description": "Drive upload success"
   },
   "driveUploadFailed": {
-    "message": "クラウドバックアップに失敗しました：$1",
+    "message": "雲端保存に失敗しました：$1",
     "description": "Drive upload failed",
     "placeholders": {
       "error": {
@@ -658,7 +658,7 @@
     "description": "Drive restore success"
   },
   "driveRestoreFailed": {
-    "message": "クラウド復元に失敗しました：$1",
+    "message": "雲端復元に失敗しました：$1",
     "description": "Drive restore failed",
     "placeholders": {
       "error": {
@@ -672,7 +672,7 @@
     "description": "Drive restore confirm"
   },
   "driveRestoreConfirmTitle": {
-    "message": "クラウド復元の確認",
+    "message": "雲端復元の確認",
     "description": "Drive restore confirm title"
   },
   "driveAuthTokenFailed": {
@@ -680,35 +680,35 @@
     "description": "Drive auth token error"
   },
   "driveBackupEmpty": {
-    "message": "バックアップの内容が空です",
+    "message": "保存の内容が空です",
     "description": "Drive backup empty content"
   },
   "driveMissingFileId": {
-    "message": "ファイル ID がありません",
+    "message": "書類 ID がありません",
     "description": "Drive missing file id"
   },
   "driveMissingBackupId": {
-    "message": "バックアップファイル ID がありません",
+    "message": "保存書類 ID がありません",
     "description": "Drive restore missing file id"
   },
   "driveImportInvalidFormat": {
-    "message": "インポートデータの形式が無効です",
+    "message": "読み込み記録の形式が無効です",
     "description": "Drive import invalid format"
   },
   "driveImportMissingVersion": {
-    "message": "バージョン情報がありません",
+    "message": "版情報がありません",
     "description": "Drive import missing version"
   },
   "exportSuccess": {
-    "message": "設定が正常にエクスポートされました",
+    "message": "設定が正常に書き出しされました",
     "description": "Export success message"
   },
   "importSuccess": {
-    "message": "設定が正常にインポートされました",
+    "message": "設定が正常に読み込みされました",
     "description": "Import success message"
   },
   "importFailed": {
-    "message": "インポートに失敗しました：$1",
+    "message": "読み込みに失敗しました：$1",
     "description": "Import failed message",
     "placeholders": {
       "error": {
@@ -718,11 +718,11 @@
     }
   },
   "noFileSelected": {
-    "message": "インポートするファイルを選択してください",
+    "message": "読み込みする書類を選択してください",
     "description": "No file selected error"
   },
   "importConfirm": {
-    "message": "設定をインポートしてもよろしいですか？<br>既存の設定が上書きされます。<br>インポート時間：$1",
+    "message": "設定を読み込みしてもよろしいですか？<br>既存の設定が上書きされます。<br>読み込み時間：$1",
     "description": "Import confirmation message",
     "placeholders": {
       "timestamp": {
@@ -736,7 +736,7 @@
     "description": "Confirm delete button"
   },
   "confirmImport": {
-    "message": "インポートを確認",
+    "message": "読み込みを確認",
     "description": "Confirm import button"
   },
   "ready": {
@@ -744,7 +744,7 @@
     "description": "Ready status"
   },
   "authSuccessTitle": {
-    "message": "認証成功 - Twitch ライブ通知",
+    "message": "認証成功 - Twitch 生配信通知",
     "description": "Auth success page title"
   },
   "authSuccessHeading": {
@@ -752,11 +752,11 @@
     "description": "Auth success heading"
   },
   "authSuccessMessage": {
-    "message": "Twitch アカウントの認証が完了しました",
+    "message": "Twitch 口座の認証が完了しました",
     "description": "Auth success message"
   },
   "enableAutoFollowHint": {
-    "message": "ヒント：フォロー中のストリーマーを自動取得するには、設定で『自動追跡』を有効にしてください",
+    "message": "ヒント：登録中の配信者を自動取得するには、設定で『自動追跡』を有効にしてください",
     "description": "Hint after authorization to enable auto follow in settings"
   },
   "autoFollowPromptTitle": {
@@ -764,7 +764,7 @@
     "description": "Prompt title for enabling auto follow"
   },
   "autoFollowPromptMessage": {
-    "message": "有効にすると、あなたの Twitch アカウントでフォロー中の配信者を自動同期します",
+    "message": "有効にすると、あなたの Twitch 口座で登録中の配信者を自動同期します",
     "description": "Prompt message for enabling auto follow"
   },
   "enableAction": {
@@ -772,35 +772,35 @@
     "description": "Enable action label"
   },
   "chatTranslationSettings": {
-    "message": "チャット翻訳設定",
+    "message": "会話翻訳設定",
     "description": "Chat translation settings section title"
   },
   "chatEnableTranslation": {
-    "message": "チャット翻訳を有効化",
+    "message": "会話翻訳を有効化",
     "description": "Enable chat translation label"
   },
   "chatTargetLanguage": {
-    "message": "チャットを翻訳先",
+    "message": "会話を翻訳先",
     "description": "Chat target language label"
   },
   "chatTranslationPrefix": {
-    "message": "チャット翻訳プレフィックス",
+    "message": "会話翻訳接頭",
     "description": "Chat translation prefix label"
   },
   "chatTranslationProvider": {
-    "message": "翻訳サービスプロバイダー",
+    "message": "翻訳提供提供元",
     "description": "Translation provider label"
   },
   "translationHelp": {
-    "message": "配信タイトルと説明を希望する言語に翻訳します",
+    "message": "配信題名と説明を希望する言語に翻訳します",
     "description": "Translation help text"
   },
   "translationRefreshHint": {
-    "message": "翻訳設定の変更後、反映するには Twitch ページを再読み込みしてください。",
+    "message": "翻訳設定の変更後、反映するには Twitch 画面を再読み込みしてください。",
     "description": "Hint to refresh page after changing translation settings"
   },
   "accountCreatedAt": {
-    "message": "アカウント作成: $1",
+    "message": "口座作成: $1",
     "description": "Account created at with localized date",
     "placeholders": {
       "date": {
@@ -810,7 +810,7 @@
     }
   },
   "followAgeYearsDays": {
-    "message": "$1 年 $2 日フォロー中",
+    "message": "$1 年 $2 日登録中",
     "description": "Follow age with years and days",
     "placeholders": {
       "years": {
@@ -824,7 +824,7 @@
     }
   },
   "followAgeYearsOnly": {
-    "message": "$1 年フォロー中",
+    "message": "$1 年登録中",
     "description": "Follow age with years only",
     "placeholders": {
       "years": {
@@ -834,7 +834,7 @@
     }
   },
   "followAgeDaysOnly": {
-    "message": "$1 日フォロー中",
+    "message": "$1 日登録中",
     "description": "Follow age with days only",
     "placeholders": {
       "days": {
@@ -844,7 +844,7 @@
     }
   },
   "syncComplete": {
-    "message": "同期完了！$1 チャンネル追加、$2 チャンネル削除",
+    "message": "同期完了！$1 配信者追加、$2 配信者削除",
     "description": "Sync complete message with additions and removals",
     "placeholders": {
       "added": {
@@ -858,7 +858,7 @@
     }
   },
   "removedChannels": {
-    "message": "フォロー解除された $1 チャンネルを削除しました",
+    "message": "登録解除された $1 配信者を削除しました",
     "description": "Removed channels message",
     "placeholders": {
       "count": {
@@ -872,19 +872,19 @@
     "description": "Use K format for viewer count checkbox"
   },
   "vodsShort": {
-    "message": "ビデオ",
+    "message": "録画",
     "description": "VOD の日本語表記"
   },
   "viewVods": {
-    "message": "ビデオを表示",
+    "message": "録画を表示",
     "description": "VOD ボタンのツールチップ/タイトル"
   },
   "loadingVods": {
-    "message": "ビデオを読み込み中...",
+    "message": "録画を読み込み中...",
     "description": "VOD モーダルの読み込み文言"
   },
   "errorLoadingVods": {
-    "message": "ビデオの読み込みエラー：$1",
+    "message": "録画の読み込み誤り：$1",
     "description": "VOD 読み込み失敗時のエラーメッセージ",
     "placeholders": {
       "error": {
@@ -894,7 +894,7 @@
     }
   },
   "noVodsFoundForChannel": {
-    "message": "このチャンネルにビデオはありません",
+    "message": "この配信者に録画はありません",
     "description": "VOD リストが空の場合のメッセージ"
   },
   "todayLabel": {
@@ -916,11 +916,11 @@
     }
   },
   "goToChannel": {
-    "message": "チャンネル",
+    "message": "配信者",
     "description": "Go to channel button"
   },
   "followAgeHoursMinutes": {
-    "message": "$1 時間 $2 分フォロー中",
+    "message": "$1 時間 $2 分登録中",
     "description": "1日未満のフォロー期間の表示",
     "placeholders": {
       "hours": {
@@ -934,7 +934,7 @@
     }
   },
   "followingFor": {
-    "message": "フォロー中",
+    "message": "登録中",
     "description": "フォロー期間の接頭辞（フォールバック）"
   },
   "loadingMoreVods": {
@@ -954,19 +954,19 @@
     "description": "サブスク限定動画のバッジ"
   },
   "supportDeveloper": {
-    "message": "開発者をサポート",
+    "message": "開発者を支援",
     "description": "開発者サポートセクションタイトル"
   },
   "supportDeveloperDescription": {
-    "message": "この拡張機能がお役に立ちましたら<br>開発者の継続的な改善をサポートしてください！",
+    "message": "この拡張機能がお役に立ちましたら<br>開発者の継続的な改善を支援してください！",
     "description": "開発者サポート説明文"
   },
   "supportDeveloperButton": {
-    "message": "開発者をサポート",
+    "message": "開発者を支援",
     "description": "開発者サポートボタンテキスト"
   },
   "backgroundAudioPlay": {
-    "message": "バックグラウンド再生",
+    "message": "裏側再生",
     "description": "Background audio play button tooltip"
   },
   "backgroundAudioLoading": {
@@ -974,11 +974,11 @@
     "description": "Background audio connecting status"
   },
   "backgroundAudioStop": {
-    "message": "バックグラウンド再生を停止",
+    "message": "裏側再生を停止",
     "description": "Background audio stop button tooltip"
   },
   "backgroundAudioPlaying": {
-    "message": "バックグラウンド再生中：$1",
+    "message": "裏側再生中：$1",
     "description": "Background audio bar label",
     "placeholders": {
       "channel": {
@@ -988,7 +988,7 @@
     }
   },
   "backgroundAudioStarted": {
-    "message": "$1 のバックグラウンド再生を開始しました",
+    "message": "$1 の裏側再生を開始しました",
     "description": "Background audio started status",
     "placeholders": {
       "channel": {
@@ -998,7 +998,7 @@
     }
   },
   "backgroundAudioStopped": {
-    "message": "バックグラウンド再生を停止しました",
+    "message": "裏側再生を停止しました",
     "description": "Background audio stopped status"
   },
   "backgroundAudioNeedAuth": {
@@ -1006,7 +1006,7 @@
     "description": "Background audio auth token invalid or expired"
   },
   "backgroundAudioFailed": {
-    "message": "バックグラウンド再生に失敗しました",
+    "message": "裏側再生に失敗しました",
     "description": "Background audio generic error"
   },
   "backgroundAudioSource": {
@@ -1017,33 +1017,499 @@
     "message": "外観"
   },
   "themeMode": {
-    "message": "テーマ"
+    "message": "外観"
   },
   "themeAuto": {
-    "message": "自動（ブラウザ）"
+    "message": "自動（閲覧器）"
   },
   "themeLight": {
-    "message": "ライト"
+    "message": "明色"
   },
   "themeDark": {
-    "message": "ダーク"
+    "message": "暗色"
   },
   "themeModeHelp": {
-    "message": "ブラウザの外観に従う"
+    "message": "閲覧器の外観に従う"
   },
   "extensionLanguage": {
     "message": "拡張機能の言語"
   },
   "languageAuto": {
-    "message": "自動（ブラウザ）"
+    "message": "自動（閲覧器）"
   },
   "extensionLanguageHelp": {
-    "message": "ブラウザの言語に従う"
+    "message": "閲覧器の言語に従う"
   },
   "supportHintText": {
-    "message": "バックアップ完了！気に入ったら、コーヒーを奢ってください！"
+    "message": "保存完了！気に入ったら、コーヒーを奢ってください！"
   },
   "supportHintImportText": {
-    "message": "インポート完了！気に入ったら、コーヒーを奢ってください！"
+    "message": "読み込み完了！気に入ったら、コーヒーを奢ってください！"
+  },
+  "proSectionTitle": {
+    "message": "高度な通知"
+  },
+  "proLockedNote": {
+    "message": "一度の支援で、より正確な通知を解放できます。"
+  },
+  "proLicenseKeyPlaceholder": {
+    "message": "認証鍵を貼り付け"
+  },
+  "proActivate": {
+    "message": "有効化"
+  },
+  "proBuy": {
+    "message": "Pro を入手"
+  },
+  "proUnlockedStatus": {
+    "message": "Pro が有効になりました。ご支援ありがとうございます！"
+  },
+  "proDeactivate": {
+    "message": "無効化"
+  },
+  "proKeywords": {
+    "message": "単語／分類絞り込み"
+  },
+  "proKeywordsHelp": {
+    "message": "カンマ区切り。題名や分類が一致したときだけ通知します。"
+  },
+  "proQuietHours": {
+    "message": "通知しない時間帯"
+  },
+  "proQuietStart": {
+    "message": "開始"
+  },
+  "proQuietEnd": {
+    "message": "終了"
+  },
+  "proViewerThreshold": {
+    "message": "視聴者数のしきい値"
+  },
+  "proViewerThresholdHelp": {
+    "message": "視聴者数がこの値以上のときだけ通知します。0 はオフ。"
+  },
+  "proVodNotify": {
+    "message": "新しい VOD の通知"
+  },
+  "proVodNotifyHelp": {
+    "message": "登録中の配信者が新しい VOD を投稿したら通知します。"
+  },
+  "proInvalidKey": {
+    "message": "認証鍵が無効です。確認して再度お試しください。"
+  },
+  "proDisabledKey": {
+    "message": "この認証鍵は無効化されています（返金の可能性があります）。"
+  },
+  "proLimitReached": {
+    "message": "この認証鍵は他のデバイスで有効化されています。先にそちらで無効化してください。そのデバイスから拡張機能を削除済みの場合は、販売者に再設定を依頼してください。"
+  },
+  "proNetworkError": {
+    "message": "接続に失敗しました。しばらくしてから再度お試しください。"
+  },
+  "proNotConfigured": {
+    "message": "認証認証はまだ設定されていません。"
+  },
+  "vodNewNotification": {
+    "message": "$1 が新しい VOD を投稿しました",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "nextStreamAt": {
+    "message": "次回配信：$1",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "proKeywordsDesc": {
+    "message": "題名または分類に単語が含まれる場合のみ通知"
+  },
+  "proKeywordPlaceholder": {
+    "message": "単語を入力して Enter"
+  },
+  "proThresholdDesc": {
+    "message": "この人数以上で通知。後から超えた場合も通知します。"
+  },
+  "proThresholdHint": {
+    "message": "現在 $1 配信者が配信中、うち $2 件がしきい値未満"
+  },
+  "proQuietDesc": {
+    "message": "この時間帯は通知せず、終了後に配信中なら通知します。"
+  },
+  "proQuietPresetNight": {
+    "message": "深夜 23–08"
+  },
+  "proQuietPresetWork": {
+    "message": "仕事 09–18"
+  },
+  "proQuietPresetCustom": {
+    "message": "自由設定"
+  },
+  "proExceptions": {
+    "message": "配信者別例外"
+  },
+  "proAlwaysNotify": {
+    "message": "常に通知"
+  },
+  "proNeverNotify": {
+    "message": "通知しない"
+  },
+  "proExceptionPlaceholder": {
+    "message": "配信者名を入力して追加"
+  },
+  "proExceptionsHelp": {
+    "message": "「常に通知」は絞り込みを無視し、「通知しない」は一切通知しません。"
+  },
+  "proPreview": {
+    "message": "生配信表示確認"
+  },
+  "proPreviewEmpty": {
+    "message": "現在配信中の配信者はありません"
+  },
+  "proPreviewNotify": {
+    "message": "通知します"
+  },
+  "proPreviewAlways": {
+    "message": "常に通知"
+  },
+  "proPreviewThreshold": {
+    "message": "しきい値未満"
+  },
+  "proPreviewKeywords": {
+    "message": "単語不一致"
+  },
+  "proPreviewQuiet": {
+    "message": "おやすみ時間中"
+  },
+  "proPreviewNever": {
+    "message": "通知しない"
+  },
+  "proPreviewMore": {
+    "message": "他 $1 件"
+  },
+  "proViewersUnit": {
+    "message": "人"
+  },
+  "proLog": {
+    "message": "最近の通知履歴"
+  },
+  "proLogClear": {
+    "message": "履歴を消去"
+  },
+  "proLogEmpty": {
+    "message": "まだ記録がありません"
+  },
+  "proLogLive": {
+    "message": "配信開始"
+  },
+  "proLogVod": {
+    "message": "新着 VOD"
+  },
+  "proLogNotified": {
+    "message": "通知済み"
+  },
+  "proLogThreshold": {
+    "message": "しきい値未満"
+  },
+  "proLogKeywords": {
+    "message": "単語不一致"
+  },
+  "proLogQuiet": {
+    "message": "おやすみ時間"
+  },
+  "proLogNever": {
+    "message": "通知しない"
+  },
+  "proPageSubtitle": {
+    "message": "届く配信通知を細かく制御。"
+  },
+  "proLicenseTitle": {
+    "message": "認証"
+  },
+  "proSaved": {
+    "message": "保存しました"
+  },
+  "proOpenSettingsPage": {
+    "message": "高度な通知の設定を開く"
+  },
+  "proSummaryFeatures": {
+    "message": "$1 件の絞り込み有効"
+  },
+  "proSummaryExceptions": {
+    "message": "例外 $1 配信者"
+  },
+  "proSummaryNone": {
+    "message": "有効な絞り込みなし"
+  },
+  "proInsights": {
+    "message": "記録の洞察"
+  },
+  "proInsightsRecordDesc": {
+    "message": "視聴者数、配信時間、あなたの視聴時間をこの端末内だけに記録します。"
+  },
+  "proInsightsWeekly": {
+    "message": "視聴統計"
+  },
+  "proInsightsTrend": {
+    "message": "視聴者数の推移（7日間）"
+  },
+  "proInsights7dAgo": {
+    "message": "7日前"
+  },
+  "proInsightsNow": {
+    "message": "現在"
+  },
+  "proInsightsPeak": {
+    "message": "最大視聴者数"
+  },
+  "proInsightsAvg": {
+    "message": "平均視聴者数"
+  },
+  "proInsightsTypical": {
+    "message": "通常の開始時間"
+  },
+  "proInsightsAvgSession": {
+    "message": "平均配信時間"
+  },
+  "proInsightsSessionsWeek": {
+    "message": "今週の配信回数"
+  },
+  "proInsightsAudioTime": {
+    "message": "裏側再生"
+  },
+  "proInsightsOpens": {
+    "message": "開いた回数"
+  },
+  "proInsightsOpensUnit": {
+    "message": "回"
+  },
+  "proInsightsEmpty": {
+    "message": "記録がまだ足りません。数日後に表示されます。"
+  },
+  "proPatternEstimate": {
+    "message": "通常 $1 ごろ配信開始"
+  },
+  "proMinutesUnit": {
+    "message": "分"
+  },
+  "proHoursUnit": {
+    "message": "時間"
+  },
+  "proInsightsLockedNote": {
+    "message": "Pro を解除すると視聴者数の推移と今週の統計が見られます。"
+  },
+  "proGoToSettings": {
+    "message": "設定へ"
+  },
+  "proInsightsTab": {
+    "message": "統計"
+  },
+  "proInsightsUnlockCta": {
+    "message": "Pro を購入するか、認証鍵を入力すると解除できます。"
+  },
+  "proEnterKey": {
+    "message": "鍵を入力"
+  },
+  "proInsightsRecordOff": {
+    "message": "記録はオフです。オンにすると記録の収集が始まります。"
+  },
+  "proHourShort": {
+    "message": "時間"
+  },
+  "proMinuteShort": {
+    "message": "分"
+  },
+  "proInsightsPickChannel": {
+    "message": "配信者を選択"
+  },
+  "proInsightsWatchTotal": {
+    "message": "今週の視聴"
+  },
+  "proInsightsWatchChannels": {
+    "message": "視聴配信者"
+  },
+  "proInsightsWatchEmpty": {
+    "message": "視聴記録はまだありません。Twitchで配信を見るか裏側再生すると記録が始まります。"
+  },
+  "proInsightsWatchingNow": {
+    "message": "視聴中"
+  },
+  "proExcludeKeywords": {
+    "message": "除外単語"
+  },
+  "proExcludeDesc": {
+    "message": "題名や分類に除外単語が含まれる場合は通知しません。"
+  },
+  "proCooldown": {
+    "message": "再開間隔"
+  },
+  "proCooldownDesc": {
+    "message": "間隔内に再開した場合は再通知しません。"
+  },
+  "proQuietDays": {
+    "message": "適用曜日"
+  },
+  "proDay0": {
+    "message": "日"
+  },
+  "proDay1": {
+    "message": "月"
+  },
+  "proDay2": {
+    "message": "火"
+  },
+  "proDay3": {
+    "message": "水"
+  },
+  "proDay4": {
+    "message": "木"
+  },
+  "proDay5": {
+    "message": "金"
+  },
+  "proDay6": {
+    "message": "土"
+  },
+  "proNotifyMode": {
+    "message": "通知方式"
+  },
+  "proNotifyModeAll": {
+    "message": "全配信者"
+  },
+  "proNotifyModeWhitelist": {
+    "message": "許可一覧のみ"
+  },
+  "proNotifyModeHelp": {
+    "message": "許可一覧方式では「常に通知」一覧内の配信者のみ通知します。"
+  },
+  "proVodKeywordFilter": {
+    "message": "VOD単語の絞り込み"
+  },
+  "proVodKeywordFilterDesc": {
+    "message": "新しいVODの題名にも単語と除外絞り込みを適用します。"
+  },
+  "proPreviewExcluded": {
+    "message": "除外単語"
+  },
+  "proPreviewWhitelist": {
+    "message": "一覧外"
+  },
+  "proPreviewCooldown": {
+    "message": "間隔中"
+  },
+  "proLogExcluded": {
+    "message": "除外単語"
+  },
+  "proLogWhitelist": {
+    "message": "一覧外"
+  },
+  "proLogCooldown": {
+    "message": "再開間隔"
+  },
+  "proSaveFailed": {
+    "message": "保存に失敗しました。拡張機能を再読み込みして再度お試しください。"
+  },
+  "proInsightsShowMore": {
+    "message": "もっと見る"
+  },
+  "proInsightsShowLess": {
+    "message": "閉じる"
+  },
+  "proInsightsDayTooltip": {
+    "message": "$1 · 最高 $2 · 平均 $3 · 配信 $4 時間"
+  },
+  "proInsightsNoDataDay": {
+    "message": "記録なし"
+  },
+  "proScheduleTitle": {
+    "message": "配信予定"
+  },
+  "proScheduleToday": {
+    "message": "今日"
+  },
+  "proScheduleTomorrow": {
+    "message": "明日"
+  },
+  "proScheduleLive": {
+    "message": "配信中"
+  },
+  "proScheduleReliability": {
+    "message": "定時率 $1%"
+  },
+  "proScheduleShowUnreliable": {
+    "message": "未確認の予定を表示 ($1)"
+  },
+  "proScheduleHideUnreliable": {
+    "message": "未確認の予定を隠す"
+  },
+  "proScheduleEmpty": {
+    "message": "登録中の配信者に公式予定が設定されていません。設定されると自動で表示されます。"
+  },
+  "proScheduleRefresh": {
+    "message": "更新"
+  },
+  "proScheduleUpcoming": {
+    "message": "今後の配信"
+  },
+  "proScheduleTab": {
+    "message": "予定"
+  },
+  "proScheduleOfficialTab": {
+    "message": "配信者予定"
+  },
+  "proScheduleTypicalTab": {
+    "message": "通常の開始"
+  },
+  "proScheduleTypicalNote": {
+    "message": "過去のVOD開始時刻の平均から推測しています。参考用です。"
+  },
+  "proScheduleTypicalEmpty": {
+    "message": "通常の開始時刻を推測できるVOD記録がまだありません。"
+  },
+  "proScheduleTypicalMeta": {
+    "message": "平均時間 $1 · 今週 $2 回配信"
+  },
+  "proOverviewTab": {
+    "message": "概要"
+  },
+  "proUnlockTitle": {
+    "message": "高度な機能"
+  },
+  "proScheduleActualStart": {
+    "message": "$1 開始"
+  },
+  "proScheduleElapsedMin": {
+    "message": "開始から $1 分"
+  },
+  "proScheduleElapsedHour": {
+    "message": "開始から $1 時間 $2 分"
+  },
+  "proScheduleElapsedSec": {
+    "message": "$1 秒"
+  },
+  "proScheduleElapsedMinSec": {
+    "message": "$1 分 $2 秒"
+  },
+  "proScheduleElapsedHourSec": {
+    "message": "$1 時間 $2 分 $3 秒"
+  },
+  "proScheduleOfficialNote": {
+    "message": "配信者が設定した予定で、推測ではなく、実際は配信者次第です。"
+  },
+  "proInsightsDelete": {
+    "message": "記録を削除"
+  },
+  "proInsightsDeleteTitle": {
+    "message": "統計記録を削除しますか？"
+  },
+  "proInsightsDeleteDesc": {
+    "message": "視聴者数、生配信、視聴の記録がすべて削除され、元に戻せません。"
+  },
+  "proInsightsDeleteConfirm": {
+    "message": "削除"
   }
 }

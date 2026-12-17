@@ -4,7 +4,7 @@
     "description": "Extension name"
   },
   "extensionDescription": {
-    "message": "Notify when selected Twitch streamers go live, show live info in the popup. Includes chat translation and multi-language support.",
+    "message": "Notify when Twitch/Kick streamers go live, show live info in the popup. Includes chat translation and multi-language support.",
     "description": "Extension description"
   },
   "extensionTitle": {
@@ -1045,5 +1045,471 @@
   },
   "supportHintImportText": {
     "message": "Import done! If you like this tool, feel free to buy me a coffee!"
+  },
+  "proSectionTitle": {
+    "message": "Advanced notifications"
+  },
+  "proLockedNote": {
+    "message": "Sponsor once to unlock precise notifications."
+  },
+  "proLicenseKeyPlaceholder": {
+    "message": "Paste your license key"
+  },
+  "proActivate": {
+    "message": "Activate"
+  },
+  "proBuy": {
+    "message": "Get Pro"
+  },
+  "proUnlockedStatus": {
+    "message": "Pro unlocked. Thank you for sponsoring!"
+  },
+  "proDeactivate": {
+    "message": "Deactivate"
+  },
+  "proKeywords": {
+    "message": "Keyword / category filter"
+  },
+  "proKeywordsHelp": {
+    "message": "Comma-separated. Notify only when the title or category matches."
+  },
+  "proQuietHours": {
+    "message": "Quiet hours"
+  },
+  "proQuietStart": {
+    "message": "From"
+  },
+  "proQuietEnd": {
+    "message": "To"
+  },
+  "proViewerThreshold": {
+    "message": "Viewer threshold"
+  },
+  "proViewerThresholdHelp": {
+    "message": "Notify only at or above this viewer count. 0 = off."
+  },
+  "proVodNotify": {
+    "message": "New VOD notifications"
+  },
+  "proVodNotifyHelp": {
+    "message": "Notify when a tracked channel posts a new VOD."
+  },
+  "proInvalidKey": {
+    "message": "Invalid license key. Please check and try again."
+  },
+  "proDisabledKey": {
+    "message": "This license key has been disabled (possibly refunded)."
+  },
+  "proLimitReached": {
+    "message": "This license key is already activated on another device. Deactivate it there first; if the extension was removed from that device, contact the seller to reset the key."
+  },
+  "proNetworkError": {
+    "message": "Connection failed. Please try again later."
+  },
+  "proNotConfigured": {
+    "message": "License verification is not set up yet."
+  },
+  "vodNewNotification": {
+    "message": "$1 posted a new VOD",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "nextStreamAt": {
+    "message": "Next stream: $1",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "proKeywordsDesc": {
+    "message": "Notify only when the title or category contains a keyword."
+  },
+  "proKeywordPlaceholder": {
+    "message": "Type a keyword, press Enter"
+  },
+  "proThresholdDesc": {
+    "message": "Notify at or above this count; crossing later still notifies."
+  },
+  "proThresholdHint": {
+    "message": "$1 live now, $2 below the threshold"
+  },
+  "proQuietDesc": {
+    "message": "No notifications during this window; live streams notify after it ends."
+  },
+  "proQuietPresetNight": {
+    "message": "Night 23–08"
+  },
+  "proQuietPresetWork": {
+    "message": "Work 09–18"
+  },
+  "proQuietPresetCustom": {
+    "message": "Custom"
+  },
+  "proExceptions": {
+    "message": "Per-channel exceptions"
+  },
+  "proAlwaysNotify": {
+    "message": "Always notify"
+  },
+  "proNeverNotify": {
+    "message": "Never notify"
+  },
+  "proExceptionPlaceholder": {
+    "message": "Type a channel name to add"
+  },
+  "proExceptionsHelp": {
+    "message": "Always-notify channels bypass filters; never-notify channels get no notifications."
+  },
+  "proPreview": {
+    "message": "Live preview"
+  },
+  "proPreviewEmpty": {
+    "message": "No channels are live right now"
+  },
+  "proPreviewNotify": {
+    "message": "Will notify"
+  },
+  "proPreviewAlways": {
+    "message": "Always notify"
+  },
+  "proPreviewThreshold": {
+    "message": "Below threshold"
+  },
+  "proPreviewKeywords": {
+    "message": "Keyword mismatch"
+  },
+  "proPreviewQuiet": {
+    "message": "Quiet hours"
+  },
+  "proPreviewNever": {
+    "message": "Never notify"
+  },
+  "proPreviewMore": {
+    "message": "$1 more"
+  },
+  "proViewersUnit": {
+    "message": "viewers"
+  },
+  "proLog": {
+    "message": "Recent notification log"
+  },
+  "proLogClear": {
+    "message": "Clear log"
+  },
+  "proLogEmpty": {
+    "message": "No entries yet"
+  },
+  "proLogLive": {
+    "message": "went live"
+  },
+  "proLogVod": {
+    "message": "new VOD"
+  },
+  "proLogNotified": {
+    "message": "Notified"
+  },
+  "proLogThreshold": {
+    "message": "Below threshold"
+  },
+  "proLogKeywords": {
+    "message": "Keyword mismatch"
+  },
+  "proLogQuiet": {
+    "message": "Quiet hours"
+  },
+  "proLogNever": {
+    "message": "Never notify"
+  },
+  "proPageSubtitle": {
+    "message": "Precise control over which live notifications reach you."
+  },
+  "proLicenseTitle": {
+    "message": "License"
+  },
+  "proSaved": {
+    "message": "Saved"
+  },
+  "proOpenSettingsPage": {
+    "message": "Open advanced notification settings"
+  },
+  "proSummaryFeatures": {
+    "message": "$1 filters on"
+  },
+  "proSummaryExceptions": {
+    "message": "$1 exception channels"
+  },
+  "proSummaryNone": {
+    "message": "No filters on yet"
+  },
+  "proInsights": {
+    "message": "Data insights"
+  },
+  "proInsightsRecordDesc": {
+    "message": "Records viewer counts, stream times, and your watch time locally on this device only."
+  },
+  "proInsightsWeekly": {
+    "message": "Watch stats"
+  },
+  "proInsightsTrend": {
+    "message": "Viewer trend (7 days)"
+  },
+  "proInsights7dAgo": {
+    "message": "7 days ago"
+  },
+  "proInsightsNow": {
+    "message": "Now"
+  },
+  "proInsightsPeak": {
+    "message": "Peak viewers"
+  },
+  "proInsightsAvg": {
+    "message": "Avg viewers"
+  },
+  "proInsightsTypical": {
+    "message": "Usually starts"
+  },
+  "proInsightsAvgSession": {
+    "message": "Avg length"
+  },
+  "proInsightsSessionsWeek": {
+    "message": "Streams this week"
+  },
+  "proInsightsAudioTime": {
+    "message": "Background audio"
+  },
+  "proInsightsOpens": {
+    "message": "Opens"
+  },
+  "proInsightsOpensUnit": {
+    "message": "opens"
+  },
+  "proInsightsEmpty": {
+    "message": "Not enough data yet. Check back after a few days."
+  },
+  "proPatternEstimate": {
+    "message": "Usually live around $1"
+  },
+  "proMinutesUnit": {
+    "message": "min"
+  },
+  "proHoursUnit": {
+    "message": "h"
+  },
+  "proInsightsLockedNote": {
+    "message": "Unlock Pro to see viewer trends and weekly stats."
+  },
+  "proGoToSettings": {
+    "message": "Go to Settings"
+  },
+  "proInsightsTab": {
+    "message": "Stats"
+  },
+  "proInsightsUnlockCta": {
+    "message": "Buy Pro or enter a license key to unlock."
+  },
+  "proEnterKey": {
+    "message": "Enter key"
+  },
+  "proInsightsRecordOff": {
+    "message": "Recording is off. Turn it on to start collecting data."
+  },
+  "proHourShort": {
+    "message": "h"
+  },
+  "proMinuteShort": {
+    "message": "m"
+  },
+  "proInsightsPickChannel": {
+    "message": "Choose channel"
+  },
+  "proInsightsWatchTotal": {
+    "message": "Watched this week"
+  },
+  "proInsightsWatchChannels": {
+    "message": "Channels watched"
+  },
+  "proInsightsWatchEmpty": {
+    "message": "No watch time yet. Watch a stream on Twitch or use background playback to start tracking."
+  },
+  "proInsightsWatchingNow": {
+    "message": "Watching now"
+  },
+  "proExcludeKeywords": {
+    "message": "Exclude keywords"
+  },
+  "proExcludeDesc": {
+    "message": "Skip notifications when the title or category contains an excluded keyword."
+  },
+  "proCooldown": {
+    "message": "Restart cooldown"
+  },
+  "proCooldownDesc": {
+    "message": "If a channel restarts within the cooldown, do not notify again."
+  },
+  "proQuietDays": {
+    "message": "Days"
+  },
+  "proDay0": {
+    "message": "Su"
+  },
+  "proDay1": {
+    "message": "Mo"
+  },
+  "proDay2": {
+    "message": "Tu"
+  },
+  "proDay3": {
+    "message": "We"
+  },
+  "proDay4": {
+    "message": "Th"
+  },
+  "proDay5": {
+    "message": "Fr"
+  },
+  "proDay6": {
+    "message": "Sa"
+  },
+  "proNotifyMode": {
+    "message": "Notification mode"
+  },
+  "proNotifyModeAll": {
+    "message": "All channels"
+  },
+  "proNotifyModeWhitelist": {
+    "message": "Whitelist only"
+  },
+  "proNotifyModeHelp": {
+    "message": "In whitelist mode, only channels in the always-notify list get notifications."
+  },
+  "proVodKeywordFilter": {
+    "message": "VOD keyword filter"
+  },
+  "proVodKeywordFilterDesc": {
+    "message": "Apply the keyword and exclude filters to new VOD titles too."
+  },
+  "proPreviewExcluded": {
+    "message": "Excluded keyword"
+  },
+  "proPreviewWhitelist": {
+    "message": "Not in whitelist"
+  },
+  "proPreviewCooldown": {
+    "message": "Cooldown"
+  },
+  "proLogExcluded": {
+    "message": "Excluded keyword"
+  },
+  "proLogWhitelist": {
+    "message": "Not in whitelist"
+  },
+  "proLogCooldown": {
+    "message": "Restart cooldown"
+  },
+  "proSaveFailed": {
+    "message": "Save failed. Reload the extension and try again."
+  },
+  "proInsightsShowMore": {
+    "message": "Show more"
+  },
+  "proInsightsShowLess": {
+    "message": "Show less"
+  },
+  "proInsightsDayTooltip": {
+    "message": "$1 · Peak $2 · Avg $3 · $4h live"
+  },
+  "proInsightsNoDataDay": {
+    "message": "No data"
+  },
+  "proScheduleTitle": {
+    "message": "Stream schedule"
+  },
+  "proScheduleToday": {
+    "message": "Today"
+  },
+  "proScheduleTomorrow": {
+    "message": "Tomorrow"
+  },
+  "proScheduleLive": {
+    "message": "Live"
+  },
+  "proScheduleReliability": {
+    "message": "On-time $1%"
+  },
+  "proScheduleShowUnreliable": {
+    "message": "Show unverified schedules ($1)"
+  },
+  "proScheduleHideUnreliable": {
+    "message": "Hide unverified schedules"
+  },
+  "proScheduleEmpty": {
+    "message": "None of your followed channels have an official schedule set. Schedules appear here automatically once streamers set them."
+  },
+  "proScheduleRefresh": {
+    "message": "Refresh"
+  },
+  "proScheduleUpcoming": {
+    "message": "Upcoming streams"
+  },
+  "proScheduleTab": {
+    "message": "Schedule"
+  },
+  "proScheduleOfficialTab": {
+    "message": "Streamer schedule"
+  },
+  "proScheduleTypicalTab": {
+    "message": "Typical start"
+  },
+  "proScheduleTypicalNote": {
+    "message": "Estimated by averaging past VOD start times. For reference only."
+  },
+  "proScheduleTypicalEmpty": {
+    "message": "Not enough VOD data to estimate typical start times yet."
+  },
+  "proScheduleTypicalMeta": {
+    "message": "Avg length $1 · $2 streams this week"
+  },
+  "proOverviewTab": {
+    "message": "Overview"
+  },
+  "proUnlockTitle": {
+    "message": "Advanced features"
+  },
+  "proScheduleActualStart": {
+    "message": "Started $1"
+  },
+  "proScheduleElapsedMin": {
+    "message": "Live for $1 min"
+  },
+  "proScheduleElapsedHour": {
+    "message": "Live for $1h $2m"
+  },
+  "proScheduleElapsedSec": {
+    "message": "$1s"
+  },
+  "proScheduleElapsedMinSec": {
+    "message": "$1m $2s"
+  },
+  "proScheduleElapsedHourSec": {
+    "message": "$1h $2m $3s"
+  },
+  "proScheduleOfficialNote": {
+    "message": "Set by the streamers, not a guess, actual times are up to them."
+  },
+  "proInsightsDelete": {
+    "message": "Delete records"
+  },
+  "proInsightsDeleteTitle": {
+    "message": "Delete stats records?"
+  },
+  "proInsightsDeleteDesc": {
+    "message": "Viewer, stream and watch records will all be deleted. This cannot be undone."
+  },
+  "proInsightsDeleteConfirm": {
+    "message": "Delete"
   }
 }

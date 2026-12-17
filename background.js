@@ -37,8 +37,1189 @@ const STORAGE = {
   authAutoBlockedUntil: 'tsn_auth_auto_blocked_until',
   authBlockReason: 'tsn_auth_block_reason',
   audioPlayback: 'tsn_audio_playback',
-  audioVolume: 'tsn_audio_volume'
+  audioVolume: 'tsn_audio_volume',
+  proLicense: 'tsn_pro_license',
+  proVodSeen: 'tsn_pro_vod_seen',
+  proVodLastCheck: 'tsn_pro_vod_last_check',
+  proVodNotifUrls: 'tsn_pro_vod_notif_urls',
+  scheduleCache: 'tsn_schedule_cache',
+  scheduleSegments: 'tsn_schedule_segments',
+  userIdCache: 'tsn_user_id_cache',
+  userInfoCache: 'tsn_user_info_cache',
+  rateLimitedUntil: 'tsn_rate_limited_until',
+  proDecisionLog: 'tsn_pro_decision_log',
+  proDeferState: 'tsn_pro_defer_state',
+  viewerHistory: 'tsn_viewer_history',
+  streamSessions: 'tsn_stream_sessions',
+  vodSessions: 'tsn_vod_sessions',
+  watchStats: 'tsn_watch_stats',
+  audioTick: 'tsn_audio_tick'
 };
+
+let rateLimitedUntilCache = 0;
+async function noteRateLimit(response) {
+  let until = Date.now() + 60000;
+  const reset = Number(response?.headers?.get?.('Ratelimit-Reset'));
+  if (Number.isFinite(reset) && reset > 0) {
+    until = Math.min(reset * 1000, Date.now() + 120000);
+  } else {
+    const retryAfter = Number(response?.headers?.get?.('Retry-After'));
+    if (Number.isFinite(retryAfter) && retryAfter > 0) {
+      until = Date.now() + Math.min(retryAfter * 1000, 120000);
+    }
+  }
+  until = Math.max(until, Date.now() + 5000);
+  rateLimitedUntilCache = until;
+  await chrome.storage.local.set({ [STORAGE.rateLimitedUntil]: until });
+  console.warn(`[Twitch API] rate limited, pausing Twitch requests until ${new Date(until).toLocaleTimeString()}`);
+}
+
+async function isRateLimited() {
+  if (Date.now() < rateLimitedUntilCache) return true;
+  const obj = await chrome.storage.local.get([STORAGE.rateLimitedUntil]);
+  rateLimitedUntilCache = Number(obj[STORAGE.rateLimitedUntil] || 0);
+  return Date.now() < rateLimitedUntilCache;
+}
+
+const PAYHIP_PRODUCT_SECRET = 'prod_sk_NljLZ_63110e3c9cf1b80cd665887365837ac7908792c9';
+const PAYHIP_CHECKOUT_URL = 'https://payhip.com/b/NljLZ';
+const PRO_MAX_USES = 1;
+const PRO_REVALIDATE_MS = 24 * 60 * 60 * 1000;
+const PRO_REVALIDATE_POPUP_MS = 60 * 60 * 1000;
+const PRO_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
+const PRO_VOD_CHECK_MS = 30 * 60 * 1000;
+const SCHEDULE_CACHE_MS = 60 * 60 * 1000;
+
+async function payhipVerifyLicense(licenseKey) {
+  if (!PAYHIP_PRODUCT_SECRET) return { state: 'not_configured' };
+  try {
+    const res = await fetchWithTimeout(
+      `https://payhip.com/api/v2/license/verify?license_key=${encodeURIComponent(licenseKey)}`,
+      { headers: { 'product-secret-key': PAYHIP_PRODUCT_SECRET } }
+    );
+    const text = await res.text();
+    if (!text) return { state: 'invalid' };
+    let json = null;
+    try { json = JSON.parse(text); } catch (_) { return { state: 'invalid' }; }
+    const data = json?.data;
+    if (!data || Array.isArray(data) || typeof data.enabled !== 'boolean') return { state: 'invalid' };
+    return { state: data.enabled ? 'valid' : 'disabled', data };
+  } catch (_) {
+    return { state: 'network' };
+  }
+}
+
+async function payhipAdjustUsage(licenseKey, delta) {
+  if (!PAYHIP_PRODUCT_SECRET) return false;
+  try {
+    const path = delta > 0 ? 'usage' : 'decrease';
+    const res = await fetchWithTimeout(`https://payhip.com/api/v2/license/${path}`, {
+      method: 'PUT',
+      headers: {
+        'product-secret-key': PAYHIP_PRODUCT_SECRET,
+        'Content-Type': 'application/x-www-form-urlencoded'
+      },
+      body: new URLSearchParams({ license_key: licenseKey }).toString()
+    });
+    return res.ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function getProLicense() {
+  try {
+    const synced = await chrome.storage.sync.get([STORAGE.proLicense]);
+    if (synced[STORAGE.proLicense]) return synced[STORAGE.proLicense];
+  } catch (_) {}
+  const obj = await chrome.storage.local.get([STORAGE.proLicense]);
+  const license = obj[STORAGE.proLicense] || null;
+  if (license) await saveProLicense(license);
+  return license;
+}
+
+async function saveProLicense(license) {
+  try {
+    await chrome.storage.sync.set({ [STORAGE.proLicense]: license });
+    await chrome.storage.local.remove([STORAGE.proLicense]);
+    return;
+  } catch (_) {}
+  await chrome.storage.local.set({ [STORAGE.proLicense]: license });
+}
+
+async function clearProLicense() {
+  try { await chrome.storage.sync.remove([STORAGE.proLicense]); } catch (_) {}
+  await chrome.storage.local.remove([STORAGE.proLicense]);
+}
+
+async function getDeviceId() {
+  const obj = await chrome.storage.local.get(['tsn_device_id']);
+  if (obj.tsn_device_id) return obj.tsn_device_id;
+  const id = (crypto?.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  await chrome.storage.local.set({ tsn_device_id: id });
+  return id;
+}
+
+async function getAccountHash() {
+  try {
+    if (!chrome.identity?.getProfileUserInfo) return '';
+    const info = await chrome.identity.getProfileUserInfo({ accountStatus: 'ANY' });
+    const id = String(info?.id || '');
+    if (!id) return '';
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(id));
+    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch (_) {
+    return '';
+  }
+}
+
+function isProUnlocked(license) {
+  if (!license?.key) return false;
+  if (license.enabled === false) return false;
+  const last = Number(license.lastValidatedAt || 0);
+  return Date.now() - last < PRO_GRACE_MS;
+}
+
+async function getProStatus() {
+  let license = await getProLicense();
+  if (license?.key && Date.now() - Number(license.lastValidatedAt || 0) >= PRO_REVALIDATE_POPUP_MS) {
+    try {
+      await maybeRevalidateProLicense(true);
+      license = await getProLicense();
+    } catch (_) {}
+  }
+  return {
+    unlocked: isProUnlocked(license),
+    configured: !!PAYHIP_PRODUCT_SECRET,
+    checkoutUrl: PAYHIP_CHECKOUT_URL || '',
+    hasKey: !!license?.key
+  };
+}
+
+async function activateProLicense(rawKey) {
+  const key = String(rawKey || '').trim();
+  if (!key) return { ok: false, error: 'empty' };
+  const existing = await getProLicense();
+  const result = await payhipVerifyLicense(key);
+  if (result.state === 'not_configured') return { ok: false, error: 'not_configured' };
+  if (result.state === 'network') return { ok: false, error: 'network' };
+  if (result.state === 'invalid') return { ok: false, error: 'invalid' };
+  if (result.state === 'disabled') return { ok: false, error: 'disabled' };
+
+  const uses = Number(result.data?.uses || 0);
+  const deviceId = await getDeviceId();
+  const accountHash = await getAccountHash();
+  if (existing?.key === key && existing?.accountHash && accountHash && existing.accountHash !== accountHash) {
+    return { ok: false, error: 'limit' };
+  }
+  const alreadyCounted = existing?.key === key && existing?.counted === true;
+  if (!alreadyCounted) {
+    if (uses >= PRO_MAX_USES) return { ok: false, error: 'limit' };
+    await payhipAdjustUsage(key, +1);
+  }
+  await saveProLicense({
+    key,
+    enabled: true,
+    counted: true,
+    deviceId,
+    accountHash: accountHash || existing?.accountHash || '',
+    activatedAt: existing?.key === key ? (existing.activatedAt || Date.now()) : Date.now(),
+    lastValidatedAt: Date.now()
+  });
+  await pruneProOnlineIndex();
+  return { ok: true };
+}
+
+async function deactivateProLicense() {
+  const license = await getProLicense();
+  if (license?.key && license.counted) {
+    for (let i = 0; i < 10; i++) {
+      const ok = await payhipAdjustUsage(license.key, -1);
+      if (!ok) break;
+      const check = await payhipVerifyLicense(license.key);
+      if (check.state !== 'valid' || Number(check.data?.uses || 0) <= 0) break;
+    }
+  }
+  await clearProLicense();
+  return { ok: true };
+}
+
+// Pro 設定或解鎖狀態改變時，讓已在播但尚未正確處理的實況重新進入判斷：
+// 被新設定擋下的、或這場還沒通知過的，從已通知索引移除，下一輪 poll 重新評估。
+async function pruneProOnlineIndex() {
+  try {
+    const license = await getProLicense();
+    if (!isProUnlocked(license)) return;
+    const obj = await tracker.read([STORAGE.settings, STORAGE.onlineIndex, STORAGE.lastNotifiedAt, STORAGE.cachedStreams]);
+    const settings = obj[STORAGE.settings] || {};
+    const index = obj[STORAGE.onlineIndex] || {};
+    const lastTimes = obj[STORAGE.lastNotifiedAt] || {};
+    const cached = Array.isArray(obj[STORAGE.cachedStreams]) ? obj[STORAGE.cachedStreams] : [];
+    let changed = false;
+    for (const item of cached) {
+      if (!item?.channel) continue;
+      const login = String(item.username || '').toLowerCase();
+      if (!login) continue;
+      const id = item.platform === 'kick' ? `kick:${login}` : login;
+      if (!index[id]) continue;
+      const startedAt = item.created_at ? new Date(item.created_at).getTime() : 0;
+      const notifiedThisSession = startedAt > 0 && Number(lastTimes[id] || 0) >= startedAt;
+      const { decision } = proDecisionFor(item, settings, id, Number(lastTimes[id] || 0));
+      if (decision === 'defer' || (decision === 'allow' && !notifiedThisSession)) {
+        delete index[id];
+        changed = true;
+      }
+    }
+    if (changed) await tracker.write({ [STORAGE.onlineIndex]: index });
+  } catch (e) {
+    console.warn('pruneProOnlineIndex failed:', e?.message || e);
+  }
+}
+
+// ---- 數據洞察：觀眾數歷史、開播場次、觀看統計（僅存本機） ----
+const INSIGHTS_HISTORY_MS = 7 * 24 * 60 * 60 * 1000;
+const INSIGHTS_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+
+function insightsWeekKey(date = new Date()) {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const week = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+}
+
+async function recordInsights(liveMap, { twitchOk = true, kickOk = true } = {}) {
+  try {
+    const settingsObj = await tracker.read([STORAGE.settings]);
+    const settings = settingsObj[STORAGE.settings] || {};
+    if (settings.proInsightsRecord === false) return;
+
+    const now = Date.now();
+    const hourKey = String(Math.floor(now / 3600000));
+    const obj = await tracker.read([STORAGE.viewerHistory, STORAGE.streamSessions, STORAGE.watchStats, STORAGE.audioTick, STORAGE.onlineIndex, STORAGE.audioPlayback]);
+    const history = obj[STORAGE.viewerHistory] || {};
+    const sessions = obj[STORAGE.streamSessions] || {};
+    const watchStats = obj[STORAGE.watchStats] || {};
+    const previous = obj[STORAGE.onlineIndex] || {};
+
+    const liveIds = Object.keys(liveMap || {}).filter((id) => liveMap[id]?.channel);
+    const liveSet = new Set(liveIds);
+
+    for (const id of liveIds) {
+      const s = liveMap[id];
+      const viewers = Number(s.viewers || 0);
+      if (!history[id]) history[id] = {};
+      history[id][hourKey] = Math.max(Number(history[id][hourKey] || 0), viewers);
+
+      if (!previous[id]) {
+        if (!sessions[id]) sessions[id] = [];
+        const open = sessions[id].find((x) => x && !x.end);
+        if (!open) {
+          const start = s.created_at ? new Date(s.created_at).getTime() : now;
+          sessions[id].push({ start: Number.isFinite(start) ? start : now, end: null });
+        }
+      }
+    }
+
+    Object.keys(sessions).forEach((id) => {
+      const isKick = id.startsWith('kick:');
+      if ((isKick && !kickOk) || (!isKick && !twitchOk)) return;
+      if (liveSet.has(id)) return;
+      const open = (sessions[id] || []).find((x) => x && !x.end);
+      if (open) open.end = now;
+    });
+
+    const historyCutoff = Math.floor((now - INSIGHTS_HISTORY_MS) / 3600000);
+    Object.keys(history).forEach((id) => {
+      Object.keys(history[id]).forEach((h) => {
+        if (Number(h) < historyCutoff) delete history[id][h];
+      });
+      if (!Object.keys(history[id]).length) delete history[id];
+    });
+    const sessionCutoff = now - INSIGHTS_SESSION_MS;
+    Object.keys(sessions).forEach((id) => {
+      sessions[id] = (sessions[id] || []).filter((x) => x && (x.end || x.start) >= sessionCutoff).slice(-200);
+      if (!sessions[id].length) delete sessions[id];
+    });
+
+    const weekKey = insightsWeekKey();
+    if (!watchStats[weekKey]) watchStats[weekKey] = {};
+    const audioState = obj[STORAGE.audioPlayback];
+    const lastTick = Number(obj[STORAGE.audioTick] || 0);
+    if (audioState?.playing && audioState.username && lastTick > 0) {
+      const pollMs = clampPollMinutes(settings.pollMinutes) * 60000;
+      const delta = Math.min(now - lastTick, pollMs * 3);
+      if (delta > 0) {
+        const id = String(audioState.username).toLowerCase();
+        if (!watchStats[weekKey][id]) watchStats[weekKey][id] = { audioMs: 0, opens: 0 };
+        watchStats[weekKey][id].audioMs += delta;
+      }
+    }
+    try {
+      const twitchTabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' }).catch(() => []);
+      const RESERVED_PATHS = new Set(['directory', 'videos', 'settings', 'subscriptions', 'following', 'search', 'p', 'popout', 'embed', 'login', 'signup', 'turbo', 'prime', 'wallet', 'drops', 'bits', 'friends', 'messages', 'notifications', 'clips', 'clip', 'event', 'team', 'teams', 'store', 'jobs', 'press', 'legal', 'privacy', 'terms', 'cookies', 'about', 'partners', 'creators', 'developer', 'extensions', 'community', 'watch', 'moderator', 'u', 'collections', 'dashboard', 'broadcast', 'whisper', 'inventory', 'achievements']);
+      for (const tab of twitchTabs || []) {
+        if (!tab?.audible || !tab.url) continue;
+        const fresh = watchTickByTab.get(tab.id);
+        if (fresh && now - fresh.ts < 25000) continue;
+        let login = '';
+        try { login = (new URL(tab.url).pathname.split('/').filter(Boolean)[0] || '').toLowerCase(); } catch (_) {}
+        if (!/^[a-z0-9_]{1,30}$/.test(login) || RESERVED_PATHS.has(login)) continue;
+        const pollMs = clampPollMinutes(settings.pollMinutes) * 60000;
+        const delta = Math.min(now - lastTick, pollMs * 3);
+        if (delta <= 0) continue;
+        if (!watchStats[weekKey][login]) watchStats[weekKey][login] = { audioMs: 0, opens: 0, watchMs: 0 };
+        watchStats[weekKey][login].watchMs = Number(watchStats[weekKey][login].watchMs || 0) + delta;
+      }
+    } catch (_) {}
+
+    const weekKeys = Object.keys(watchStats).sort();
+    while (weekKeys.length > 4) delete watchStats[weekKeys.shift()];
+
+    await tracker.write({
+      [STORAGE.viewerHistory]: history,
+      [STORAGE.streamSessions]: sessions,
+      [STORAGE.watchStats]: watchStats,
+      [STORAGE.audioTick]: now
+    });
+  } catch (e) {
+    console.warn('recordInsights failed:', e?.message || e);
+  }
+}
+
+async function recordStreamOpen(id) {
+  try {
+    const clean = String(id || '').toLowerCase();
+    if (!/^(kick:)?[a-z0-9_]{1,30}$/.test(clean)) return;
+    const obj = await tracker.read([STORAGE.watchStats]);
+    const watchStats = obj[STORAGE.watchStats] || {};
+    const weekKey = insightsWeekKey();
+    if (!watchStats[weekKey]) watchStats[weekKey] = {};
+    if (!watchStats[weekKey][clean]) watchStats[weekKey][clean] = { audioMs: 0, opens: 0 };
+    watchStats[weekKey][clean].opens += 1;
+    await tracker.write({ [STORAGE.watchStats]: watchStats });
+  } catch (_) {}
+}
+
+const watchTickByTab = new Map();
+
+async function recordWatchTick(msg, sender) {
+  try {
+    const login = String(msg?.login || '').toLowerCase();
+    if (!/^[a-z0-9_]{1,30}$/.test(login)) return;
+    const tabId = sender?.tab?.id;
+    if (tabId === undefined || tabId === null) return;
+    const now = Date.now();
+    const prev = watchTickByTab.get(tabId);
+    watchTickByTab.set(tabId, { login, ts: now, playing: msg?.playing === true });
+    if (!msg?.playing || !prev || prev.login !== login) return;
+    const settingsObj = await tracker.read([STORAGE.settings]);
+    if ((settingsObj[STORAGE.settings] || {}).proInsightsRecord === false) return;
+    const credit = Math.min(now - prev.ts, 20000);
+    if (credit <= 0) return;
+    const obj = await tracker.read([STORAGE.watchStats]);
+    const watchStats = obj[STORAGE.watchStats] || {};
+    const weekKey = insightsWeekKey();
+    if (!watchStats[weekKey]) watchStats[weekKey] = {};
+    if (!watchStats[weekKey][login]) watchStats[weekKey][login] = { audioMs: 0, opens: 0, watchMs: 0 };
+    watchStats[weekKey][login].watchMs = Number(watchStats[weekKey][login].watchMs || 0) + credit;
+    await tracker.write({ [STORAGE.watchStats]: watchStats });
+  } catch (_) {}
+}
+
+function computePatternHours(sessionsForId) {
+  const starts = (sessionsForId || []).map((x) => x?.start).filter(Boolean);
+  if (starts.length < 3) return null;
+  const now = Date.now();
+  if (Math.max(...starts) < now - 7 * 24 * 60 * 60 * 1000) return null;
+  // Strict pattern: streamed on at least 3 distinct days within the last 5 days,
+  // and those recent starts cluster within a 90-minute window.
+  const dayKey = (ts) => { const d = new Date(ts); return d.getFullYear() * 372 + d.getMonth() * 31 + d.getDate(); };
+  const minuteOfDay = (ts) => { const d = new Date(ts); return d.getHours() * 60 + d.getMinutes(); };
+  const recent = starts.filter((ts) => ts >= now - 5 * 24 * 60 * 60 * 1000);
+  const recentDays = new Set(recent.map(dayKey));
+  if (recentDays.size < 3) return null;
+  const mins = recent.map(minuteOfDay).sort((a, b) => a - b);
+  let minSpread = Infinity;
+  for (let i = 0; i < mins.length; i++) {
+    const windowEnd = mins[i] + 90;
+    const inWindow = mins.filter((m) => m >= mins[i] && m <= windowEnd).length;
+    if (inWindow >= 3) { minSpread = 90; break; }
+    const wrapCount = mins.filter((m) => m >= mins[i] || m <= (mins[i] + 90) % 1440).length;
+    if (mins[i] + 90 >= 1440 && wrapCount >= 3) { minSpread = 90; break; }
+  }
+  if (minSpread === Infinity) return null;
+  const counts = {};
+  const latest = {};
+  starts.forEach((ts) => {
+    const h = new Date(ts).getHours();
+    counts[h] = (counts[h] || 0) + 1;
+    latest[h] = Math.max(latest[h] || 0, ts);
+  });
+  const sorted = Object.entries(counts)
+    .map(([h, c]) => ({ h: Number(h), c, latest: latest[h] }))
+    .sort((a, b) => (b.c - a.c) || (b.latest - a.latest));
+  const top = sorted.slice(0, 2).map((x) => x.h).sort((a, b) => a - b);
+  return top;
+}
+
+function computeWeekdayPattern(sessionsForId) {
+  const byDay = [[], [], [], [], [], [], []];
+  (sessionsForId || []).forEach((x) => {
+    if (!x?.start || !x?.end || x.end <= x.start) return;
+    const d = new Date(x.start);
+    const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    byDay[d.getDay()].push({
+      startMin: Math.round((x.start - dayStart) / 60000),
+      endMin: Math.round((x.end - dayStart) / 60000)
+    });
+  });
+  const median = (arr) => {
+    const sorted = [...arr].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+  };
+  return byDay.map((list) => {
+    if (list.length < 2) return null;
+    return {
+      start: median(list.map((x) => x.startMin)),
+      end: median(list.map((x) => x.endMin)),
+      count: list.length
+    };
+  });
+}
+
+const VOD_SESSIONS_CACHE_MS = 6 * 60 * 60 * 1000;
+
+function parseVodDurationMs(duration) {
+  const m = String(duration || '').match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
+  if (!m) return 0;
+  return ((Number(m[1]) || 0) * 3600 + (Number(m[2]) || 0) * 60 + (Number(m[3]) || 0)) * 1000;
+}
+
+async function fetchVodSessions(login, accessToken) {
+  try {
+    const userId = await getTwitchUserIdCached(login, accessToken);
+    if (!userId) return null;
+    const res = await fetchWithRetry(`${TWITCH_API_BASE}/videos?user_id=${userId}&type=archive&first=20&sort=time`, {
+      headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
+    }, { maxAttempts: 2 });
+    if (res.status === 429) {
+      await noteRateLimit(res);
+      return null;
+    }
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    return (data?.data || []).map((vod) => {
+      const start = Date.parse(vod?.created_at);
+      const dur = parseVodDurationMs(vod?.duration);
+      return Number.isFinite(start) && dur > 0 ? { start, end: start + dur } : null;
+    }).filter(Boolean);
+  } catch (_) {
+    return null;
+  }
+}
+
+let vodRefreshInFlight = null;
+
+async function readVodSessionsCache(logins) {
+  const obj = await tracker.read([STORAGE.vodSessions]);
+  const cache = obj[STORAGE.vodSessions] || {};
+  const now = Date.now();
+  const map = {};
+  const fetchedFresh = new Set();
+  let hasStale = false;
+  logins.forEach((login) => {
+    map[login] = cache[login]?.sessions || [];
+    if (!cache[login] || now - Number(cache[login].ts || 0) > VOD_SESSIONS_CACHE_MS) hasStale = true;
+    if (cache[login] && now - Number(cache[login].ts || 0) < 24 * 60 * 60 * 1000) fetchedFresh.add(login);
+  });
+  return { map, hasStale, fetchedFresh };
+}
+
+function refreshVodSessionsInBackground(logins) {
+  if (vodRefreshInFlight) return;
+  vodRefreshInFlight = getVodSessionsMap(logins)
+    .then(() => {
+      try {
+        const p = chrome.runtime.sendMessage({ type: 'insights:update' });
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (_) {}
+    })
+    .catch(() => {})
+    .finally(() => { vodRefreshInFlight = null; });
+}
+
+async function getVodSessionsMap(logins) {
+  const obj = await tracker.read([STORAGE.vodSessions]);
+  const cache = obj[STORAGE.vodSessions] || {};
+  const now = Date.now();
+  const stale = [...new Set(logins)].filter((login) => !cache[login] || now - Number(cache[login].ts || 0) > VOD_SESSIONS_CACHE_MS);
+  if (stale.length && !(await isRateLimited())) {
+    const accessToken = await tracker.ensureAccessToken({ interactive: false }).catch(() => null);
+    if (accessToken) {
+      for (let i = 0; i < stale.length; i += 5) {
+        const batch = stale.slice(i, i + 5);
+        const results = await Promise.all(batch.map((login) => fetchVodSessions(login, accessToken)));
+        batch.forEach((login, idx) => {
+          if (results[idx]) cache[login] = { ts: now, sessions: results[idx] };
+        });
+        if (await isRateLimited()) break;
+      }
+      await tracker.write({ [STORAGE.vodSessions]: cache });
+    }
+  }
+  const map = {};
+  logins.forEach((login) => {
+    map[login] = cache[login]?.sessions || [];
+  });
+  return map;
+}
+
+function mergeSessions(tracked, vodSessions) {
+  const merged = [...(vodSessions || [])];
+  (tracked || []).forEach((session) => {
+    if (!session?.start) return;
+    const duplicated = merged.some((vod) => Math.abs(vod.start - session.start) < 30 * 60000);
+    if (!duplicated) merged.push(session);
+  });
+  return merged.sort((a, b) => a.start - b.start);
+}
+
+function formatPatternText(hours) {
+  if (!hours?.length) return '';
+  const fmt = (h) => `${String(h).padStart(2, '0')}:00`;
+  const range = hours.length === 1 ? fmt(hours[0]) : `${fmt(hours[0])}–${fmt(hours[hours.length - 1])}`;
+  return tsnI18n('proPatternEstimate', [range]);
+}
+
+async function buildInsights() {
+  const obj = await tracker.read([STORAGE.viewerHistory, STORAGE.streamSessions, STORAGE.watchStats, STORAGE.cachedStreams, STORAGE.channels, STORAGE.kickChannels]);
+  const history = obj[STORAGE.viewerHistory] || {};
+  const sessions = obj[STORAGE.streamSessions] || {};
+  const watchStats = obj[STORAGE.watchStats] || {};
+  const channelEntries = (Array.isArray(obj[STORAGE.channels]) ? obj[STORAGE.channels] : [])
+    .map((c) => ({
+      login: String(c?.username || c?.login || c || '').toLowerCase(),
+      displayName: String(c?.displayName || c?.display_name || '')
+    }))
+    .filter((c) => /^[a-z0-9_]{1,30}$/.test(c.login));
+  const channelLogins = channelEntries.map((c) => c.login);
+  const kickSlugs = (Array.isArray(obj[STORAGE.kickChannels]) ? obj[STORAGE.kickChannels] : [])
+    .map((s) => String(s || '').toLowerCase())
+    .filter((slug) => /^[a-z0-9_]{1,30}$/.test(slug));
+  const vodLogins = [...new Set([
+    ...channelLogins,
+    ...Object.keys(history).filter((id) => !id.startsWith('kick:')),
+    ...Object.keys(sessions).filter((id) => !id.startsWith('kick:'))
+  ])];
+  const vodCache = await readVodSessionsCache(vodLogins);
+  const vodMap = vodCache.map;
+  if (vodCache.hasStale) refreshVodSessionsInBackground(vodLogins);
+  const scheduleMap = await readScheduleSegmentsCache(vodLogins);
+  const cached = Array.isArray(obj[STORAGE.cachedStreams]) ? obj[STORAGE.cachedStreams] : [];
+  const nameById = {};
+  const avatarById = {};
+  const liveById = {};
+  cached.forEach((item) => {
+    const login = String(item?.username || '').toLowerCase();
+    if (!login) return;
+    const id = item.platform === 'kick' ? `kick:${login}` : login;
+    nameById[id] = item.channel?.display_name || item.displayName || login;
+    if (item.channel?.profile_image_url) avatarById[id] = item.channel.profile_image_url;
+    if (item.channel) liveById[id] = Number(item.viewers || 0);
+  });
+  channelEntries.forEach((c) => {
+    if (c.displayName && !nameById[c.login]) nameById[c.login] = c.displayName;
+  });
+  let userInfos = {};
+  try {
+    const accessToken = await tracker.ensureAccessToken({ interactive: false }).catch(() => null);
+    if (accessToken && channelLogins.length) {
+      userInfos = await tracker.getUserIds(channelLogins, accessToken);
+    }
+  } catch (_) {}
+  Object.entries(userInfos).forEach(([login, info]) => {
+    if (info?.profile_image_url && !avatarById[login]) avatarById[login] = info.profile_image_url;
+    if (info?.display_name && !nameById[login]) nameById[login] = info.display_name;
+  });
+  const infoCacheObj = await chrome.storage.local.get([STORAGE.userInfoCache]);
+  const infoCache = infoCacheObj[STORAGE.userInfoCache] || {};
+  Object.entries(infoCache).forEach(([login, info]) => {
+    const data = info?.data || info;
+    if (data?.profile_image_url && !avatarById[login]) avatarById[login] = data.profile_image_url;
+    if (data?.display_name && !nameById[login]) nameById[login] = data.display_name;
+  });
+
+  const weekKey = insightsWeekKey();
+  const week = watchStats[weekKey] || {};
+  const watchMinOf = (v) => Math.round((Number(v?.watchMs || 0) + Number(v?.audioMs || 0)) / 60000);
+
+  const now = Date.now();
+  const nowHour = Math.floor(now / 3600000);
+  const ids = new Set([
+    ...channelLogins,
+    ...kickSlugs.map((slug) => `kick:${slug}`),
+    ...Object.keys(history),
+    ...Object.keys(sessions),
+    ...vodLogins.filter((login) => (vodMap[login] || []).length > 0)
+  ]);
+  const channels = [];
+  ids.forEach((id) => {
+    const buckets = history[id] || {};
+    const series = [];
+    let peak = 0;
+    let sum = 0;
+    let count = 0;
+    for (let h = nowHour - 167; h <= nowHour; h++) {
+      const v = buckets[String(h)];
+      if (v === undefined) {
+        series.push(null);
+      } else {
+        series.push(v);
+        peak = Math.max(peak, v);
+        sum += v;
+        count++;
+      }
+    }
+    const list = id.startsWith('kick:')
+      ? (sessions[id] || [])
+      : mergeSessions(sessions[id] || [], vodMap[id] || []);
+    const closed = list.filter((x) => x.end && x.end > x.start);
+    const avgSessionMin = closed.length
+      ? Math.round(closed.reduce((acc, x) => acc + (x.end - x.start), 0) / closed.length / 60000)
+      : null;
+    const sessionsWeek = list.filter((x) => x.start >= now - INSIGHTS_HISTORY_MS).length;
+    channels.push({
+      id,
+      name: nameById[id] || id.replace(/^kick:/, ''),
+      avatar: avatarById[id] || '',
+      live: id in liveById,
+      viewers: liveById[id] || 0,
+      platform: id.startsWith('kick:') ? 'kick' : 'twitch',
+      peak,
+      avg: count ? Math.round(sum / count) : 0,
+      series,
+      typicalHours: computePatternHours(list),
+      weekdayPattern: computeWeekdayPattern(list),
+      schedule: id.startsWith('kick:') ? [] : (scheduleMap[id] || []),
+      scheduleReliability: computeScheduleReliability(
+        scheduleMap[id] || [],
+        list,
+        vodCache.fetchedFresh.has(id) || list.some((x) => x?.start && x.start >= now - 14 * 24 * 60 * 60 * 1000)
+      ),
+      avgSessionMin,
+      watchMin: watchMinOf(week[id]),
+      sessionsWeek,
+      lastStart: list.length ? Math.max(...list.map((x) => x.start)) : null
+    });
+  });
+  channels.sort((a, b) => (Number(b.live) - Number(a.live)) || (b.peak - a.peak) || a.name.localeCompare(b.name));
+
+  const weeklyTop = Object.entries(week)
+    .map(([id, v]) => ({ id, name: nameById[id] || id.replace(/^kick:/, ''), avatar: avatarById[id] || '', watchMin: watchMinOf(v) }))
+    .filter((x) => x.watchMin > 0)
+    .sort((a, b) => b.watchMin - a.watchMin)
+    .slice(0, 30);
+  const totalWatchMin = Object.values(week).reduce((acc, v) => acc + watchMinOf(v), 0);
+  const watchChannelCount = Object.values(week).filter((v) => watchMinOf(v) > 0).length;
+
+  return {
+    channels: channels.slice(0, 300),
+    weekly: {
+      top: weeklyTop,
+      totalWatchMin,
+      watchChannelCount
+    }
+  };
+}
+
+let proRevalidateInFlight = null;
+
+async function maybeRevalidateProLicense(force = false) {
+  if (proRevalidateInFlight) return proRevalidateInFlight;
+  proRevalidateInFlight = (async () => {
+  const license = await getProLicense();
+  if (!license?.key) return;
+  if (license.accountHash) {
+    const currentHash = await getAccountHash();
+    if (currentHash && currentHash !== license.accountHash) {
+      await clearProLicense();
+      return;
+    }
+  }
+  if (!force && Date.now() - Number(license.lastValidatedAt || 0) < PRO_REVALIDATE_MS) return;
+  const result = await payhipVerifyLicense(license.key);
+  if (result.state === 'valid' && Number(result.data?.uses || 0) <= 0) {
+    await clearProLicense();
+  } else if (result.state === 'valid') {
+    await saveProLicense({ ...license, enabled: true, lastValidatedAt: Date.now() });
+  } else if (result.state === 'disabled' || result.state === 'invalid') {
+    await saveProLicense({ ...license, enabled: false, lastValidatedAt: Date.now() });
+  }
+  // network 失敗時不動，讓寬限期自然處理
+  })().finally(() => { proRevalidateInFlight = null; });
+  return proRevalidateInFlight;
+}
+
+function parseProKeywords(raw) {
+  return String(raw || '')
+    .split(/[,，、\n]/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+    .slice(0, 50);
+}
+
+function parseHHMM(value, fallback) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(value || '').trim());
+  if (!m) return fallback;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59) return fallback;
+  return h * 60 + min;
+}
+
+function isInQuietHours(settings, date = new Date()) {
+  if (!settings?.proQuietEnabled) return false;
+  const start = parseHHMM(settings.proQuietStart, 23 * 60);
+  const end = parseHHMM(settings.proQuietEnd, 8 * 60);
+  if (start === end) return false;
+  const now = date.getHours() * 60 + date.getMinutes();
+  let inRange = false;
+  let startDay = date.getDay();
+  if (start < end) {
+    inRange = now >= start && now < end;
+  } else if (now >= start) {
+    inRange = true;
+  } else if (now < end) {
+    inRange = true;
+    startDay = (date.getDay() + 6) % 7;
+  }
+  if (!inRange) return false;
+  const days = Array.isArray(settings.proQuietDays) ? settings.proQuietDays : [0, 1, 2, 3, 4, 5, 6];
+  return days.includes(startDay);
+}
+
+// 回傳 'allow' 或 'defer'；defer 表示這輪不通知、也不寫入已通知索引，下一輪重新判斷
+function proDecisionFor(stream, settings, id, lastNotifiedAt = 0) {
+  const always = Array.isArray(settings?.proAlwaysNotify) ? settings.proAlwaysNotify : [];
+  const never = Array.isArray(settings?.proNeverNotify) ? settings.proNeverNotify : [];
+  if (id && never.includes(id)) return { decision: 'suppress', reason: 'never' };
+  if (id && always.includes(id)) return { decision: 'allow', reason: 'always' };
+  if (settings?.proNotifyMode === 'whitelist') return { decision: 'suppress', reason: 'whitelist' };
+  const haystack = `${stream?.channel?.status || ''} ${stream?.game || ''}`.toLowerCase();
+  const excludeKeywords = parseProKeywords(settings?.proExcludeKeywords);
+  if (settings?.proExcludeEnabled === true && excludeKeywords.length) {
+    if (excludeKeywords.some((k) => haystack.includes(k))) return { decision: 'defer', reason: 'excluded' };
+  }
+  const keywords = parseProKeywords(settings?.proKeywords);
+  const keywordsEnabled = settings?.proKeywordsEnabled !== undefined
+    ? settings.proKeywordsEnabled === true
+    : keywords.length > 0;
+  if (keywordsEnabled && keywords.length) {
+    if (!keywords.some((k) => haystack.includes(k))) return { decision: 'defer', reason: 'keywords' };
+  }
+  if (isInQuietHours(settings)) return { decision: 'defer', reason: 'quiet' };
+  const threshold = Math.max(0, Math.floor(Number(settings?.proViewerThreshold) || 0));
+  const thresholdEnabled = settings?.proThresholdEnabled !== undefined
+    ? settings.proThresholdEnabled === true
+    : threshold > 0;
+  if (thresholdEnabled && threshold > 0 && Number(stream?.viewers || 0) < threshold) {
+    return { decision: 'defer', reason: 'threshold' };
+  }
+  if (settings?.proCooldownEnabled === true && lastNotifiedAt > 0) {
+    const startedAt = stream?.created_at ? new Date(stream.created_at).getTime() : 0;
+    const cooldownMs = Math.max(1, Math.floor(Number(settings.proCooldownMin) || 30)) * 60000;
+    if (startedAt > lastNotifiedAt && Date.now() - lastNotifiedAt < cooldownMs) {
+      return { decision: 'suppress', reason: 'cooldown' };
+    }
+  }
+  return { decision: 'allow', reason: 'ok' };
+}
+
+async function appendProLog(entry) {
+  try {
+    const obj = await chrome.storage.local.get([STORAGE.proDecisionLog]);
+    const log = Array.isArray(obj[STORAGE.proDecisionLog]) ? obj[STORAGE.proDecisionLog] : [];
+    log.unshift({ ts: Date.now(), ...entry });
+    await chrome.storage.local.set({ [STORAGE.proDecisionLog]: log.slice(0, 30) });
+  } catch (_) {}
+}
+
+async function getTwitchUserIdCached(login, accessToken) {
+  const key = String(login || '').toLowerCase();
+  if (!key) return null;
+  const obj = await chrome.storage.local.get([STORAGE.userIdCache]);
+  const cache = obj[STORAGE.userIdCache] || {};
+  const entry = cache[key];
+  const cachedId = typeof entry === 'string' ? entry : entry?.id;
+  if (cachedId) return cachedId;
+  if (await isRateLimited()) return null;
+  const res = await fetchWithRetry(`${TWITCH_API_BASE}/users?login=${encodeURIComponent(key)}`, {
+    headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
+  }, 'user lookup (pro)', { maxAttempts: 2 }).catch(() => null);
+  if (!res) return null;
+  if (res.status === 429) {
+    await noteRateLimit(res);
+    return null;
+  }
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  const user = data?.data?.[0];
+  const id = user?.id || null;
+  if (id) {
+    cache[key] = { id, profile_image_url: user.profile_image_url || '', display_name: user.display_name || '', ts: Date.now() };
+    await chrome.storage.local.set({ [STORAGE.userIdCache]: cache });
+  }
+  return id;
+}
+
+async function getNextStreamSchedule(login) {
+  const key = String(login || '').toLowerCase();
+  if (!key) return { nextStart: null };
+  const obj = await chrome.storage.local.get([STORAGE.scheduleCache]);
+  const cache = obj[STORAGE.scheduleCache] || {};
+  const hit = cache[key];
+  if (hit && Date.now() - Number(hit.ts || 0) < SCHEDULE_CACHE_MS) {
+    return { nextStart: hit.nextStart || null, title: hit.title || '' };
+  }
+  const accessToken = await tracker.ensureAccessToken({ interactive: false });
+  if (!accessToken) return { nextStart: null };
+  const userId = await getTwitchUserIdCached(key, accessToken);
+  let nextStart = null;
+  let title = '';
+  if (userId) {
+    const res = await fetchWithTimeout(`${TWITCH_API_BASE}/schedule?broadcaster_id=${userId}&first=5`, {
+      headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
+    });
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      const segments = data?.data?.segments || [];
+      const now = Date.now();
+      const upcoming = segments
+        .filter((seg) => seg && !seg.canceled_until && new Date(seg.end_time).getTime() > now)
+        .sort((a, b) => new Date(a.start_time) - new Date(b.start_time))[0];
+      if (upcoming) {
+        nextStart = upcoming.start_time;
+        title = upcoming.title || '';
+      }
+    }
+  }
+  cache[key] = { nextStart, title, ts: Date.now() };
+  await chrome.storage.local.set({ [STORAGE.scheduleCache]: cache });
+  return { nextStart, title };
+}
+
+const SCHEDULE_SEGMENTS_CACHE_MS = 60 * 60 * 1000;
+
+async function fetchScheduleSegments(login, accessToken) {
+  const key = String(login || '').toLowerCase();
+  if (!key || !accessToken) return null;
+  const userId = await getTwitchUserIdCached(key, accessToken);
+  if (!userId) return null;
+  const fetchPage = async (params) => {
+    const res = await fetchWithTimeout(`${TWITCH_API_BASE}/schedule?broadcaster_id=${userId}&first=25${params}`, {
+      headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    if (!data) return null;
+    return data?.data?.segments || [];
+  };
+  const now = Date.now();
+  const from = new Date(now - 14 * 24 * 60 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const [pastSegs, upcomingSegs] = await Promise.all([
+    fetchPage(`&start_time=${encodeURIComponent(from)}`),
+    fetchPage('')
+  ]);
+  if (pastSegs === null && upcomingSegs === null) return null;
+  const seen = new Set();
+  const segments = [...(pastSegs || []), ...(upcomingSegs || [])].filter((seg) => {
+    if (!seg) return false;
+    const id = `${seg.start_time}|${seg.end_time}`;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  const horizon = now + 7 * 24 * 60 * 60 * 1000;
+  return segments
+    .filter((seg) => !seg.canceled_until && new Date(seg.end_time).getTime() > now - 14 * 24 * 60 * 60 * 1000 && new Date(seg.start_time).getTime() < horizon)
+    .sort((a, b) => new Date(a.start_time) - new Date(b.start_time))
+    .slice(0, 60)
+    .map((seg) => ({
+      start: seg.start_time,
+      end: seg.end_time,
+      title: seg.title || '',
+      category: seg.category?.name || ''
+    }));
+}
+
+function computeScheduleReliability(segments, sessionsForId, trusted) {
+  if (!trusted) return null;
+  const now = Date.now();
+  const past = (segments || []).filter((seg) => new Date(seg.end).getTime() <= now);
+  // Strict verdict: at least 5 past segments spread over at least 3 distinct days,
+  // and session data must cover the whole 14-day window (a session at or before
+  // the window start, or fewer than 20 VODs meaning the fetch saw them all).
+  if (past.length < 5) return null;
+  const dayKey = (ts) => { const d = new Date(ts); return d.getFullYear() * 372 + d.getMonth() * 31 + d.getDate(); };
+  const segmentDays = new Set(past.map((seg) => dayKey(new Date(seg.start).getTime())));
+  if (segmentDays.size < 3) return null;
+  const windowStart = now - 14 * 24 * 60 * 60 * 1000;
+  const starts = (sessionsForId || []).map((x) => x?.start).filter(Boolean);
+  const coversWindow = starts.length > 0 && (Math.min(...starts) <= windowStart || starts.length < 20);
+  if (!coversWindow) return null;
+  const tolerance = 60 * 60 * 1000;
+  let adhered = 0;
+  past.forEach((seg) => {
+    const start = new Date(seg.start).getTime();
+    const end = new Date(seg.end).getTime();
+    const hit = (sessionsForId || []).some((x) => x?.start && x?.end && x.start <= end + tolerance && x.end >= start - tolerance);
+    if (hit) adhered++;
+  });
+  return { rate: adhered / past.length, total: past.length };
+}
+
+let scheduleRefreshInFlight = null;
+
+async function refreshScheduleSegmentsInBackground(logins, force = false) {
+  if (scheduleRefreshInFlight) return scheduleRefreshInFlight;
+  scheduleRefreshInFlight = (async () => {
+    try {
+      const accessToken = await tracker.ensureAccessToken({ interactive: false });
+      if (!accessToken) return;
+      const obj = await chrome.storage.local.get([STORAGE.scheduleSegments]);
+      const cache = obj[STORAGE.scheduleSegments] || {};
+      const now = Date.now();
+      const stale = logins.filter((login) => {
+        if (force) return true;
+        const hit = cache[login];
+        return !hit || now - Number(hit.ts || 0) >= SCHEDULE_SEGMENTS_CACHE_MS;
+      });
+      if (!stale.length) return;
+      for (let i = 0; i < stale.length; i += 5) {
+        const batch = stale.slice(i, i + 5);
+        await Promise.all(batch.map(async (login) => {
+          const segments = await fetchScheduleSegments(login, accessToken);
+          if (segments !== null) cache[login] = { segments, ts: Date.now() };
+        }));
+      }
+      await chrome.storage.local.set({ [STORAGE.scheduleSegments]: cache });
+      chrome.runtime.sendMessage({ type: 'insights:update' }).catch(() => {});
+    } catch (e) {
+      debugLog('schedule segments refresh failed', e);
+    } finally {
+      scheduleRefreshInFlight = null;
+    }
+  })();
+  return scheduleRefreshInFlight;
+}
+
+async function readScheduleSegmentsCache(logins) {
+  const obj = await chrome.storage.local.get([STORAGE.scheduleSegments]);
+  const cache = obj[STORAGE.scheduleSegments] || {};
+  const now = Date.now();
+  const result = {};
+  let hasStale = false;
+  logins.forEach((login) => {
+    const hit = cache[login];
+    if (hit && Array.isArray(hit.segments)) {
+      result[login] = hit.segments;
+      if (now - Number(hit.ts || 0) >= SCHEDULE_SEGMENTS_CACHE_MS) hasStale = true;
+    } else {
+      hasStale = true;
+    }
+  });
+  if (hasStale) refreshScheduleSegmentsInBackground(logins);
+  return result;
+}
+
+async function buildScheduleUpcoming(showUnreliable) {
+  const obj = await tracker.read([STORAGE.channels, STORAGE.streamSessions, STORAGE.cachedStreams, STORAGE.userInfoCache]);
+  const logins = [...new Set((Array.isArray(obj[STORAGE.channels]) ? obj[STORAGE.channels] : [])
+    .map((c) => String(typeof c === 'string' ? c : (c?.login || c?.username || '')).toLowerCase())
+    .filter((s) => /^[a-z0-9_]{1,30}$/.test(s)))];
+  const scheduleMap = await readScheduleSegmentsCache(logins);
+  const vodCache = await readVodSessionsCache(logins);
+  const sessions = obj[STORAGE.streamSessions] || {};
+  const infoCache = obj[STORAGE.userInfoCache] || {};
+  const liveSet = new Set();
+  const liveStartMap = {};
+  (Array.isArray(obj[STORAGE.cachedStreams]) ? obj[STORAGE.cachedStreams] : []).forEach((item) => {
+    const login = String(item?.username || '').toLowerCase();
+    if (login && item.channel && item.platform !== 'kick') {
+      liveSet.add(login);
+      const startedAt = item.created_at || item.started_at || item.channel?.started_at || '';
+      if (startedAt && !Number.isNaN(Date.parse(startedAt))) liveStartMap[login] = startedAt;
+    }
+  });
+  const now = Date.now();
+  const items = [];
+  let unreliableCount = 0;
+  logins.forEach((login) => {
+    const segments = scheduleMap[login] || [];
+    if (!segments.length) return;
+    const list = mergeSessions(sessions[login] || [], vodCache.map[login] || []);
+    const trusted = vodCache.fetchedFresh.has(login) || list.some((x) => x?.start && x.start >= now - 14 * 24 * 60 * 60 * 1000);
+    const reliability = computeScheduleReliability(segments, list, trusted);
+    // Strict: no verdict (insufficient VOD/session evidence) also hides the
+    // channel by default; only verified-punctual schedules show.
+    const unverified = !reliability || reliability.rate < 0.5;
+    if (unverified) unreliableCount++;
+    if (unverified && !showUnreliable) return;
+    const info = infoCache[login] || {};
+    const todayKey = new Date(now).toDateString();
+    const streamedTodayEnded = !liveSet.has(login) && list.some((x) => x?.start && x?.end && x.end <= now && new Date(x.start).toDateString() === todayKey);
+    segments.forEach((seg) => {
+      const start = new Date(seg.start).getTime();
+      const end = new Date(seg.end).getTime();
+      const isLiveNow = liveSet.has(login);
+      const startsToday = new Date(start).toDateString() === todayKey;
+      if (Number.isNaN(start) || end <= now && !(isLiveNow && (start <= now || startsToday))) return;
+      // Already streamed today and finished: today's later segments no longer apply.
+      if (streamedTodayEnded && startsToday) return;
+      items.push({
+        id: login,
+        name: info.display_name || login,
+        avatar: info.profile_image_url || '',
+        live: isLiveNow && (start <= now || startsToday),
+        actualStart: isLiveNow ? (liveStartMap[login] || '') : '',
+        reliability,
+        start: seg.start,
+        end: seg.end,
+        title: seg.title || '',
+        category: seg.category || ''
+      });
+    });
+  });
+  items.sort((a, b) => new Date(a.start) - new Date(b.start));
+  const typical = [];
+  logins.forEach((login) => {
+    const list = mergeSessions(sessions[login] || [], vodCache.map[login] || []);
+    const hours = computePatternHours(list);
+    if (!hours) return;
+    const durations = list.filter((x) => x?.start && x?.end && x.end > x.start).map((x) => x.end - x.start);
+    const avgMin = durations.length ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length / 60000) : 0;
+    const weekAgo = now - 7 * 24 * 60 * 60 * 1000;
+    const sessionsWeek = list.filter((x) => x?.start && x.start >= weekAgo).length;
+    if (!sessionsWeek) return;
+    if (liveSet.has(login)) return;
+    const info = infoCache[login] || {};
+    typical.push({
+      id: login,
+      name: info.display_name || login,
+      avatar: info.profile_image_url || '',
+      live: liveSet.has(login),
+      hours,
+      avgMin,
+      sessionsWeek,
+      sessionCount: list.length
+    });
+  });
+  const nextTypicalStart = (hours) => {
+    const base = new Date(now);
+    let best = Infinity;
+    hours.forEach((h) => {
+      const candidate = new Date(base.getFullYear(), base.getMonth(), base.getDate(), h, 0, 0, 0).getTime();
+      best = Math.min(best, candidate > now ? candidate : candidate + 86400000);
+    });
+    return best;
+  };
+  typical.sort((a, b) => (b.live - a.live) || (nextTypicalStart(a.hours) - nextTypicalStart(b.hours)));
+  return { items: items.slice(0, 120), unreliableCount, typical };
+}
+
+async function maybeCheckNewVods() {
+  const license = await getProLicense();
+  if (!isProUnlocked(license)) return;
+  const settingsObj = await tracker.read([STORAGE.settings, STORAGE.proVodLastCheck, STORAGE.proVodSeen, STORAGE.notificationSettings]);
+  const settings = settingsObj[STORAGE.settings] || {};
+  if (!settings.proVodNotify || settings.muteNotifications) return;
+  const lastCheck = Number(settingsObj[STORAGE.proVodLastCheck] || 0);
+  if (Date.now() - lastCheck < PRO_VOD_CHECK_MS) return;
+  await tracker.write({ [STORAGE.proVodLastCheck]: Date.now() });
+
+  const accessToken = await tracker.ensureAccessToken({ interactive: false });
+  if (!accessToken) return;
+  const channels = await tracker.getChannels();
+  const notificationSettings = settingsObj[STORAGE.notificationSettings] || {};
+  const seen = settingsObj[STORAGE.proVodSeen] || {};
+  const targets = (channels || [])
+    .map((c) => String(typeof c === 'string' ? c : c?.username || '').toLowerCase())
+    .filter((login) => login && notificationSettings[login] === true)
+    .slice(0, 100);
+  if (!targets.length) return;
+
+  const notifUrlsObj = await chrome.storage.local.get([STORAGE.proVodNotifUrls]);
+  const notifUrls = notifUrlsObj[STORAGE.proVodNotifUrls] || {};
+  let seenChanged = false;
+
+  for (let i = 0; i < targets.length; i += 5) {
+    const batch = targets.slice(i, i + 5);
+    await Promise.allSettled(batch.map(async (login) => {
+      const userId = await getTwitchUserIdCached(login, accessToken);
+      if (!userId) return;
+      const res = await fetchWithTimeout(`${TWITCH_API_BASE}/videos?user_id=${userId}&type=archive&first=1`, {
+        headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
+      });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      const vod = data?.data?.[0];
+      if (!vod?.id) return;
+      if (!(login in seen)) {
+        seen[login] = vod.id;
+        seenChanged = true;
+        return;
+      }
+      if (seen[login] === vod.id) return;
+      seen[login] = vod.id;
+      seenChanged = true;
+      const alwaysList = Array.isArray(settings.proAlwaysNotify) ? settings.proAlwaysNotify : [];
+      const neverList = Array.isArray(settings.proNeverNotify) ? settings.proNeverNotify : [];
+      if (neverList.includes(login)) {
+        await appendProLog({ id: login, name: vod.user_name || login, kind: 'vod', result: 'suppressed', reason: 'never' });
+        return;
+      }
+      if (settings.proNotifyMode === 'whitelist' && !alwaysList.includes(login)) {
+        await appendProLog({ id: login, name: vod.user_name || login, kind: 'vod', result: 'suppressed', reason: 'whitelist' });
+        return;
+      }
+      if (settings.proVodKeywordFilter === true && !alwaysList.includes(login)) {
+        const vodTitle = String(vod.title || '').toLowerCase();
+        const excludeKws = parseProKeywords(settings.proExcludeKeywords);
+        if (settings.proExcludeEnabled === true && excludeKws.some((k) => vodTitle.includes(k))) {
+          await appendProLog({ id: login, name: vod.user_name || login, kind: 'vod', result: 'suppressed', reason: 'excluded' });
+          return;
+        }
+        const includeKws = parseProKeywords(settings.proKeywords);
+        const includeOn = settings.proKeywordsEnabled !== undefined ? settings.proKeywordsEnabled === true : includeKws.length > 0;
+        if (includeOn && includeKws.length && !includeKws.some((k) => vodTitle.includes(k))) {
+          await appendProLog({ id: login, name: vod.user_name || login, kind: 'vod', result: 'suppressed', reason: 'keywords' });
+          return;
+        }
+      }
+      if (isInQuietHours(settings) && !alwaysList.includes(login)) {
+        await appendProLog({ id: login, name: vod.user_name || login, kind: 'vod', result: 'deferred', reason: 'quiet' });
+        return;
+      }
+      const notifId = `vod_${vod.id}_${Date.now()}`;
+      notifUrls[notifId] = vod.url || `https://www.twitch.tv/videos/${vod.id}`;
+      chrome.notifications.create(notifId, {
+        type: 'basic',
+        iconUrl: 'icons/icon128.png',
+        title: tsnI18n('vodNewNotification', [vod.user_name || login]),
+        message: vod.title || ''
+      });
+      await appendProLog({ id: login, name: vod.user_name || login, kind: 'vod', result: 'notified', reason: alwaysList.includes(login) ? 'always' : 'ok' });
+    }));
+  }
+  const urlKeys = Object.keys(notifUrls);
+  if (urlKeys.length > 20) {
+    urlKeys.slice(0, urlKeys.length - 20).forEach((k) => delete notifUrls[k]);
+  }
+  await chrome.storage.local.set({ [STORAGE.proVodNotifUrls]: notifUrls });
+  if (seenChanged) await tracker.write({ [STORAGE.proVodSeen]: seen });
+}
 
 async function fetchWithRetry(url, init = {}, label = 'request', options = {}) {
   const maxAttempts = options.maxAttempts || 5;
@@ -431,17 +1612,23 @@ class StreamStateManager {
           url.searchParams.append('user_id', userId);
         });
         
-        const response = await fetchWithTimeout(url.toString(), {
+        const response = await fetchWithRetry(url.toString(), {
           headers: {
             'Authorization': `Bearer ${accessToken}`,
             'Client-Id': TWITCH_CLIENT_ID
           }
-        });
-        
+        }, 'streams batch', { maxAttempts: 3 });
+
         if (!response.ok) {
           const errorText = await response.text();
           if (response.status === 401) {
             await this.handleUnauthorizedToken('token_invalid');
+          }
+          if (response.status === 429) {
+            await noteRateLimit(response);
+            const rateErr = new Error('Twitch API rate limited (429)');
+            rateErr.code = 'rate_limited';
+            throw rateErr;
           }
           console.error(`Twitch API failed for batch ${Math.floor(i / batchSize) + 1}: ${response.status} ${response.statusText}`, errorText);
           throw new Error(`Twitch API failed for batch ${Math.floor(i / batchSize) + 1}: ${response.status} - ${errorText}`);
@@ -487,43 +1674,80 @@ class StreamStateManager {
   async getUserIds(usernames, accessToken) {
     const batchSize = 100;
     const result = {};
-    
-    for (let i = 0; i < usernames.length; i += batchSize) {
-      const batch = usernames.slice(i, i + batchSize);
+    const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+    const cacheObj = await chrome.storage.local.get([STORAGE.userIdCache]);
+    const cache = cacheObj[STORAGE.userIdCache] || {};
+    const now = Date.now();
+    const rateLimited = await isRateLimited();
+    const missing = [];
+    for (const name of usernames) {
+      const login = String(name || '').toLowerCase();
+      if (!login) continue;
+      const entry = cache[login];
+      const normalized = typeof entry === 'string' ? { id: entry, profile_image_url: '', ts: 0 } : entry;
+      if (normalized?.id && (normalized.display_name || rateLimited) && now - Number(normalized.ts || 0) < CACHE_TTL_MS) {
+        result[login] = { id: normalized.id, profile_image_url: normalized.profile_image_url || '', display_name: normalized.display_name || '' };
+      } else {
+        missing.push(login);
+      }
+    }
+
+    let cacheDirty = false;
+    for (let i = 0; i < missing.length; i += batchSize) {
+      const batch = missing.slice(i, i + batchSize);
       const url = new URL(`${TWITCH_API_BASE}/users`);
-      
       batch.forEach(login => {
         url.searchParams.append('login', login);
       });
-      
+
       debugLog(`Fetching user IDs for batch: ${batch.join(', ')}`);
-      
-      const response = await fetchWithTimeout(url.toString(), {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Client-Id': TWITCH_CLIENT_ID
-        }
-      });
-      
+
+      let response;
+      try {
+        response = await fetchWithRetry(url.toString(), {
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+            'Client-Id': TWITCH_CLIENT_ID
+          }
+        }, 'user lookup', { maxAttempts: 3 });
+      } catch (e) {
+        console.warn('User lookup network error, using cached IDs only:', e?.message || e);
+        break;
+      }
+
       if (!response.ok) {
         if (response.status === 401) {
           await this.handleUnauthorizedToken('token_invalid');
+          throw new Error('User lookup failed: 401');
         }
-        console.error(`User lookup failed for batch: ${response.status} ${response.statusText}`);
-        throw new Error(`User lookup failed: ${response.status}`);
+        if (response.status === 429) {
+          await noteRateLimit(response);
+          break;
+        }
+        console.warn(`User lookup failed for batch: ${response.status} ${response.statusText}, using cached IDs only`);
+        break;
       }
-      
+
       const data = await response.json();
       const users = data.data || [];
-      
+
       for (const user of users) {
-        result[user.login.toLowerCase()] = {
+        const login = user.login.toLowerCase();
+        result[login] = {
           id: user.id,
-          profile_image_url: user.profile_image_url
+          profile_image_url: user.profile_image_url,
+          display_name: user.display_name || ''
         };
+        cache[login] = { id: user.id, profile_image_url: user.profile_image_url || '', display_name: user.display_name || '', ts: now };
+        cacheDirty = true;
       }
     }
-    
+
+    if (cacheDirty) {
+      await chrome.storage.local.set({ [STORAGE.userIdCache]: cache });
+    }
+
     debugLog(`Found user IDs for: ${Object.keys(result).join(', ')}`);
     return result;
   }
@@ -533,6 +1757,14 @@ class StreamStateManager {
     try {
       if (!accessToken) {
         throw new Error('Missing Twitch access token');
+      }
+      if (fallbackOnNetworkError && await isRateLimited()) {
+        const cached = await this.getChannelsWithData();
+        const normalized = cached.map(normalizeFollowedChannelEntry).filter(Boolean);
+        if (normalized.length > 0) {
+          debugLog(`Rate limited, using ${normalized.length} cached followed channels`);
+          return normalized;
+        }
       }
 
       debugLog('Getting followed channels with token:', accessToken ? 'present' : 'missing');
@@ -552,6 +1784,12 @@ class StreamStateManager {
       if (userResponse) debugLog('User info response status:', userResponse.status);
 
       if (userResponse && !userResponse.ok) {
+        if (userResponse.status === 429) {
+          await noteRateLimit(userResponse);
+          const err = new Error('Failed to get user info: 429');
+          err.code = 'rate_limited';
+          throw err;
+        }
         const errorText = await userResponse.text();
         if (userResponse.status === 401) {
           await this.handleUnauthorizedToken('token_invalid');
@@ -589,6 +1827,12 @@ class StreamStateManager {
         debugLog(`Followed channels page ${page} response status:`, followResponse.status);
         
         if (!followResponse.ok) {
+          if (followResponse.status === 429) {
+            await noteRateLimit(followResponse);
+            const err = new Error(`Failed to get followed channels page ${page}: 429`);
+            err.code = 'rate_limited';
+            throw err;
+          }
           const errorText = await followResponse.text();
           console.error(`Failed to get followed channels page ${page}: ${followResponse.status} ${followResponse.statusText}`, errorText);
           throw new Error(`Failed to get followed channels page ${page}: ${followResponse.status} - ${errorText}`);
@@ -640,7 +1884,7 @@ class StreamStateManager {
       return result;
       
     } catch (error) {
-      const isNetworkError = error?.retriable || /network request failed/i.test(String(error?.message || ''));
+      const isNetworkError = error?.retriable || error?.code === 'rate_limited' || /network request failed/i.test(String(error?.message || ''));
       if (fallbackOnNetworkError && isNetworkError) {
         const cached = await this.getChannelsWithData();
         const normalized = cached.map(normalizeFollowedChannelEntry).filter(Boolean);
@@ -939,11 +2183,45 @@ class StreamStateManager {
       if (liveMap[id]?.channel) twitchLiveBySlugLower.add(String(id).toLowerCase());
     });
 
+    const proLicense = await getProLicense();
+    const proUnlocked = isProUnlocked(proLicense);
+    const deferredIds = new Set();
+    const proReasons = {};
+    let proDeferState = {};
+    if (proUnlocked) {
+      const deferObj = await this.read([STORAGE.proDeferState]);
+      proDeferState = deferObj[STORAGE.proDeferState] || {};
+    }
+
     for (const id of currentlyLiveIds) {
       if (previous[id]) continue;
 
       const s = liveMap[id];
       if (!s?.channel) continue;
+
+      if (proUnlocked) {
+        const { decision, reason } = proDecisionFor(s, settings, id, Number(lastTimes[id] || 0));
+        proReasons[id] = reason;
+        if (decision === 'defer' || decision === 'suppress') {
+          const stateKey = `${reason}|${s.created_at || ''}`;
+          if (proDeferState[id] !== stateKey) {
+            proDeferState[id] = stateKey;
+            await appendProLog({
+              id,
+              name: s.channel.display_name || id,
+              kind: 'live',
+              result: decision === 'suppress' ? 'suppressed' : 'deferred',
+              reason,
+              viewers: Number(s.viewers || 0)
+            });
+          }
+          if (decision === 'defer') {
+            deferredIds.add(id);
+            continue;
+          }
+          continue;
+        }
+      }
 
       const isKick = id.startsWith('kick:');
 
@@ -971,6 +2249,10 @@ class StreamStateManager {
           message
         });
         lastTimes[id] = Date.now();
+        if (proUnlocked) {
+          delete proDeferState[id];
+          await appendProLog({ id, name: s.channel.display_name || id, kind: 'live', result: 'notified', reason: proReasons[id] || 'ok', viewers: Number(s.viewers || 0) });
+        }
         continue;
       }
 
@@ -995,11 +2277,24 @@ class StreamStateManager {
         message
       });
       lastTimes[id] = Date.now();
+      if (proUnlocked) {
+        delete proDeferState[id];
+        await appendProLog({ id, name: s.channel.display_name || id, kind: 'live', result: 'notified', reason: proReasons[id] || 'ok', viewers: Number(s.viewers || 0) });
+      }
     }
 
     const newIndex = {};
-    currentlyLiveIds.forEach((l) => (newIndex[l] = true));
-    await this.write({ [STORAGE.onlineIndex]: newIndex, [STORAGE.lastNotifiedAt]: lastTimes });
+    currentlyLiveIds.forEach((l) => {
+      if (!deferredIds.has(l)) newIndex[l] = true;
+    });
+    const writes = { [STORAGE.onlineIndex]: newIndex, [STORAGE.lastNotifiedAt]: lastTimes };
+    if (proUnlocked) {
+      Object.keys(proDeferState).forEach((key) => {
+        if (!currentlyLiveIds.includes(key)) delete proDeferState[key];
+      });
+      writes[STORAGE.proDeferState] = proDeferState;
+    }
+    await this.write(writes);
   }
 }
 
@@ -1314,15 +2609,22 @@ async function performPollOnce() {
   const kickChannelsForUI = kickChannelsAll;
   const kickChannelsForNotifications = kickChannelsAll;
 
+  const twitchGated = channels.length > 0 && (await isRateLimited());
   const [twitchResult, kickResult] = await Promise.allSettled([
-    tracker.fetchStatuses(channels),
+    twitchGated
+      ? Promise.reject(Object.assign(new Error('Twitch API rate limited (429), using cached data'), { code: 'rate_limited' }))
+      : tracker.fetchStatuses(channels),
     kickChannelsForUI.length > 0 ? fetchKickStatuses(kickChannelsForUI) : Promise.resolve({})
   ]);
   let twitchLiveMap = {};
   if (twitchResult.status === 'fulfilled') {
     twitchLiveMap = twitchResult.value;
   } else {
-    console.error('poll_error', twitchResult.reason?.message || twitchResult.reason);
+    if (twitchResult.reason?.code === 'rate_limited') {
+      console.warn('poll_rate_limited', twitchResult.reason?.message || twitchResult.reason);
+    } else {
+      console.error('poll_error', twitchResult.reason?.message || twitchResult.reason);
+    }
     twitchLiveMap = null;
   }
   let kickLiveMapForUI = {};
@@ -1341,24 +2643,53 @@ async function performPollOnce() {
   debugLog('Background poll: combined online count:', onlineCount);
   debugLog('Total channels being checked (twitch + kick(UI)):', (channels || []).length + (kickChannelsForUI || []).length);
   
-  await tracker.updateBadge(onlineCount);
   if (twitchLiveMap !== null || channels.length === 0) {
+    await recordInsights(liveMapCombinedForNotifications, {
+      twitchOk: twitchLiveMap !== null,
+      kickOk: kickResult.status === 'fulfilled'
+    });
+    await tracker.updateBadge(onlineCount);
     await tracker.notifyNewLivesCombined(liveMapCombinedForNotifications);
   }
+  maybeRevalidateProLicense().catch(() => {});
+  maybeCheckNewVods().catch((e) => console.error('pro vod check error:', e));
 
   const lastStreamTimes = await tracker.getLastStreamTimes();
   const twitchPayloadBase = (channelsData.length ? channelsData : channels.map((u) => ({ username: u })));
-  const twitchPayload = twitchPayloadBase.map((channelData) => {
-    const username = typeof channelData === 'string' ? channelData : channelData.username;
-    const liveData = (twitchLiveMap && twitchLiveMap[username]) || { username };
-    return {
-      ...liveData,
-      platform: 'twitch',
-      followedAt: typeof channelData === 'object' ? channelData.followedAt : null,
-      displayName: typeof channelData === 'object' ? channelData.displayName : username,
-      lastStreamTime: lastStreamTimes[username] || null
-    };
-  });
+  let twitchPayload;
+  let keepCachedAt = null;
+  if (twitchLiveMap === null && channels.length > 0) {
+    const cachedObj = await tracker.read([STORAGE.cachedStreams, STORAGE.cachedAt]);
+    const cachedPayload = Array.isArray(cachedObj[STORAGE.cachedStreams]) ? cachedObj[STORAGE.cachedStreams] : [];
+    const cachedByLogin = {};
+    cachedPayload
+      .filter((item) => item && (!item.platform || item.platform === 'twitch'))
+      .forEach((item) => { cachedByLogin[String(item.username || '').toLowerCase()] = item; });
+    keepCachedAt = cachedObj[STORAGE.cachedAt] || null;
+    twitchPayload = twitchPayloadBase.map((channelData) => {
+      const username = typeof channelData === 'string' ? channelData : channelData.username;
+      const cachedItem = cachedByLogin[String(username || '').toLowerCase()];
+      return cachedItem || {
+        username,
+        platform: 'twitch',
+        followedAt: typeof channelData === 'object' ? channelData.followedAt : null,
+        displayName: typeof channelData === 'object' ? channelData.displayName : username,
+        lastStreamTime: lastStreamTimes[username] || null
+      };
+    });
+  } else {
+    twitchPayload = twitchPayloadBase.map((channelData) => {
+      const username = typeof channelData === 'string' ? channelData : channelData.username;
+      const liveData = (twitchLiveMap && twitchLiveMap[username]) || { username };
+      return {
+        ...liveData,
+        platform: 'twitch',
+        followedAt: typeof channelData === 'object' ? channelData.followedAt : null,
+        displayName: typeof channelData === 'object' ? channelData.displayName : username,
+        lastStreamTime: lastStreamTimes[username] || null
+      };
+    });
+  }
 
   const kickPayload = kickChannelsForUI.map((slug) => {
     const key = `kick:${slug}`;
@@ -1376,7 +2707,7 @@ async function performPollOnce() {
   
   await tracker.write({
     [STORAGE.cachedStreams]: payload,
-    [STORAGE.cachedAt]: Date.now()
+    [STORAGE.cachedAt]: keepCachedAt || Date.now()
   });
 
   try {
@@ -1467,12 +2798,25 @@ chrome.notifications.onClicked.addListener((notificationId) => {
   let url = null;
 
   const stripTs = (v) => v.replace(/_\d+$/, '');
+  if (notificationId.startsWith('vod_')) {
+    chrome.storage.local.get([STORAGE.proVodNotifUrls], (obj) => {
+      const vodUrl = obj?.[STORAGE.proVodNotifUrls]?.[notificationId];
+      if (vodUrl) chrome.tabs.create({ url: vodUrl });
+    });
+    return;
+  }
   if (notificationId.startsWith('kick_live_') || notificationId.startsWith('kick_immediate_')) {
     const slug = stripTs(notificationId.replace(/^kick_(live|immediate)_/, ''));
-    if (slug) url = `https://kick.com/${encodeURIComponent(slug)}`;
+    if (slug) {
+      url = `https://kick.com/${encodeURIComponent(slug)}`;
+      recordStreamOpen(`kick:${slug.toLowerCase()}`);
+    }
   } else if (notificationId.startsWith('live_') || notificationId.startsWith('immediate_')) {
     const channelName = stripTs(notificationId.replace(/^(live|immediate)_/, ''));
-    if (channelName) url = `https://www.twitch.tv/${encodeURIComponent(channelName)}`;
+    if (channelName) {
+      url = `https://www.twitch.tv/${encodeURIComponent(channelName)}`;
+      recordStreamOpen(channelName.toLowerCase());
+    }
   }
 
   if (url) {
@@ -1513,6 +2857,12 @@ async function applySettingsImport(importData) {
   if (isPlainObject(importData.followDates)) writes[STORAGE.followDates] = importData.followDates;
   if (importData.tsn_favorites && typeof importData.tsn_favorites === 'object') writes.tsn_favorites = normalizeFavorites(importData.tsn_favorites);
   if (isPlainObject(importData.chatTranslationSettings)) writes.chatTranslationSettings = importData.chatTranslationSettings;
+  if (isPlainObject(importData.insights)) {
+    if (isPlainObject(importData.insights.viewerHistory)) writes[STORAGE.viewerHistory] = importData.insights.viewerHistory;
+    if (isPlainObject(importData.insights.streamSessions)) writes[STORAGE.streamSessions] = importData.insights.streamSessions;
+    if (isPlainObject(importData.insights.vodSessions)) writes[STORAGE.vodSessions] = importData.insights.vodSessions;
+    if (isPlainObject(importData.insights.watchStats)) writes[STORAGE.watchStats] = importData.insights.watchStats;
+  }
   if (Object.keys(writes).length === 0) throw new Error(tsnI18n('driveImportInvalidFormat'));
   await tracker.write(writes);
 
@@ -1590,7 +2940,11 @@ async function buildSettingsExportPayload() {
 
   const localData = await chrome.storage.local.get([
     'tsn_favorites',
-    'chatTranslationSettings'
+    'chatTranslationSettings',
+    STORAGE.viewerHistory,
+    STORAGE.streamSessions,
+    STORAGE.vodSessions,
+    STORAGE.watchStats
   ]);
 
   const localTimestamp = (() => {
@@ -1613,7 +2967,13 @@ async function buildSettingsExportPayload() {
     notificationSettings: allData[STORAGE.notificationSettings] || {},
     followDates: allData[STORAGE.followDates] || {},
     tsn_favorites: normalizeFavorites(localData.tsn_favorites),
-    chatTranslationSettings: localData.chatTranslationSettings || {}
+    chatTranslationSettings: localData.chatTranslationSettings || {},
+    insights: {
+      viewerHistory: localData[STORAGE.viewerHistory] || {},
+      streamSessions: localData[STORAGE.streamSessions] || {},
+      vodSessions: localData[STORAGE.vodSessions] || {},
+      watchStats: localData[STORAGE.watchStats] || {}
+    }
   };
 }
 
@@ -2008,7 +3368,7 @@ async function checkBackgroundAudioOffline(twitchLiveMap) {
   }
 }
 
-const CONTENT_SCRIPT_ALLOWED = new Set(['chatters:count', 'streams:list', 'audio:status']);
+const CONTENT_SCRIPT_ALLOWED = new Set(['chatters:count', 'streams:list', 'audio:status', 'watch:tick']);
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.target === OFFSCREEN_TARGET) return;
   const fromExtensionPage = typeof sender?.url === 'string' && sender.url.startsWith(`chrome-extension://${chrome.runtime.id}/`);
@@ -2304,7 +3664,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             } catch (_) {}
 
             // 同名 Twitch 也正直播：不發 Kick 立即通知（只走 Twitch 通知）
-            if (!isTwitchLive) {
+            const kickProLicense = await getProLicense();
+            const kickProDeferred = isProUnlocked(kickProLicense) && proDecisionFor(liveKickMap[kickId], settings, kickId).decision !== 'allow';
+            if (!isTwitchLive && !kickProDeferred) {
               const kickStream = liveKickMap[kickId];
               const kickGamePart = kickStream?.game ? ` — ${kickStream.game}` : '';
               const kickMessage = `${kickStream.channel.status}${kickGamePart}`;
@@ -2332,7 +3694,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const liveMap = await tracker.fetchStatuses([channelId]);
         const isLive = liveMap[channelId] && liveMap[channelId].channel;
         
-        if (isLive) {
+        const twitchProLicense = await getProLicense();
+        const twitchProDeferred = isLive && isProUnlocked(twitchProLicense) && proDecisionFor(liveMap[channelId], settings, channelId).decision !== 'allow';
+        if (isLive && !twitchProDeferred) {
           const stream = liveMap[channelId];
           debugLog(`Sending immediate notification for ${channelId}: ${stream.channel.display_name}`);
           
@@ -2389,6 +3753,37 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (next.sharedChatSourceEnabled === undefined) {
           next.sharedChatSourceEnabled = false;
         }
+        next.proKeywords = String(next.proKeywords || '').slice(0, 500);
+        next.proKeywordsEnabled = next.proKeywordsEnabled !== undefined
+          ? next.proKeywordsEnabled === true
+          : next.proKeywords.trim().length > 0;
+        next.proQuietEnabled = next.proQuietEnabled === true;
+        if (!/^\d{1,2}:\d{2}$/.test(String(next.proQuietStart || ''))) next.proQuietStart = '23:00';
+        if (!/^\d{1,2}:\d{2}$/.test(String(next.proQuietEnd || ''))) next.proQuietEnd = '08:00';
+        next.proViewerThreshold = Math.min(1000000, Math.max(0, Math.floor(Number(next.proViewerThreshold) || 0)));
+        next.proThresholdEnabled = next.proThresholdEnabled !== undefined
+          ? next.proThresholdEnabled === true
+          : next.proViewerThreshold > 0;
+        const cleanProIdList = (v) => Array.from(new Set(
+          (Array.isArray(v) ? v : [])
+            .map((x) => String(x || '').toLowerCase().trim())
+            .filter((x) => /^(kick:)?[a-z0-9_]{1,30}$/.test(x))
+        )).slice(0, 200);
+        next.proAlwaysNotify = cleanProIdList(next.proAlwaysNotify);
+        next.proNeverNotify = cleanProIdList(next.proNeverNotify).filter((x) => !next.proAlwaysNotify.includes(x));
+        next.proVodNotify = next.proVodNotify === true;
+        next.proExcludeKeywords = String(next.proExcludeKeywords || '').slice(0, 500);
+        next.proExcludeEnabled = next.proExcludeEnabled === true;
+        next.proNotifyMode = next.proNotifyMode === 'whitelist' ? 'whitelist' : 'all';
+        next.proCooldownEnabled = next.proCooldownEnabled === true;
+        next.proCooldownMin = Math.min(720, Math.max(1, Math.floor(Number(next.proCooldownMin) || 30)));
+        next.proQuietDays = Array.from(new Set(
+          (Array.isArray(next.proQuietDays) ? next.proQuietDays : [0, 1, 2, 3, 4, 5, 6])
+            .map((d) => Math.floor(Number(d)))
+            .filter((d) => d >= 0 && d <= 6)
+        ));
+        next.proVodKeywordFilter = next.proVodKeywordFilter === true;
+        next.proInsightsRecord = next.proInsightsRecord !== false;
         
         
         if (next.translationEnabled === undefined) {
@@ -2405,6 +3800,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         
         await tracker.write({ [STORAGE.settings]: next });
+        const proFieldsChanged = ['proKeywords', 'proKeywordsEnabled', 'proQuietEnabled', 'proQuietStart', 'proQuietEnd', 'proViewerThreshold', 'proThresholdEnabled', 'proAlwaysNotify', 'proNeverNotify', 'proVodNotify', 'proExcludeKeywords', 'proExcludeEnabled', 'proNotifyMode', 'proCooldownEnabled', 'proCooldownMin', 'proQuietDays', 'proVodKeywordFilter']
+          .some((k) => JSON.stringify(existingSettings[k]) !== JSON.stringify(next[k]));
+        if (proFieldsChanged) await pruneProOnlineIndex();
         await chrome.alarms.clear('tsn_poll_v1');
         chrome.alarms.create('tsn_poll_v1', { periodInMinutes: next.pollMinutes });
         
@@ -2837,48 +4235,79 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     if (msg?.type === 'users:getInfoBatch') {
       try {
-        const logins = Array.isArray(msg.logins) ? msg.logins.filter(Boolean) : [];
+        const logins = Array.isArray(msg.logins) ? msg.logins.filter(Boolean).map((l) => String(l).toLowerCase()) : [];
         if (logins.length === 0) {
           sendResponse({ ok: true, users: {} });
           return;
         }
-        const accessToken = await tracker.ensureAccessToken({ interactive: false });
-        if (!accessToken) {
-          throw new Error('Not authorized');
-        }
-        const batchSize = 100;
+        const INFO_TTL_MS = 12 * 60 * 60 * 1000;
+        const cacheData = await tracker.read([STORAGE.userInfoCache]);
+        const infoCache = (cacheData[STORAGE.userInfoCache] && typeof cacheData[STORAGE.userInfoCache] === 'object')
+          ? cacheData[STORAGE.userInfoCache] : {};
         const resultMap = {};
-        for (let i = 0; i < logins.length; i += batchSize) {
-          const batch = logins.slice(i, i + batchSize);
-          const url = new URL(`${TWITCH_API_BASE}/users`);
-          batch.forEach(login => url.searchParams.append('login', String(login).toLowerCase()));
-          const resp = await fetchWithTimeout(url.toString(), {
-            headers: {
-              'Authorization': `Bearer ${accessToken}`,
-              'Client-Id': TWITCH_CLIENT_ID
-            }
-          });
-          if (!resp.ok) {
-            const t = await resp.text();
-            if (resp.status === 401) {
-              await tracker.handleUnauthorizedToken('token_invalid');
-            }
-            throw new Error(`users lookup failed: ${resp.status} ${t}`);
+        const stale = [];
+        const now = Date.now();
+        logins.forEach((login) => {
+          const entry = infoCache[login];
+          if (entry && entry.ts && now - entry.ts < INFO_TTL_MS) {
+            resultMap[login] = { id: entry.id, login: entry.login, display_name: entry.display_name, description: entry.description || '', profile_image_url: entry.profile_image_url || '' };
+          } else {
+            stale.push(login);
           }
-          const data = await resp.json();
-          const users = data?.data || [];
-          users.forEach(u => {
-            resultMap[String(u.login).toLowerCase()] = {
-              id: u.id,
-              login: u.login,
-              display_name: u.display_name,
-              description: u.description || '',
-              profile_image_url: u.profile_image_url || ''
-            };
-          });
-          if (i + batchSize < logins.length) {
-            await new Promise(r => setTimeout(r, 60));
+        });
+        if (stale.length) {
+          const accessToken = await tracker.ensureAccessToken({ interactive: false });
+          if (accessToken && !(await isRateLimited())) {
+            const batchSize = 100;
+            for (let i = 0; i < stale.length; i += batchSize) {
+              const batch = stale.slice(i, i + batchSize);
+              const url = new URL(`${TWITCH_API_BASE}/users`);
+              batch.forEach((login) => url.searchParams.append('login', login));
+              const resp = await fetchWithTimeout(url.toString(), {
+                headers: {
+                  'Authorization': `Bearer ${accessToken}`,
+                  'Client-Id': TWITCH_CLIENT_ID
+                }
+              });
+              if (!resp.ok) {
+                if (resp.status === 429) {
+                  await noteRateLimit(resp);
+                  debugLog('users:getInfoBatch rate limited, using cached info');
+                  break;
+                }
+                if (resp.status === 401) {
+                  await tracker.handleUnauthorizedToken('token_invalid');
+                  break;
+                }
+                debugLog('users:getInfoBatch lookup failed:', resp.status);
+                break;
+              }
+              const data = await resp.json();
+              const users = data?.data || [];
+              users.forEach((u) => {
+                const key = String(u.login).toLowerCase();
+                const entry = {
+                  id: u.id,
+                  login: u.login,
+                  display_name: u.display_name,
+                  description: u.description || '',
+                  profile_image_url: u.profile_image_url || '',
+                  ts: now
+                };
+                infoCache[key] = entry;
+                resultMap[key] = { id: entry.id, login: entry.login, display_name: entry.display_name, description: entry.description, profile_image_url: entry.profile_image_url };
+              });
+              if (i + batchSize < stale.length) {
+                await new Promise((r) => setTimeout(r, 60));
+              }
+            }
+            await tracker.write({ [STORAGE.userInfoCache]: infoCache });
           }
+          stale.forEach((login) => {
+            if (resultMap[login]) return;
+            const entry = infoCache[login];
+            if (entry) resultMap[login] = { id: entry.id, login: entry.login, display_name: entry.display_name, description: entry.description || '', profile_image_url: entry.profile_image_url || '' };
+          });
         }
         sendResponse({ ok: true, users: resultMap });
       } catch (e) {
@@ -3027,6 +4456,104 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     if (msg?.type === 'vods:get') {
       await handleVodRequest(msg, sendResponse);
+      return;
+    }
+    if (msg?.type === 'pro:status') {
+      try {
+        sendResponse({ ok: true, ...(await getProStatus()) });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e?.message || e) });
+      }
+      return;
+    }
+    if (msg?.type === 'pro:activate') {
+      try {
+        sendResponse(await activateProLicense(msg.key));
+      } catch (e) {
+        sendResponse({ ok: false, error: 'network' });
+      }
+      return;
+    }
+    if (msg?.type === 'pro:deactivate') {
+      try {
+        sendResponse(await deactivateProLicense());
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e?.message || e) });
+      }
+      return;
+    }
+    if (msg?.type === 'schedule:upcoming') {
+      try {
+        const license = await getProLicense();
+        const unlocked = isProUnlocked(license);
+        sendResponse({ ok: true, unlocked, ...(await buildScheduleUpcoming(msg.showUnreliable === true)) });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e?.message || e) });
+      }
+      return;
+    }
+    if (msg?.type === 'schedule:refresh') {
+      const obj = await chrome.storage.local.get([STORAGE.channels]);
+      const logins = (Array.isArray(obj[STORAGE.channels]) ? obj[STORAGE.channels] : [])
+        .map((s) => String(s || '').toLowerCase())
+        .filter((s) => /^[a-z0-9_]{1,30}$/.test(s));
+      await refreshScheduleSegmentsInBackground(logins, true);
+      sendResponse({ ok: true });
+      return;
+    }
+    if (msg?.type === 'schedule:get') {
+      try {
+        const license = await getProLicense();
+        if (!isProUnlocked(license)) {
+          sendResponse({ ok: false, error: 'locked' });
+          return;
+        }
+        const schedule = await getNextStreamSchedule(msg.username);
+        let patternText = '';
+        if (!schedule.nextStart) {
+          const login = String(msg.username || '').toLowerCase();
+          const vodMap = await getVodSessionsMap([login]).catch(() => ({}));
+          const sessObj = await tracker.read([STORAGE.streamSessions]);
+          const merged = mergeSessions(
+            sessObj[STORAGE.streamSessions]?.[login] || [],
+            vodMap[login] || []
+          );
+          patternText = formatPatternText(computePatternHours(merged));
+        }
+        sendResponse({ ok: true, ...schedule, patternText });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e?.message || e) });
+      }
+      return;
+    }
+    if (msg?.type === 'insights:get') {
+      try {
+        const license = await getProLicense();
+        const unlocked = isProUnlocked(license);
+        sendResponse({ ok: true, unlocked, ...(await buildInsights()) });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e?.message || e) });
+      }
+      return;
+    }
+    if (msg?.type === 'insights:clear') {
+      try {
+        await chrome.storage.local.remove([STORAGE.viewerHistory, STORAGE.streamSessions, STORAGE.vodSessions, STORAGE.watchStats, STORAGE.audioTick]);
+        watchTickByTab.clear();
+        sendResponse({ ok: true });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e?.message || e) });
+      }
+      return;
+    }
+    if (msg?.type === 'watch:tick') {
+      await recordWatchTick(msg, sender);
+      sendResponse({ ok: true });
+      return;
+    }
+    if (msg?.type === 'stats:open') {
+      await recordStreamOpen(msg.id);
+      sendResponse({ ok: true });
       return;
     }
     if (msg?.type === 'audio:stop') {
