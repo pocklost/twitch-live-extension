@@ -1,6 +1,6 @@
 importScripts('cloud-drive.js');
 const TSN_DEBUG = false;
-const debugLog = (...args) => { if (TSN_DEBUG) debugLog(...args); };
+const debugLog = (...args) => { if (TSN_DEBUG) console.log(...args); };
 
 const TWITCH_API_BASE = 'https://api.twitch.tv/helix';
 const TWITCH_OAUTH_BASE = 'https://id.twitch.tv/oauth2/authorize';
@@ -10,11 +10,8 @@ const TWITCH_CLIENT_ID = 'pujtelt7e3go829amtruwhoeido1rx';
 const TWITCH_GQL_CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko';
 const REDIRECT_URI = chrome.identity ? chrome.identity.getRedirectURL() : 'https://www.twitch.tv';
 
-// Kick (client-credentials public polling)
-const KICK_PUBLIC_CHANNEL_API = 'https://api.kick.com/public/v1/channels?slug=';
-const KICK_OAUTH_TOKEN_BASE = 'https://id.kick.com/oauth/token';
-const KICK_CLIENT_ID = '01K36JDZPC2X6DM9YN8NBJDMCH';
-const KICK_CLIENT_SECRET = '1772e9969e4a9f42853975c66cb5b3c54f2aba8e2b6de2ba34179f83ff53ced5';
+const KICK_CLIENT_ID = '01KMMHREMH5MS721D9P2F2GP9Y';
+const KICK_CLIENT_SECRET = '1264c5e1975402a40b526b7d3613118e36bf218c826ea32dab2d69c49dc30a46';
 const AUTO_AUTH_BLOCK_MS = 12 * 60 * 60 * 1000;
 
 const STORAGE = {
@@ -30,8 +27,6 @@ const STORAGE = {
   lastStreamTimes: 'tsn_last_stream_times',
   cachedStreams: 'tsn_cached_streams',
   cachedAt: 'tsn_cached_at',
-  kickAppAccessToken: 'tsn_kick_app_access_token',
-  kickAppTokenExpiry: 'tsn_kick_app_token_expiry',
   countdownStartTime: 'tsn_countdown_start_time',
   pollInterval: 'tsn_poll_interval',
   authAutoBlockedUntil: 'tsn_auth_auto_blocked_until',
@@ -196,6 +191,25 @@ async function getProStatus() {
   };
 }
 
+async function getProfileEmail() {
+  try {
+    if (!chrome.identity?.getProfileUserInfo) return '';
+    const info = await chrome.identity.getProfileUserInfo({ accountStatus: 'ANY' });
+    return String(info?.email || '').trim().toLowerCase();
+  } catch (_) {
+    return '';
+  }
+}
+
+async function payhipZeroUses(key) {
+  for (let i = 0; i < 10; i++) {
+    const check = await payhipVerifyLicense(key);
+    if (check.state !== 'valid' || Number(check.data?.uses || 0) <= 0) return;
+    const ok = await payhipAdjustUsage(key, -1);
+    if (!ok) return;
+  }
+}
+
 async function activateProLicense(rawKey) {
   const key = String(rawKey || '').trim();
   if (!key) return { ok: false, error: 'empty' };
@@ -209,11 +223,26 @@ async function activateProLicense(rawKey) {
   const uses = Number(result.data?.uses || 0);
   const deviceId = await getDeviceId();
   const accountHash = await getAccountHash();
-  if (existing?.key === key && existing?.accountHash && accountHash && existing.accountHash !== accountHash) {
-    return { ok: false, error: 'limit' };
-  }
-  const alreadyCounted = existing?.key === key && existing?.counted === true;
-  if (!alreadyCounted) {
+
+  // 同台電腦偵測（只靠 Payhip 與本機資訊）：
+  // 1) 本機/同步儲存裡有這組序號的啟用紀錄；2) Google 帳號雜湊與紀錄相同；
+  // 3) Payhip 回傳的購買 email 與目前 Chrome 登入帳號相同。
+  // 任一成立就視為同台電腦：次數自動歸零重計，不擋。
+  const buyerEmail = String(result.data?.buyer_email || '').trim().toLowerCase();
+  const googleEmail = await getProfileEmail();
+  const sameRecord = existing?.key === key && existing?.counted === true;
+  const sameAccount = !!(existing?.key === key && accountHash && existing?.accountHash && existing.accountHash === accountHash);
+  const sameBuyer = !!(buyerEmail && googleEmail && buyerEmail === googleEmail);
+  const sameComputer = sameRecord || sameAccount || sameBuyer;
+
+  if (sameComputer) {
+    if (uses > 1) {
+      await payhipZeroUses(key);
+      await payhipAdjustUsage(key, +1);
+    } else if (uses === 0) {
+      await payhipAdjustUsage(key, +1);
+    }
+  } else {
     if (uses >= PRO_MAX_USES) return { ok: false, error: 'limit' };
     await payhipAdjustUsage(key, +1);
   }
@@ -440,28 +469,25 @@ function computePatternHours(sessionsForId) {
   const recent = starts.filter((ts) => ts >= now - 5 * 24 * 60 * 60 * 1000);
   const recentDays = new Set(recent.map(dayKey));
   if (recentDays.size < 3) return null;
-  const mins = recent.map(minuteOfDay).sort((a, b) => a - b);
-  let minSpread = Infinity;
-  for (let i = 0; i < mins.length; i++) {
-    const windowEnd = mins[i] + 90;
-    const inWindow = mins.filter((m) => m >= mins[i] && m <= windowEnd).length;
-    if (inWindow >= 3) { minSpread = 90; break; }
-    const wrapCount = mins.filter((m) => m >= mins[i] || m <= (mins[i] + 90) % 1440).length;
-    if (mins[i] + 90 >= 1440 && wrapCount >= 3) { minSpread = 90; break; }
-  }
-  if (minSpread === Infinity) return null;
-  const counts = {};
-  const latest = {};
-  starts.forEach((ts) => {
-    const h = new Date(ts).getHours();
-    counts[h] = (counts[h] || 0) + 1;
-    latest[h] = Math.max(latest[h] || 0, ts);
+  // Find the 90-minute window holding the most recent starts (ties: latest window).
+  let best = null;
+  recent.forEach((ts) => {
+    const startMin = minuteOfDay(ts);
+    const inWindow = recent.filter((x) => {
+      const m = minuteOfDay(x);
+      return startMin + 90 >= 1440 ? (m >= startMin || m <= (startMin + 90) % 1440) : (m >= startMin && m <= startMin + 90);
+    });
+    if (inWindow.length < 3) return;
+    const latestInWindow = Math.max(...inWindow);
+    if (!best || inWindow.length > best.list.length || (inWindow.length === best.list.length && latestInWindow > best.latest)) {
+      best = { list: inWindow, latest: latestInWindow, startMin };
+    }
   });
-  const sorted = Object.entries(counts)
-    .map(([h, c]) => ({ h: Number(h), c, latest: latest[h] }))
-    .sort((a, b) => (b.c - a.c) || (b.latest - a.latest));
-  const top = sorted.slice(0, 2).map((x) => x.h).sort((a, b) => a - b);
-  return top;
+  if (!best) return null;
+  // Display only the hours inside the qualifying cluster, in window order.
+  const offset = (ts) => (minuteOfDay(ts) - best.startMin + 1440) % 1440;
+  const hours = [...new Set(best.list.slice().sort((a, b) => offset(a) - offset(b)).map((ts) => new Date(ts).getHours()))];
+  return hours;
 }
 
 function computeWeekdayPattern(sessionsForId) {
@@ -1053,6 +1079,30 @@ async function buildScheduleUpcoming(showUnreliable) {
       if (startedAt && !Number.isNaN(Date.parse(startedAt))) liveStartMap[login] = startedAt;
     }
   });
+  const nameById = {};
+  const avatarById = {};
+  (Array.isArray(obj[STORAGE.cachedStreams]) ? obj[STORAGE.cachedStreams] : []).forEach((item) => {
+    const login = String(item?.username || '').toLowerCase();
+    if (!login || item.platform === 'kick') return;
+    if (item.channel?.display_name) nameById[login] = item.channel.display_name;
+    if (item.channel?.profile_image_url) avatarById[login] = item.channel.profile_image_url;
+  });
+  let userInfos = {};
+  try {
+    const accessToken = await tracker.ensureAccessToken({ interactive: false }).catch(() => null);
+    if (accessToken && logins.length) {
+      userInfos = await tracker.getUserIds(logins, accessToken);
+    }
+  } catch (_) {}
+  Object.entries(userInfos).forEach(([login, info]) => {
+    if (info?.profile_image_url && !avatarById[login]) avatarById[login] = info.profile_image_url;
+    if (info?.display_name && !nameById[login]) nameById[login] = info.display_name;
+  });
+  Object.entries(infoCache).forEach(([login, info]) => {
+    const data = info?.data || info;
+    if (data?.profile_image_url && !avatarById[login]) avatarById[login] = data.profile_image_url;
+    if (data?.display_name && !nameById[login]) nameById[login] = data.display_name;
+  });
   const now = Date.now();
   const items = [];
   let unreliableCount = 0;
@@ -1067,7 +1117,6 @@ async function buildScheduleUpcoming(showUnreliable) {
     const unverified = !reliability || reliability.rate < 0.5;
     if (unverified) unreliableCount++;
     if (unverified && !showUnreliable) return;
-    const info = infoCache[login] || {};
     const todayKey = new Date(now).toDateString();
     const streamedTodayEnded = !liveSet.has(login) && list.some((x) => x?.start && x?.end && x.end <= now && new Date(x.start).toDateString() === todayKey);
     segments.forEach((seg) => {
@@ -1080,8 +1129,8 @@ async function buildScheduleUpcoming(showUnreliable) {
       if (streamedTodayEnded && startsToday) return;
       items.push({
         id: login,
-        name: info.display_name || login,
-        avatar: info.profile_image_url || '',
+        name: nameById[login] || login,
+        avatar: avatarById[login] || '',
         live: isLiveNow && (start <= now || startsToday),
         actualStart: isLiveNow ? (liveStartMap[login] || '') : '',
         reliability,
@@ -1104,11 +1153,10 @@ async function buildScheduleUpcoming(showUnreliable) {
     const sessionsWeek = list.filter((x) => x?.start && x.start >= weekAgo).length;
     if (!sessionsWeek) return;
     if (liveSet.has(login)) return;
-    const info = infoCache[login] || {};
     typical.push({
       id: login,
-      name: info.display_name || login,
-      avatar: info.profile_image_url || '',
+      name: nameById[login] || login,
+      avatar: avatarById[login] || '',
       live: liveSet.has(login),
       hours,
       avgMin,
@@ -2318,51 +2366,78 @@ async function handleVodRequest(msg, sendResponse) {
   }
 }
 
-let kickTokenInFlight = null;
-async function getKickAppAccessToken() {
-  if (kickTokenInFlight) return kickTokenInFlight;
-  kickTokenInFlight = getKickAppAccessTokenOnce().finally(() => { kickTokenInFlight = null; });
-  return kickTokenInFlight;
+let kickTokenCache = { token: '', expiresAt: 0 };
+let kickTokenPending = null;
+const kickInfoCache = new Map();
+
+async function getKickAccessToken(force = false) {
+  if (!force && kickTokenPending) return kickTokenPending;
+  const task = fetchKickAccessToken(force);
+  if (!force) {
+    kickTokenPending = task;
+    task.finally(() => { if (kickTokenPending === task) kickTokenPending = null; }).catch(() => {});
+  }
+  return task;
 }
-async function getKickAppAccessTokenOnce() {
-  const { [STORAGE.kickAppAccessToken]: accessToken, [STORAGE.kickAppTokenExpiry]: expiresAt } = await chrome.storage.local.get([
-    STORAGE.kickAppAccessToken,
-    STORAGE.kickAppTokenExpiry
-  ]);
 
-  if (accessToken && expiresAt && Date.now() < expiresAt - 60000) {
-    return accessToken;
+async function fetchKickAccessToken(force = false) {
+  const now = Date.now();
+  if (!force && kickTokenCache.token && now < kickTokenCache.expiresAt - 60000) return kickTokenCache.token;
+  if (!force) {
+    try {
+      const stored = await chrome.storage.local.get('tsn_kick_token');
+      const parsed = stored?.tsn_kick_token;
+      if (parsed?.token && now < Number(parsed.expiresAt || 0) - 60000) {
+        kickTokenCache = { token: parsed.token, expiresAt: Number(parsed.expiresAt) };
+        return parsed.token;
+      }
+    } catch (_) {}
   }
-
-  const body = new URLSearchParams({
-    grant_type: 'client_credentials',
-    client_id: KICK_CLIENT_ID,
-    client_secret: KICK_CLIENT_SECRET
-  });
-
-  const response = await fetchWithTimeout(KICK_OAUTH_TOKEN_BASE, {
+  const res = await fetchWithTimeout('https://id.kick.com/oauth/token', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'Accept': 'application/json'
-    },
-    body
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+    body: new URLSearchParams({
+      grant_type: 'client_credentials',
+      client_id: KICK_CLIENT_ID,
+      client_secret: KICK_CLIENT_SECRET
+    }).toString()
   });
-
-  if (!response.ok) {
-    const errorText = await response.text().catch(() => '');
-    throw new Error(`Kick app token failed: ${response.status} - ${errorText}`);
-  }
-
-  const json = await response.json();
-  const newExpiresAt = Date.now() + (Math.max(300, Number(json.expires_in) || 3600) * 1000);
-
-  await chrome.storage.local.set({
-    [STORAGE.kickAppAccessToken]: json.access_token,
-    [STORAGE.kickAppTokenExpiry]: newExpiresAt
-  });
-
+  if (!res.ok) throw new Error('kick token ' + res.status);
+  const json = await res.json();
+  const expiresAt = now + Math.max(300, Number(json.expires_in) || 3600) * 1000;
+  kickTokenCache = { token: json.access_token, expiresAt };
+  try { await chrome.storage.local.set({ tsn_kick_token: kickTokenCache }); } catch (_) {}
   return json.access_token;
+}
+
+async function fetchKickChannelInfo(slug) {
+  const now = Date.now();
+  const cached = kickInfoCache.get(slug);
+  if (cached && now - cached.ts < 30000) return cached.info;
+  let token = await getKickAccessToken();
+  let res = await fetchWithTimeout('https://api.kick.com/public/v1/channels?slug=' + encodeURIComponent(slug), {
+    headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' }
+  });
+  if (res.status === 401) {
+    token = await getKickAccessToken(true);
+    res = await fetchWithTimeout('https://api.kick.com/public/v1/channels?slug=' + encodeURIComponent(slug), {
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' }
+    });
+  }
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  const info = data?.data?.[0] || null;
+  kickInfoCache.set(slug, { info, ts: now });
+  return info;
+}
+
+async function fetchKickChannelInfos(slugs) {
+  const infos = {};
+  if (!slugs.length) return infos;
+  await Promise.all(slugs.map(async (slug) => {
+    try { infos[slug] = await fetchKickChannelInfo(slug); } catch (_) { infos[slug] = null; }
+  }));
+  return infos;
 }
 
 function getKickStartedAt(channelInfo) {
@@ -2384,29 +2459,6 @@ function getKickStartedAt(channelInfo) {
   }
 
   return val;
-}
-
-async function fetchKickPublicChannelInfo(slug) {
-  const appToken = await getKickAppAccessToken();
-  const apiUrl = `${KICK_PUBLIC_CHANNEL_API}${encodeURIComponent(slug)}`;
-
-  const response = await fetchWithTimeout(apiUrl, {
-    headers: {
-      Authorization: `Bearer ${appToken}`,
-      Accept: 'application/json'
-    }
-  });
-
-  if (!response.ok) {
-    if (response.status === 401) {
-      await chrome.storage.local.remove([STORAGE.kickAppAccessToken, STORAGE.kickAppTokenExpiry]).catch(() => {});
-    }
-    const errorText = await response.text().catch(() => '');
-    throw new Error(`Kick public channel failed: ${response.status} - ${errorText}`);
-  }
-
-  const data = await response.json();
-  return data?.data?.[0] || null;
 }
 
 /** 角標 / 統計用：同名（不分大小寫）同時開台只算 Twitch 直播一格 */
@@ -2436,16 +2488,10 @@ async function fetchKickStatuses(slugs, { concurrency = 8 } = {}) {
     result[`kick:${slug}`] = undefined;
   });
 
-  for (let i = 0; i < unique.length; i += concurrency) {
-    const batch = unique.slice(i, i + concurrency);
-    const infos = await Promise.all(
-      batch.map((slug) =>
-        fetchKickPublicChannelInfo(slug)
-          .then((info) => ({ slug, info }))
-          .catch(() => ({ slug, info: null }))
-      )
-    );
+  const infoMap = await fetchKickChannelInfos(unique);
+  const infos = unique.map((slug) => ({ slug, info: infoMap[slug] || null }));
 
+  {
     infos.forEach(({ slug, info }) => {
       const isLive = info?.stream?.is_live === true || info?.stream?.isLive === true;
       if (!info || !isLive) return;

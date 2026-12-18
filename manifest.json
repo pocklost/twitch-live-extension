@@ -34,16 +34,14 @@
     "https://id.twitch.tv/*",
     "https://www.twitch.tv/*",
     "https://gql.twitch.tv/*",
-    "https://api.kick.com/*",
-    "https://id.kick.com/*",
     "https://translate.googleapis.com/*",
-    "https://api-edge.cognitive.microsofttranslator.com/*",
     "https://edge.microsoft.com/*",
     "https://www.googleapis.com/*",
-    "https://accounts.google.com/*",
     "https://usher.ttvnw.net/*",
     "https://*.ttvnw.net/*",
-    "https://payhip.com/*"
+    "https://payhip.com/*",
+    "https://api.kick.com/*",
+    "https://id.kick.com/*"
   ],
   "content_scripts": [
     {
@@ -80,7 +78,7 @@
     }
   ],
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; media-src 'self' blob: https://usher.ttvnw.net https://*.ttvnw.net; connect-src 'self' https://api.twitch.tv https://id.twitch.tv https://gql.twitch.tv https://usher.ttvnw.net https://*.ttvnw.net https://api.kick.com https://id.kick.com https://translate.googleapis.com https://api-edge.cognitive.microsofttranslator.com https://edge.microsoft.com https://www.googleapis.com https://accounts.google.com https://payhip.com; frame-ancestors 'none'; base-uri 'self';"
+    "extension_pages": "script-src 'self'; object-src 'self'; media-src 'self' blob: https://usher.ttvnw.net https://*.ttvnw.net; connect-src 'self' https://api.twitch.tv https://id.twitch.tv https://gql.twitch.tv https://usher.ttvnw.net https://*.ttvnw.net https://api.kick.com https://id.kick.com https://translate.googleapis.com https://edge.microsoft.com https://www.googleapis.com https://payhip.com; frame-ancestors 'none'; base-uri 'self';"
   },
   "minimum_chrome_version": "116",
   "options_page": "pro.html"

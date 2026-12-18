@@ -1101,7 +1101,7 @@
     "message": "这组序列号已被停用（可能已退款）。"
   },
   "proLimitReached": {
-    "message": "这组序号已在其他装置启用。请先在该装置停用；若该装置已移除扩展，请联系卖家重置后再启用。"
+    "message": "这组序号已在其他装置启用。请先在该装置停用；若该装置已移除扩展，可至自助重置页重置：https://live-pro-reset.poc27.workers.dev/reset"
   },
   "proNetworkError": {
     "message": "连接失败，请稍后再试。"
