@@ -1511,5 +1511,8 @@
   },
   "proInsightsDeleteConfirm": {
     "message": "削除"
+  },
+  "driveAuthCancelled": {
+    "message": "Google ログインがキャンセルされました"
   }
 }

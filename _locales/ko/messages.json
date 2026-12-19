@@ -1511,5 +1511,8 @@
   },
   "proInsightsDeleteConfirm": {
     "message": "삭제"
+  },
+  "driveAuthCancelled": {
+    "message": "Google 로그인이 취소되었습니다"
   }
 }

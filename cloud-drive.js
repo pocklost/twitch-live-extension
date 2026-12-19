@@ -68,12 +68,44 @@ function oauthNotConfiguredError() {
   return new Error(tsnI18n('driveNotConfigured'));
 }
 
-function getAuthToken(interactive) {
+const DRIVE_TOKEN_KEY = 'tsn_drive_token';
+const GOOGLE_HL = { zh_TW: 'zh-TW', zh_CN: 'zh-CN', en: 'en', ja: 'ja', ko: 'ko' };
+
+async function getGoogleHl() {
+  try {
+    const data = await new Promise((resolve) => chrome.storage.local.get(['tsn_settings'], resolve));
+    const lang = data?.tsn_settings?.language;
+    const valid = ['zh_TW', 'zh_CN', 'en', 'ja', 'ko'].includes(lang) ? lang : tsnDetectBrowserLocale();
+    return GOOGLE_HL[valid] || 'en';
+  } catch (_) {
+    return 'en';
+  }
+}
+
+async function getCachedDriveToken() {
+  try {
+    const data = await new Promise((resolve) => chrome.storage.local.get([DRIVE_TOKEN_KEY], resolve));
+    const rec = data?.[DRIVE_TOKEN_KEY];
+    if (rec?.token && rec.expiresAt > Date.now() + 60000) return rec.token;
+  } catch (_) {}
+  return null;
+}
+
+async function cacheDriveToken(token, expiresInSec) {
+  try {
+    const expiresAt = Date.now() + Math.max(60, Number(expiresInSec) || 3600) * 1000;
+    await new Promise((resolve) => chrome.storage.local.set({ [DRIVE_TOKEN_KEY]: { token, expiresAt } }, resolve));
+  } catch (_) {}
+}
+
+async function clearDriveToken() {
+  try {
+    await new Promise((resolve) => chrome.storage.local.remove([DRIVE_TOKEN_KEY], resolve));
+  } catch (_) {}
+}
+
+function legacyGetAuthToken(interactive) {
   return new Promise((resolve, reject) => {
-    if (!isOAuthConfigured()) {
-      reject(oauthNotConfiguredError());
-      return;
-    }
     chrome.identity.getAuthToken({ interactive: !!interactive }, (token) => {
       const err = chrome.runtime.lastError;
       if (err) {
@@ -89,6 +121,64 @@ function getAuthToken(interactive) {
   });
 }
 
+async function launchAuthFlow(interactive) {
+  const oauth2 = chrome.runtime.getManifest()?.oauth2 || {};
+  const hl = await getGoogleHl();
+  const params = new URLSearchParams({
+    client_id: String(oauth2.client_id || '').trim(),
+    response_type: 'token',
+    redirect_uri: chrome.identity.getRedirectURL(),
+    scope: (oauth2.scopes || []).join(' '),
+    hl,
+    include_granted_scopes: 'true',
+    prompt: interactive ? 'select_account' : 'none'
+  });
+  const url = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+  const redirect = await new Promise((resolve, reject) => {
+    chrome.identity.launchWebAuthFlow({ url, interactive: !!interactive }, (r) => {
+      const err = chrome.runtime.lastError;
+      if (err) {
+        const msg = String(err.message || err);
+        if (/did not approve|user cancelled|canceled|closed/i.test(msg)) reject(new Error(tsnI18n('driveAuthCancelled')));
+        else reject(new Error(msg));
+        return;
+      }
+      resolve(r || '');
+    });
+  });
+  const hash = redirect.split('#')[1] || '';
+  const frag = new URLSearchParams(hash);
+  const token = frag.get('access_token');
+  if (!token) {
+    const desc = frag.get('error_description') || frag.get('error') || '';
+    throw new Error(desc || tsnI18n('driveAuthTokenFailed'));
+  }
+  await cacheDriveToken(token, frag.get('expires_in'));
+  return token;
+}
+
+async function getAuthToken(interactive) {
+  if (!isOAuthConfigured()) throw oauthNotConfiguredError();
+  const cached = await getCachedDriveToken();
+  if (cached) return cached;
+  if (typeof chrome.identity.launchWebAuthFlow !== 'function') return legacyGetAuthToken(interactive);
+  try {
+    return await launchAuthFlow(false);
+  } catch (e) {
+    if (!interactive) throw e;
+  }
+  try {
+    return await launchAuthFlow(true);
+  } catch (e) {
+    // Unpacked/test builds have a different extension ID, so Google may reject
+    // the chromiumapp.org redirect; fall back to the classic identity flow.
+    if (/redirect_uri_mismatch|invalid_request/i.test(String(e?.message || e))) {
+      return legacyGetAuthToken(true);
+    }
+    throw e;
+  }
+}
+
 async function driveFetchWithTimeout(url, init = {}, timeoutMs = 20000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -102,7 +192,7 @@ async function driveApiFetch(path, options = {}, retried = false) {
   const { interactive, ...fetchOptions } = options;
   const res = await driveFetchWithTimeout(url, { ...fetchOptions, headers });
   if (res.status === 401 && !retried) {
-    await new Promise((resolve) => chrome.identity.removeCachedAuthToken({ token }, () => resolve()));
+    await clearDriveToken();
     return driveApiFetch(path, options, true);
   }
   if (!res.ok) {
@@ -275,9 +365,12 @@ async function signInGoogleDrive() {
 async function revokeGoogleDriveAccess() {
   if (!isOAuthConfigured()) return;
 
-  const token = await new Promise((resolve) => {
-    chrome.identity.getAuthToken({ interactive: false }, (t) => resolve(t || null));
-  });
+  let token = await getCachedDriveToken();
+  if (!token) {
+    token = await new Promise((resolve) => {
+      chrome.identity.getAuthToken({ interactive: false }, (t) => resolve(t || null));
+    });
+  }
 
   if (token) {
     try {
@@ -288,6 +381,7 @@ async function revokeGoogleDriveAccess() {
     });
   }
 
+  await clearDriveToken();
   await new Promise((resolve) => {
     chrome.identity.clearAllCachedAuthTokens(() => resolve());
   });

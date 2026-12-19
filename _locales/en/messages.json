@@ -1511,5 +1511,8 @@
   },
   "proInsightsDeleteConfirm": {
     "message": "Delete"
+  },
+  "driveAuthCancelled": {
+    "message": "Google sign-in was cancelled"
   }
 }
