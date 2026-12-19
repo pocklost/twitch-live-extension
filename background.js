@@ -77,7 +77,7 @@ async function isRateLimited() {
 }
 
 const PAYHIP_PRODUCT_SECRET = 'prod_sk_NljLZ_63110e3c9cf1b80cd665887365837ac7908792c9';
-const PAYHIP_CHECKOUT_URL = 'https://payhip.com/b/NljLZ';
+const PAYHIP_CHECKOUT_URL = 'https://twitnot.qzz.io/pro';
 const PRO_MAX_USES = 1;
 const PRO_REVALIDATE_MS = 24 * 60 * 60 * 1000;
 const PRO_REVALIDATE_POPUP_MS = 60 * 60 * 1000;

@@ -1230,6 +1230,8 @@ async function loadScheduleTab() {
   const container = document.getElementById('scheduleContainer');
   if (main) main.classList.toggle('schedule-grayed', !unlocked);
   if (overlay) overlay.hidden = unlocked;
+  const insightsOverlayEl2 = document.getElementById('insightsOverlay');
+  if (insightsOverlayEl2) insightsOverlayEl2.hidden = true;
   if (container) {
     container.classList.toggle('schedule-noscroll', !unlocked);
     if (!unlocked) container.scrollTop = 0;
@@ -1740,6 +1742,8 @@ function renderInsightsPlaceholder() {
 }
 
 let insightsCheckoutUrl = '';
+const PRO_RESET_URL = 'https://twitnot.qzz.io/reset';
+function openProResetPage(key) { try { chrome.tabs.create({ url: PRO_RESET_URL + (key ? '?key=' + encodeURIComponent(key) : '') }); } catch (_) {} }
 
 function applyInsightsRecordVisibility(recordOn) {
   const weeklyCard = document.getElementById('insightsWeeklyCard');
@@ -1863,6 +1867,8 @@ function loadInsights() {
     main.hidden = false;
     main.classList.toggle('insights-grayed', !unlocked);
     overlay.hidden = unlocked;
+    const scheduleOverlayEl = document.getElementById('scheduleOverlay');
+    if (scheduleOverlayEl) scheduleOverlayEl.hidden = true;
     const container = document.getElementById('scheduleContainer');
     if (container) {
       container.classList.toggle('schedule-noscroll', !unlocked);
@@ -1948,6 +1954,7 @@ function bindInsightsTab() {
           empty: 'proInvalidKey'
         };
         showInsightsMessage(t(keyByError[res?.error] || 'proNetworkError'), true);
+        if (res?.error === 'limit') openProResetPage(key);
         return;
       }
       showInsightsMessage('');
@@ -2009,6 +2016,7 @@ function bindProSection() {
           empty: 'proInvalidKey'
         };
         showProMessage(t(keyByError[err] || 'proNetworkError'), true);
+        if (err === 'limit') openProResetPage(key);
         return;
       }
       showProMessage(t('proUnlockedStatus'));
@@ -3803,6 +3811,10 @@ function showOverviewSubTab(name) {
   if (stats) stats.hidden = name !== 'stats';
   if (main) main.hidden = name === 'stats';
   if (overlay && name === 'stats') overlay.hidden = true;
+  if (name !== 'stats') {
+    const insightsOverlayEl = document.getElementById('insightsOverlay');
+    if (insightsOverlayEl) insightsOverlayEl.hidden = true;
+  }
   if (container) container.scrollTop = 0;
   if (name === 'stats') {
     if (!popupInsightsData) {
@@ -3870,6 +3882,7 @@ const scheduleActivate = () => {
         empty: 'proInvalidKey'
       };
       showMessage(t(keyByError[res?.error] || 'proInvalidKey'));
+      if (res?.error === 'limit') openProResetPage(key);
       return;
     }
     if (keyInput) keyInput.value = '';

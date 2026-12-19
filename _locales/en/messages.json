@@ -1101,7 +1101,7 @@
     "message": "This license key has been disabled (possibly refunded)."
   },
   "proLimitReached": {
-    "message": "This license key is already activated on another device. Deactivate it there first; if the extension was removed from that device, reset it yourself here: https://live-pro-reset.poc27.workers.dev/reset"
+    "message": "This license key is already activated on another device. Deactivate it there first; if the extension was removed from that device, reset it yourself here: https://twitnot.qzz.io/reset"
   },
   "proNetworkError": {
     "message": "Connection failed. Please try again later."
