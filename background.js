@@ -1238,7 +1238,7 @@ function mergeViewerHistory(localHist, remoteHist) {
   return { merged, changed };
 }
 
-function mergeSessions(localSessions, remoteSessions) {
+function mergeSessionMaps(localSessions, remoteSessions) {
   const merged = JSON.parse(JSON.stringify(localSessions || {}));
   let changed = false;
   Object.entries(remoteSessions || {}).forEach(([id, list]) => {
@@ -1366,9 +1366,9 @@ async function runDriveSync(force = false) {
         const histObj = await tracker.read([STORAGE.viewerHistory, STORAGE.streamSessions, STORAGE.vodSessions]);
         const histMerged = mergeViewerHistory(histObj[STORAGE.viewerHistory] || {}, remoteData.viewerHistory || {});
         if (histMerged.changed) applied[STORAGE.viewerHistory] = histMerged.merged;
-        const sessMerged = mergeSessions(histObj[STORAGE.streamSessions] || {}, remoteData.streamSessions || {});
+        const sessMerged = mergeSessionMaps(histObj[STORAGE.streamSessions] || {}, remoteData.streamSessions || {});
         if (sessMerged.changed) applied[STORAGE.streamSessions] = sessMerged.merged;
-        const vodMerged = mergeSessions(histObj[STORAGE.vodSessions] || {}, remoteData.vodSessions || {});
+        const vodMerged = mergeSessionMaps(histObj[STORAGE.vodSessions] || {}, remoteData.vodSessions || {});
         if (vodMerged.changed) applied[STORAGE.vodSessions] = vodMerged.merged;
         const statsData = {
           watchStats: merged,
