@@ -538,13 +538,7 @@ async function deactivateProLicense() {
     }
   }
   await clearProLicense();
-  if (license?.key) {
-    // 停用不開登入頁：只用既有登入狀態處理綁定檔。
-    const binding = await readProBinding(true, { interactiveRetry: false });
-    if (binding?.keyHash === await proKeyHash(license.key)) {
-      await deleteProBinding({ interactiveRetry: false });
-    }
-  }
+  // 停用與取消連結都不刪綁定檔：下次登入綁定帳號可自動還原 Pro。
   await clearProRestoreAttempt();
   await clearProTakenOverMarker();
   return { ok: true };
@@ -1230,6 +1224,44 @@ function mergeWatchStats(localStats, remoteStats) {
   return { merged, changed };
 }
 
+function mergeViewerHistory(localHist, remoteHist) {
+  const merged = JSON.parse(JSON.stringify(localHist || {}));
+  let changed = false;
+  Object.entries(remoteHist || {}).forEach(([id, hours]) => {
+    if (!hours || typeof hours !== 'object') return;
+    if (!merged[id]) { merged[id] = {}; changed = true; }
+    Object.entries(hours).forEach(([h, v]) => {
+      const next = Math.max(Number(merged[id][h] || 0), Number(v || 0));
+      if (next !== Number(merged[id][h] || 0)) { merged[id][h] = next; changed = true; }
+    });
+  });
+  return { merged, changed };
+}
+
+function mergeSessions(localSessions, remoteSessions) {
+  const merged = JSON.parse(JSON.stringify(localSessions || {}));
+  let changed = false;
+  Object.entries(remoteSessions || {}).forEach(([id, list]) => {
+    if (!Array.isArray(list)) return;
+    if (!Array.isArray(merged[id])) { merged[id] = []; changed = true; }
+    const byStart = new Map(merged[id].filter((x) => x && x.start).map((x) => [x.start, x]));
+    list.forEach((item) => {
+      if (!item || !item.start) return;
+      const existing = byStart.get(item.start);
+      if (!existing) {
+        merged[id].push({ start: item.start, end: item.end || null });
+        byStart.set(item.start, merged[id][merged[id].length - 1]);
+        changed = true;
+      } else if (!existing.end && item.end) {
+        existing.end = item.end;
+        changed = true;
+      }
+    });
+    merged[id].sort((a, b) => a.start - b.start);
+  });
+  return { merged, changed };
+}
+
 async function runDriveSync(force = false) {
   if (syncInFlight) return syncInFlight;
   syncInFlight = (async () => {
@@ -1327,11 +1359,26 @@ async function runDriveSync(force = false) {
       if (opts.stats) {
         const localStats = localObj[STORAGE.watchStats] || {};
         const remoteSec = remoteSections.stats;
-        const { merged, changed } = mergeWatchStats(localStats, remoteSec?.data || {});
+        const remoteData = remoteSec?.data || {};
+        const remoteWatchStats = remoteData.watchStats && typeof remoteData.watchStats === 'object' ? remoteData.watchStats : remoteData;
+        const { merged, changed } = mergeWatchStats(localStats, remoteWatchStats || {});
         if (changed) applied[STORAGE.watchStats] = merged;
-        const mergedChangedRemote = JSON.stringify(merged) !== JSON.stringify(remoteSec?.data || {});
+        const histObj = await tracker.read([STORAGE.viewerHistory, STORAGE.streamSessions, STORAGE.vodSessions]);
+        const histMerged = mergeViewerHistory(histObj[STORAGE.viewerHistory] || {}, remoteData.viewerHistory || {});
+        if (histMerged.changed) applied[STORAGE.viewerHistory] = histMerged.merged;
+        const sessMerged = mergeSessions(histObj[STORAGE.streamSessions] || {}, remoteData.streamSessions || {});
+        if (sessMerged.changed) applied[STORAGE.streamSessions] = sessMerged.merged;
+        const vodMerged = mergeSessions(histObj[STORAGE.vodSessions] || {}, remoteData.vodSessions || {});
+        if (vodMerged.changed) applied[STORAGE.vodSessions] = vodMerged.merged;
+        const statsData = {
+          watchStats: merged,
+          viewerHistory: histMerged.merged,
+          streamSessions: sessMerged.merged,
+          vodSessions: vodMerged.merged
+        };
+        const mergedChangedRemote = JSON.stringify(statsData) !== JSON.stringify(remoteData);
         if (!remoteSec || mergedChangedRemote) {
-          nextSections.stats = { updatedAt: now, deviceId, data: merged };
+          nextSections.stats = { updatedAt: now, deviceId, data: statsData };
           state.sections.stats = { updatedAt: now };
           uploadNeeded = true;
         }
@@ -3420,7 +3467,10 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
     [STORAGE.settings]: 'settings',
     [STORAGE.notificationSettings]: 'settings',
     chatTranslationSettings: 'settings',
-    [STORAGE.watchStats]: 'stats'
+    [STORAGE.watchStats]: 'stats',
+    [STORAGE.viewerHistory]: 'stats',
+    [STORAGE.streamSessions]: 'stats',
+    [STORAGE.vodSessions]: 'stats'
   };
   const touched = Object.keys(changes).map((k) => sectionByKey[k]).filter(Boolean);
   if (!touched.length) return;

@@ -552,19 +552,7 @@ async function writeProBinding(binding, options = {}) {
   }
 }
 
-async function deleteProBinding(options = {}) {
-  try {
-    const id = await findProBindingFileId(options);
-    if (id) await deleteTsnDriveBackup(id, proBindingFetchOptions(options));
-    proBindingCache = { at: Date.now(), value: null };
-    clearProBindingError();
-    return true;
-  } catch (e) {
-    noteProBindingError(e);
-    proBindingCache = { at: 0, value: null };
-    return false;
-  }
-}
+// 綁定一經建立永不刪除：序號與 Google 帳號的綁定不可取消。
 
 // 背景提前續期：token 剩不到 20 分鐘就靜默換新，避免使用中途過期掉登入。
 // 只在曾經登入過（有 login hint）時運作；失敗不吵使用者，下次狀態檢查會再試。
