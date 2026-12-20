@@ -1061,8 +1061,32 @@
   "proBuy": {
     "message": "取得 Pro"
   },
+  "proBuyHint": {
+    "message": "還沒有序號？"
+  },
   "proUnlockedStatus": {
     "message": "Pro 已解鎖，謝謝你的贊助！"
+  },
+  "proDriveBound": {
+    "message": "已綁定 Google 帳號"
+  },
+  "proBindHint": {
+    "message": "建議先登入 Google，啟用後序號會自動綁定帳號，換電腦免重置。"
+  },
+  "proBindHintReady": {
+    "message": "已登入 Google，啟用序號後將自動綁定帳號。"
+  },
+  "proBindSignIn": {
+    "message": "登入 Google"
+  },
+  "proBindSignInBtn": {
+    "message": "登入 Google 綁定序號"
+  },
+  "proBindSkip": {
+    "message": "不登入，直接輸入序號"
+  },
+  "proBindSkippedNote": {
+    "message": "未綁定帳號：請保管好序號，換電腦需用序號＋購買信箱重置。"
   },
   "proDeactivate": {
     "message": "停用"

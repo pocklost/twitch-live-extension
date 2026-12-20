@@ -1061,8 +1061,32 @@
   "proBuy": {
     "message": "Get Pro"
   },
+  "proBuyHint": {
+    "message": "No key yet?"
+  },
   "proUnlockedStatus": {
     "message": "Pro unlocked. Thank you for sponsoring!"
+  },
+  "proDriveBound": {
+    "message": "Bound to your Google account"
+  },
+  "proBindHint": {
+    "message": "Sign in to Google first — your key binds to your account on activation, so switching computers needs no reset."
+  },
+  "proBindHintReady": {
+    "message": "Signed in to Google. Your key will bind to your account when activated."
+  },
+  "proBindSignIn": {
+    "message": "Sign in to Google"
+  },
+  "proBindSignInBtn": {
+    "message": "Sign in to Google to bind your key"
+  },
+  "proBindSkip": {
+    "message": "Enter key without signing in"
+  },
+  "proBindSkippedNote": {
+    "message": "Not bound to an account: keep your key safe — switching computers requires a reset with your key and purchase email."
   },
   "proDeactivate": {
     "message": "Deactivate"

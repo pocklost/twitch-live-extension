@@ -1125,6 +1125,62 @@ function renderProSummary(s) {
   el.hidden = false;
 }
 
+const BIND_GATE_IDS = {
+  insights: { gate: 'insightsBindGate', signin: 'insightsBindSignInBtn', skip: 'insightsBindSkip', keyRow: 'insightsKeyRow', note: 'insightsBindNote', cta: 'insightsUnlockCta' },
+  schedule: { gate: 'scheduleBindGate', signin: 'scheduleBindSignInBtn', skip: 'scheduleBindSkip', keyRow: 'scheduleKeyRow', note: 'scheduleBindNote', cta: 'scheduleUnlockCta' },
+  pro: { gate: 'proBindGate', signin: 'proBindSignInBtn', skip: 'proBindSkip', keyRow: 'proLicenseRow', note: 'proBindNote', cta: null }
+};
+const bindGateSkipped = {};
+function applyBindGate(prefix, signedIn) {
+  const ids = BIND_GATE_IDS[prefix];
+  if (!ids) return;
+  const gate = document.getElementById(ids.gate);
+  const keyRow = document.getElementById(ids.keyRow);
+  const note = document.getElementById(ids.note);
+  const cta = ids.cta ? document.getElementById(ids.cta) : null;
+  if (!gate || !keyRow) return;
+  const showInput = signedIn || bindGateSkipped[prefix] === true;
+  gate.hidden = showInput;
+  keyRow.hidden = !showInput;
+  if (cta) cta.hidden = !showInput;
+  if (note) {
+    note.hidden = !showInput;
+    note.textContent = signedIn ? t('proBindHintReady') : t('proBindSkippedNote');
+    note.classList.toggle('bind-note-ok', !!signedIn);
+    note.classList.toggle('bind-note-warn', !signedIn);
+  }
+}
+function refreshBindGate(prefix) {
+  chrome.runtime.sendMessage({ type: 'cloudDrive:authStatus' }, (res) => {
+    const signedIn = !chrome.runtime.lastError && res?.status?.signedIn === true;
+    applyBindGate(prefix, signedIn);
+  });
+}
+function refreshAllBindGates() {
+  Object.keys(BIND_GATE_IDS).forEach(refreshBindGate);
+}
+function bindBindGate(prefix) {
+  const ids = BIND_GATE_IDS[prefix];
+  const signinBtn = document.getElementById(ids.signin);
+  const skipLink = document.getElementById(ids.skip);
+  if (signinBtn) {
+    signinBtn.addEventListener('click', () => {
+      signinBtn.disabled = true;
+      chrome.runtime.sendMessage({ type: 'cloudDrive:signIn' }, () => {
+        signinBtn.disabled = false;
+        refreshAllBindGates();
+        refreshProSection();
+      });
+    });
+  }
+  if (skipLink) {
+    skipLink.addEventListener('click', () => {
+      bindGateSkipped[prefix] = true;
+      applyBindGate(prefix, false);
+    });
+  }
+}
+
 function refreshProSection() {
   chrome.runtime.sendMessage({ type: 'pro:status' }, (res) => {
     if (chrome.runtime.lastError) return;
@@ -1143,7 +1199,22 @@ function refreshProSection() {
     }
     if (licenseRow) licenseRow.hidden = unlocked;
     if (unlockedRow) unlockedRow.hidden = !unlocked;
+    const boundText = document.getElementById('proBoundText');
+    if (boundText) {
+      boundText.textContent = res?.driveBound ? t('proDriveBound') : '';
+      boundText.hidden = !(unlocked && res?.driveBound);
+    }
+    if (unlocked) {
+      const gate = document.getElementById('proBindGate');
+      const note = document.getElementById('proBindNote');
+      if (gate) gate.hidden = true;
+      if (note) note.hidden = true;
+    } else {
+      refreshBindGate('pro');
+    }
     if (buyRow) buyRow.hidden = unlocked || !proCheckoutUrlState;
+    const openPageBtn = document.getElementById('proOpenPageBtn');
+    if (openPageBtn) openPageBtn.hidden = !unlocked;
     if (unlocked) {
       chrome.runtime.sendMessage({ type: 'settings:get' }, (sres) => {
         if (!chrome.runtime.lastError) renderProSummary(sres?.settings || {});
@@ -1174,7 +1245,7 @@ function fillProSchedules(root) {
         span.dataset.filled = '1';
         const when = new Date(schedRes.nextStart);
         if (Number.isNaN(when.getTime())) return;
-        const label = when.toLocaleString(navigator.language, {
+        const label = when.toLocaleString(uiLocaleTag(), {
           month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false
         });
         span.textContent = t('nextStreamAt', [label]);
@@ -1294,11 +1365,11 @@ function renderScheduleBody() {
     head.className = 'schedule-day';
     const dateText = document.createElement('span');
     dateText.className = 'schedule-date';
-    dateText.textContent = date.toLocaleDateString(navigator.language, { month: 'numeric', day: 'numeric' });
+    dateText.textContent = date.toLocaleDateString(uiLocaleTag(), { month: 'numeric', day: 'numeric' });
     head.appendChild(dateText);
     const weekday = document.createElement('span');
     weekday.className = 'schedule-weekday';
-    weekday.textContent = date.toLocaleDateString(navigator.language, { weekday: 'short' });
+    weekday.textContent = date.toLocaleDateString(uiLocaleTag(), { weekday: 'short' });
     head.appendChild(weekday);
     if (offset === 0 || offset === 1) {
       const rel = document.createElement('span');
@@ -1548,7 +1619,7 @@ function renderInsightsChart(channel) {
     const y = (v) => PAD_T + ih - (v / yMax) * ih;
     const fmtK = (v) => {
       if (v < 10000) return v.toLocaleString();
-      const lang = (localeOverride?.locale || navigator.language || '').toLowerCase();
+      const lang = uiLocaleTag().toLowerCase();
       const wan = (v / 10000).toFixed(1).replace(/\.0$/, '');
       if (lang.startsWith('ko')) return `${wan}만`;
       if (lang.startsWith('ja')) return `${wan}万`;
@@ -1601,7 +1672,7 @@ function renderInsightsChart(channel) {
       const px = ((e.clientX - rect.left) / rect.width) * W;
       const dI = Math.max(0, Math.min(6, Math.floor((px - PAD_L) / slot)));
       const d = days[dI];
-      const dateLabel = d.date.toLocaleDateString(navigator.language, { month: 'numeric', day: 'numeric' });
+      const dateLabel = d.date.toLocaleDateString(uiLocaleTag(), { month: 'numeric', day: 'numeric' });
       tooltip.textContent = d.peak > 0
         ? t('proInsightsDayTooltip', [dateLabel, d.peak.toLocaleString(), d.avg.toLocaleString(), String(d.hours)])
         : `${dateLabel} · ${t('proInsightsNoDataDay')}`;
@@ -1625,7 +1696,7 @@ function renderInsightsChart(channel) {
     dayRow.className = 'trend-days';
     days.forEach((d, dI) => {
       const span = document.createElement('span');
-      span.textContent = dI === 6 ? t('proInsightsNow') : d.date.toLocaleDateString(navigator.language, { weekday: 'short' });
+      span.textContent = dI === 6 ? t('proInsightsNow') : d.date.toLocaleDateString(uiLocaleTag(), { weekday: 'short' });
       dayRow.appendChild(span);
     });
     wrap.appendChild(dayRow);
@@ -1635,12 +1706,12 @@ function renderInsightsChart(channel) {
     ? (channel.typicalHours.length === 1 ? fmtHour(channel.typicalHours[0]) : `${fmtHour(channel.typicalHours[0])}–${fmtHour(channel.typicalHours[channel.typicalHours.length - 1])}`)
     : '—';
   const cells = [
-    [channel.peak.toLocaleString(), t('proInsightsPeak')],
-    [channel.avg.toLocaleString(), t('proInsightsAvg')],
+    [channel.peak ? channel.peak.toLocaleString(uiLocaleTag()) : '—', t('proInsightsPeak')],
+    [channel.avg ? channel.avg.toLocaleString(uiLocaleTag()) : '—', t('proInsightsAvg')],
     [typical, t('proInsightsTypical')],
     [channel.avgSessionMin ? formatSessionLength(channel.avgSessionMin) : '—', t('proInsightsAvgSession')],
     [channel.watchMin ? formatSessionLength(channel.watchMin) : '—', t('proInsightsWatchTotal')],
-    [String(channel.sessionsWeek), t('proInsightsSessionsWeek')]
+    [channel.sessionsWeek ? String(channel.sessionsWeek) : '—', t('proInsightsSessionsWeek')]
   ];
   cells.forEach(([num, lbl]) => {
     const cell = document.createElement('div');
@@ -1716,7 +1787,7 @@ function renderInsightsPlaceholder() {
         span.textContent = t('proInsightsNow');
       } else {
         const d = new Date(Date.now() - i * 86400000);
-        span.textContent = d.toLocaleDateString(navigator.language, { weekday: 'short' });
+        span.textContent = d.toLocaleDateString(uiLocaleTag(), { weekday: 'short' });
       }
       days.appendChild(span);
     }
@@ -1861,8 +1932,10 @@ function loadInsights() {
     const main = document.getElementById('insightsMain');
     if (!overlay || !main) return;
     insightsCheckoutUrl = res?.checkoutUrl || '';
-    const buyBtn = document.getElementById('insightsBuyBtn');
-    if (buyBtn) buyBtn.hidden = !insightsCheckoutUrl;
+    const buyLine = document.getElementById('insightsBuyLine');
+    if (buyLine) buyLine.hidden = !insightsCheckoutUrl;
+    const scheduleBuyLine = document.getElementById('scheduleBuyLine');
+    if (scheduleBuyLine) scheduleBuyLine.hidden = !insightsCheckoutUrl;
     const unlocked = !chrome.runtime.lastError && res?.unlocked === true;
     main.hidden = false;
     main.classList.toggle('insights-grayed', !unlocked);
@@ -1881,6 +1954,7 @@ function loadInsights() {
       }
       applyInsightsRecordVisibility(settingsRes?.settings?.proInsightsRecord !== false);
     });
+    refreshBindGate('insights');
     chrome.runtime.sendMessage({ type: 'insights:get' }, (insRes) => {
       if (chrome.runtime.lastError || !insRes?.ok) {
         renderInsightsPlaceholder();
@@ -2521,7 +2595,7 @@ async function renderStreamList(streams, settings) {
   const lastUpdate = document.getElementById('lastUpdate');
   const settingsLastUpdate = document.getElementById('settingsLastUpdate');
   const channelsLastUpdate = document.getElementById('channelsLastUpdate');
-  const timeText = new Date().toLocaleTimeString(navigator.language, { 
+  const timeText = new Date().toLocaleTimeString(uiLocaleTag(), { 
     hour12: true, 
     hour: '2-digit', 
     minute: '2-digit', 
@@ -3185,7 +3259,7 @@ function refresh() {
         }
         updateAllGlobalSettings();
         await renderStreamList(response.payload, settingsRes?.settings || {});
-        document.getElementById('lastUpdate').textContent = new Date().toLocaleTimeString(navigator.language);
+        document.getElementById('lastUpdate').textContent = new Date().toLocaleTimeString(uiLocaleTag());
       });
     } else {
       document.getElementById('loading').classList.add('hidden');
@@ -3301,7 +3375,7 @@ function renderChannelsList() {
         channelsStatus.textContent = t('noChannels');
       }
       if (channelsLastUpdate) {
-        channelsLastUpdate.textContent = new Date().toLocaleTimeString(navigator.language, { 
+        channelsLastUpdate.textContent = new Date().toLocaleTimeString(uiLocaleTag(), { 
           hour12: true, 
           hour: '2-digit', 
           minute: '2-digit', 
@@ -3316,7 +3390,7 @@ function renderChannelsList() {
       channelsStatus.textContent = t('trackedChannelsCount', [totalChannels]);
     }
     if (channelsLastUpdate) {
-      channelsLastUpdate.textContent = new Date().toLocaleTimeString(navigator.language, { 
+      channelsLastUpdate.textContent = new Date().toLocaleTimeString(uiLocaleTag(), { 
         hour12: true, 
         hour: '2-digit', 
         minute: '2-digit', 
@@ -3393,7 +3467,7 @@ function renderChannelsList() {
               followDisplay = `${t('followingFor') || 'Following for'} ${hours}${t('hours')}${minutes}${t('minutes')}`;
             }
           }
-          followTitle = followedDate.toLocaleString(navigator.language);
+          followTitle = followedDate.toLocaleString(uiLocaleTag());
         }
         
           const nameLine = displayName || login;
@@ -3816,6 +3890,7 @@ function showOverviewSubTab(name) {
     if (insightsOverlayEl) insightsOverlayEl.hidden = true;
   }
   if (container) container.scrollTop = 0;
+  refreshBindGate('schedule');
   if (name === 'stats') {
     if (!popupInsightsData) {
       const insightsMain = document.getElementById('insightsMain');
@@ -4867,7 +4942,7 @@ function updateCountdown() {
       try {
         const settingsLastUpdate = document.getElementById('settingsLastUpdate');
         if (settingsLastUpdate && !settingsLastUpdate.textContent) {
-          const now = new Date().toLocaleTimeString(navigator.language, {
+          const now = new Date().toLocaleTimeString(uiLocaleTag(), {
             hour12: true,
             hour: '2-digit',
             minute: '2-digit',
@@ -4996,7 +5071,7 @@ function loadUserProfile() {
             suAvatar.src = smallAvatarUrl(profile_image_url);
             suName.textContent = display_name || '';
             suLogin.textContent = login ? `(@${login})` : '';
-            suCreated.textContent = created_at ? t('accountCreatedAt', [new Date(created_at).toLocaleString(currentLanguage === 'auto' ? navigator.language : currentLanguage.replace('_', '-'))]) : '';
+            suCreated.textContent = created_at ? t('accountCreatedAt', [new Date(created_at).toLocaleString(uiLocaleTag())]) : '';
             suDesc.textContent = description || '';
           }
 
@@ -5059,6 +5134,10 @@ function loadUserProfile() {
 const tsnNativeGetMessage = chrome.i18n.getMessage.bind(chrome.i18n);
 let localeOverride = null;
 let currentLanguage = 'auto';
+function uiLocaleTag() {
+  const target = currentLanguage === 'auto' ? detectBrowserLocale() : currentLanguage;
+  return (target || 'en').replace('_', '-');
+}
 function formatLocaleMessage(entry, subs) {
   let msg = entry?.message || '';
   const list = subs == null ? [] : (Array.isArray(subs) ? subs : [subs]);
@@ -5134,6 +5213,9 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   updateListFades();
   bindProSection();
+  bindBindGate('pro');
+  bindBindGate('insights');
+  bindBindGate('schedule');
   bindInsightsTab();
   bindInsightsDelete();
   loadSettings();
@@ -5660,6 +5742,6 @@ function formatDate(dateString) {
   } else if (diffDays === 1) {
     return t('yesterdayLabel') || 'Yesterday';
   } else {
-    return date.toLocaleDateString();
+    return date.toLocaleDateString(uiLocaleTag());
   }
 }

@@ -3101,6 +3101,26 @@
       .pro-activate-btn, .pro-buy-btn { height: 34px; padding: 0 14px; border-radius: 10px; font-size: 12.5px; flex-shrink: 0; }
       .pro-buy-btn { width: 100%; }
       .pro-unlocked-text { flex: 1; font-size: 12.5px; color: var(--text-primary); }
+      .pro-bound-text { font-size: 11.5px; color: var(--text-secondary, #888); white-space: nowrap; }
+            .bind-gate { display: flex; flex-direction: column; gap: 8px; }
+      .bind-gate[hidden] { display: none; }
+      .bind-gate-note { font-size: 12px; line-height: 1.5; color: var(--text-muted, var(--text-secondary, #888)); }
+            .bind-signin-btn { width: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px 16px; border: 1px solid #dadce0; border-radius: 999px; background: #fff; color: #1f1f1f; font-size: 13.5px; font-weight: 500; cursor: pointer; }
+      .bind-signin-btn:hover { background: #f8f9fa; box-shadow: 0 1px 3px rgba(0,0,0,0.18); }
+      .bind-signin-btn:disabled { opacity: 0.6; cursor: default; box-shadow: none; }
+      .bind-skip-link { font-size: 11.5px; color: var(--text-secondary, #888); text-decoration: underline; cursor: pointer; text-align: center; }
+      .bind-note { font-size: 11.5px; color: var(--text-secondary, #888); margin-top: 2px; }
+      .bind-note-ok { color: #3ba55d; }
+      .bind-note-warn { color: #e8a13a; }
+      .pro-buyline { text-align: center; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-light, #2a2a2e); font-size: 12px; color: var(--text-secondary, #888); }
+      .pro-buyline[hidden] { display: none; }
+      .pro-buy-link { color: #9146ff; font-weight: 600; cursor: pointer; }
+      body.theme-dark .pro-buy-link { color: #bf94ff; }
+      .insights-key-row[hidden] { display: none; }
+      .pro-bind-row { display: flex; gap: 8px; align-items: center; }
+      .pro-bind-row[hidden] { display: none; }
+      .pro-bind-hint { flex: 1; font-size: 11.5px; line-height: 1.45; color: var(--text-secondary, #888); }
+      .pro-bind-btn { white-space: nowrap; }
       .pro-deactivate-btn { height: 30px; padding: 0 12px; border-radius: 10px; font-size: 12px; flex-shrink: 0; }
       .pro-message { margin-top: 8px; padding: 8px 12px; border: 1px solid var(--border-light); border-radius: 8px; font-size: 12px; line-height: 1.5; background: var(--bg-tertiary); color: var(--text-secondary); }
       .pro-message.is-error { border-color: rgba(233, 25, 60, 0.35); background: rgba(233, 25, 60, 0.1); color: #e9193c; }
@@ -3547,15 +3567,19 @@
               <div class="insights-overlay-title">
                 <span data-i18n="proUnlockTitle">Advanced features</span><span class="pro-badge">PRO</span>
               </div>
-              <p data-i18n="proInsightsUnlockCta">Buy Pro or enter a license key to unlock.</p>
-              <div class="insights-key-row">
+              <p id="insightsUnlockCta" data-i18n="proInsightsUnlockCta">Buy Pro or enter a license key to unlock.</p>
+              <div class="bind-gate" id="insightsBindGate">
+                <span class="bind-gate-note" data-i18n="proBindHint">Sign in to Google first — your key binds to your account on activation.</span>
+                <button type="button" class="bind-signin-btn" id="insightsBindSignInBtn"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg><span data-i18n="proBindSignInBtn">Connect Google</span></button>
+                <span class="bind-skip-link" id="insightsBindSkip" data-i18n="proBindSkip">Enter key without signing in</span>
+              </div>
+              <div class="insights-key-row" id="insightsKeyRow" hidden>
                 <input type="text" class="pro-key-input" id="insightsLicenseKey" autocomplete="off" spellcheck="false" data-i18n-placeholder="proLicenseKeyPlaceholder" placeholder="Enter license key" />
                 <button type="button" class="btn-primary pro-activate-btn" id="insightsActivateBtn"><span data-i18n="proActivate">Activate</span></button>
               </div>
+              <div class="bind-note" id="insightsBindNote" hidden></div>
               <div class="insights-message" id="insightsMessage" hidden></div>
-              <div class="insights-overlay-actions">
-                <button type="button" class="btn-primary" id="insightsBuyBtn"><span data-i18n="proBuy">Buy Pro</span></button>
-              </div>
+              <div class="pro-buyline" id="insightsBuyLine"><span data-i18n="proBuyHint">No key yet?</span> <span class="pro-buy-link" id="insightsBuyBtn" data-i18n="proBuy">Buy Pro</span></div>
             </div>
           </div>
           </div>
@@ -3595,15 +3619,19 @@
               <div class="insights-overlay-title">
                 <span data-i18n="proUnlockTitle">Advanced features</span><span class="pro-badge">PRO</span>
               </div>
-              <p data-i18n="proInsightsUnlockCta">Buy Pro or enter a license key to unlock.</p>
-              <div class="insights-key-row">
+              <p id="scheduleUnlockCta" data-i18n="proInsightsUnlockCta">Buy Pro or enter a license key to unlock.</p>
+              <div class="bind-gate" id="scheduleBindGate">
+                <span class="bind-gate-note" data-i18n="proBindHint">Sign in to Google first — your key binds to your account on activation.</span>
+                <button type="button" class="bind-signin-btn" id="scheduleBindSignInBtn"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg><span data-i18n="proBindSignInBtn">Connect Google</span></button>
+                <span class="bind-skip-link" id="scheduleBindSkip" data-i18n="proBindSkip">Enter key without signing in</span>
+              </div>
+              <div class="insights-key-row" id="scheduleKeyRow" hidden>
                 <input type="text" class="pro-key-input" id="scheduleLicenseKey" autocomplete="off" spellcheck="false" data-i18n-placeholder="proLicenseKeyPlaceholder" placeholder="Enter license key" />
                 <button type="button" class="btn-primary pro-activate-btn" id="scheduleActivateBtn"><span data-i18n="proActivate">Activate</span></button>
               </div>
+              <div class="bind-note" id="scheduleBindNote" hidden></div>
               <div class="insights-message" id="scheduleMessage" hidden></div>
-              <div class="insights-overlay-actions">
-                <button type="button" class="btn-primary" id="scheduleBuyBtn"><span data-i18n="proBuy">Buy Pro</span></button>
-              </div>
+              <div class="pro-buyline" id="scheduleBuyLine"><span data-i18n="proBuyHint">No key yet?</span> <span class="pro-buy-link" id="scheduleBuyBtn" data-i18n="proBuy">Buy Pro</span></div>
             </div>
           </div>
         </div>
@@ -3769,7 +3797,7 @@
                 type="text"
                 class="text-input"
                 id="kickChannelInput"
-                placeholder="Enter Kick login name or URL, separate multiple with commas"
+                placeholder="Enter Kick login name or URL, separate multiple with commas" data-i18n-placeholder="kickChannelInputPlaceholder"
                 data-i18n-placeholder="kickChannelInputPlaceholder"
               />
               <button class="btn-primary" id="addKickChannel" data-i18n="add">Add</button>
@@ -4014,18 +4042,23 @@
                     <div class="pro-status-row">
                       <span id="proStatusText" data-i18n="proLockedNote">Sponsor once to unlock precise notifications.</span>
                     </div>
+                    <div class="bind-gate" id="proBindGate">
+                      <span class="bind-gate-note" data-i18n="proBindHint">Sign in to Google first — your key binds to your account on activation.</span>
+                      <button type="button" class="bind-signin-btn" id="proBindSignInBtn"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg><span data-i18n="proBindSignInBtn">Connect Google</span></button>
+                      <span class="bind-skip-link" id="proBindSkip" data-i18n="proBindSkip">Enter key without signing in</span>
+                    </div>
                     <div class="pro-license-row" id="proLicenseRow">
-                      <input type="text" class="pro-key-input" id="proLicenseKey" autocomplete="off" spellcheck="false" />
+                      <input type="text" class="pro-key-input" id="proLicenseKey" autocomplete="off" spellcheck="false" data-i18n-placeholder="proLicenseKeyPlaceholder" placeholder="Enter license key" />
                       <button type="button" class="btn-primary pro-activate-btn" id="proActivateBtn"><span data-i18n="proActivate">Activate</span></button>
                     </div>
+                                        <div class="bind-note" id="proBindNote" hidden></div>
                     <div class="pro-license-row" id="proUnlockedRow" hidden>
                       <span class="pro-unlocked-text" data-i18n="proUnlockedStatus">Pro unlocked. Thank you for sponsoring!</span>
+                      <span class="pro-bound-text" id="proBoundText" hidden></span>
                       <button type="button" class="btn-secondary pro-deactivate-btn" id="proDeactivateBtn"><span data-i18n="proDeactivate">Deactivate</span></button>
                     </div>
                     <div class="pro-message" id="proMessage" hidden></div>
-                    <div class="pro-license-row" id="proBuyRow">
-                      <button type="button" class="btn-primary pro-buy-btn" id="proBuyBtn"><span data-i18n="proBuy">Get Pro</span></button>
-                    </div>
+                    <div class="pro-buyline" id="proBuyRow"><span data-i18n="proBuyHint">No key yet?</span> <span class="pro-buy-link" id="proBuyBtn" data-i18n="proBuy">Get Pro</span></div>
                     <div class="pro-summary" id="proSummary" hidden></div>
                     <button type="button" class="btn-primary pro-open-page-btn" id="proOpenPageBtn"><span data-i18n="proOpenSettingsPage">Open Pro settings page</span></button>
                   </div>

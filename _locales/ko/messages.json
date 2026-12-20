@@ -1061,8 +1061,32 @@
   "proBuy": {
     "message": "Pro 받기"
   },
+  "proBuyHint": {
+    "message": "키가 없으신가요?"
+  },
   "proUnlockedStatus": {
     "message": "Pro가 잠금 해제되었습니다. 후원 감사합니다!"
+  },
+  "proDriveBound": {
+    "message": "Google 계정에 연결됨"
+  },
+  "proBindHint": {
+    "message": "먼저 Google에 로그인하면 활성화 시 키가 계정에 연결됩니다. 컴퓨터를 바꿔도 재설정이 필요 없습니다."
+  },
+  "proBindHintReady": {
+    "message": "Google 로그인 완료. 활성화하면 키가 계정에 연결됩니다."
+  },
+  "proBindSignIn": {
+    "message": "Google 로그인"
+  },
+  "proBindSignInBtn": {
+    "message": "Google 로그인하여 키 연결"
+  },
+  "proBindSkip": {
+    "message": "로그인 없이 키 입력"
+  },
+  "proBindSkippedNote": {
+    "message": "계정에 연결되지 않음: 키를 잘 보관하세요. 컴퓨터 변경 시 키와 구매 이메일로 재설정해야 합니다."
   },
   "proDeactivate": {
     "message": "비활성화"

@@ -104,23 +104,6 @@ async function clearDriveToken() {
   } catch (_) {}
 }
 
-function legacyGetAuthToken(interactive) {
-  return new Promise((resolve, reject) => {
-    chrome.identity.getAuthToken({ interactive: !!interactive }, (token) => {
-      const err = chrome.runtime.lastError;
-      if (err) {
-        reject(new Error(err.message || String(err)));
-        return;
-      }
-      if (!token) {
-        reject(new Error(tsnI18n('driveAuthTokenFailed')));
-        return;
-      }
-      resolve(token);
-    });
-  });
-}
-
 async function launchAuthFlow(interactive) {
   const oauth2 = chrome.runtime.getManifest()?.oauth2 || {};
   const hl = await getGoogleHl();
@@ -161,22 +144,12 @@ async function getAuthToken(interactive) {
   if (!isOAuthConfigured()) throw oauthNotConfiguredError();
   const cached = await getCachedDriveToken();
   if (cached) return cached;
-  if (typeof chrome.identity.launchWebAuthFlow !== 'function') return legacyGetAuthToken(interactive);
   try {
     return await launchAuthFlow(false);
   } catch (e) {
     if (!interactive) throw e;
   }
-  try {
-    return await launchAuthFlow(true);
-  } catch (e) {
-    // Unpacked/test builds have a different extension ID, so Google may reject
-    // the chromiumapp.org redirect; fall back to the classic identity flow.
-    if (/redirect_uri_mismatch|invalid_request/i.test(String(e?.message || e))) {
-      return legacyGetAuthToken(true);
-    }
-    throw e;
-  }
+  return launchAuthFlow(true);
 }
 
 async function driveFetchWithTimeout(url, init = {}, timeoutMs = 20000) {
@@ -357,6 +330,97 @@ async function deleteTsnDriveBackup(fileId) {
   });
 }
 
+const PRO_BINDING_FILE_NAME = 'twitch-live-pro-binding.json';
+let proBindingCache = { at: 0, value: null };
+
+async function proKeyHash(key) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(key || '')));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function findProBindingFileId() {
+  const q = `name='${PRO_BINDING_FILE_NAME}' and trashed=false`;
+  const params = new URLSearchParams({
+    q,
+    fields: 'files(id,name,modifiedTime)',
+    orderBy: 'modifiedTime desc',
+    pageSize: '5',
+    spaces: DRIVE_APPDATA_PARENT
+  });
+  const res = await driveApiFetch(`/files?${params}`, { interactive: false });
+  const data = await res.json();
+  return data?.files?.[0]?.id || '';
+}
+
+async function readProBinding(force = false) {
+  if (!force && Date.now() - proBindingCache.at < 60000) return proBindingCache.value;
+  let value = null;
+  try {
+    const id = await findProBindingFileId();
+    if (id) {
+      const text = await downloadTsnDriveBackup(id);
+      const obj = JSON.parse(text);
+      if (obj && typeof obj === 'object' && obj.keyHash) value = obj;
+    }
+  } catch (_) {
+    value = null;
+  }
+  proBindingCache = { at: Date.now(), value };
+  return value;
+}
+
+async function writeProBinding(binding) {
+  try {
+    const bodyText = JSON.stringify(binding);
+    const id = await findProBindingFileId();
+    if (id) {
+      await driveApiFetch(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(id)}?uploadType=media`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: bodyText,
+        interactive: false
+      });
+    } else {
+      const boundary = `tsnbinding${crypto.randomUUID().replace(/-/g, '')}`;
+      const meta = JSON.stringify({
+        name: PRO_BINDING_FILE_NAME,
+        mimeType: 'application/json',
+        parents: [DRIVE_APPDATA_PARENT]
+      });
+      const multipart =
+        `--${boundary}\r\n` +
+        'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
+        meta +
+        '\r\n' +
+        `--${boundary}\r\n` +
+        'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
+        bodyText +
+        `\r\n--${boundary}--`;
+      await driveApiFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', {
+        method: 'POST',
+        headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+        body: multipart,
+        interactive: false
+      });
+    }
+    proBindingCache = { at: Date.now(), value: binding };
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function deleteProBinding() {
+  try {
+    const id = await findProBindingFileId();
+    if (id) await deleteTsnDriveBackup(id);
+    proBindingCache = { at: Date.now(), value: null };
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 async function signInGoogleDrive() {
   await getAuthToken(true);
   return getCloudDriveAuthStatus();
@@ -365,12 +429,7 @@ async function signInGoogleDrive() {
 async function revokeGoogleDriveAccess() {
   if (!isOAuthConfigured()) return;
 
-  let token = await getCachedDriveToken();
-  if (!token) {
-    token = await new Promise((resolve) => {
-      chrome.identity.getAuthToken({ interactive: false }, (t) => resolve(t || null));
-    });
-  }
+  const token = await getCachedDriveToken();
 
   if (token) {
     try {

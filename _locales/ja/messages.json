@@ -1061,8 +1061,32 @@
   "proBuy": {
     "message": "Pro を入手"
   },
+  "proBuyHint": {
+    "message": "キーをお持ちでない方"
+  },
   "proUnlockedStatus": {
     "message": "Pro が有効になりました。ご支援ありがとうございます！"
+  },
+  "proDriveBound": {
+    "message": "Google アカウントに紐付け済み"
+  },
+  "proBindHint": {
+    "message": "先に Google にログインすると、アクティベート時にキーがアカウントに紐付きます。PC を替えてもリセット不要です。"
+  },
+  "proBindHintReady": {
+    "message": "Google ログイン済み。アクティベート時にキーが紐付きます。"
+  },
+  "proBindSignIn": {
+    "message": "Google にログイン"
+  },
+  "proBindSignInBtn": {
+    "message": "Google にログインしてキーを紐付け"
+  },
+  "proBindSkip": {
+    "message": "ログインせずにキーを入力"
+  },
+  "proBindSkippedNote": {
+    "message": "アカウント未紐付け：キーを大切に保管してください。PC 変更時はキーと購入メールでのリセットが必要です。"
   },
   "proDeactivate": {
     "message": "無効化"

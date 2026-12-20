@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extensionName__",
-  "version": "1.4.4",
+  "version": "1.4.5",
   "description": "__MSG_extensionDescription__",
   "default_locale": "en",
   "icons": {
@@ -22,7 +22,7 @@
     "offscreen"
   ],
   "oauth2": {
-    "client_id": "1011595612073-ju1l7ofkdtmu4uinjdc8ubasvav4r3ff.apps.googleusercontent.com",
+    "client_id": "1011595612073-unqnsubnio10i4oog79etgfh5ctg8o87.apps.googleusercontent.com",
     "scopes": [
       "https://www.googleapis.com/auth/drive.file",
       "https://www.googleapis.com/auth/drive.appdata",

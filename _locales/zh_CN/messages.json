@@ -1061,8 +1061,32 @@
   "proBuy": {
     "message": "获取 Pro"
   },
+  "proBuyHint": {
+    "message": "还没有序号？"
+  },
   "proUnlockedStatus": {
     "message": "Pro 已解锁，谢谢你的赞助！"
+  },
+  "proDriveBound": {
+    "message": "已绑定 Google 账号"
+  },
+  "proBindHint": {
+    "message": "建议先登录 Google，启用后序号会自动绑定账号，换电脑免重置。"
+  },
+  "proBindHintReady": {
+    "message": "已登录 Google，启用序号后将自动绑定账号。"
+  },
+  "proBindSignIn": {
+    "message": "登录 Google"
+  },
+  "proBindSignInBtn": {
+    "message": "登录 Google 绑定序号"
+  },
+  "proBindSkip": {
+    "message": "不登录，直接输入序号"
+  },
+  "proBindSkippedNote": {
+    "message": "未绑定账号：请保管好序号，换电脑需用序号＋购买邮箱重置。"
   },
   "proDeactivate": {
     "message": "停用"
