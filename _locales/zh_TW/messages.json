@@ -1297,7 +1297,7 @@
     "message": "觀看統計"
   },
   "proInsightsTrend": {
-    "message": "觀眾數趨勢（7 天）"
+    "message": "觀眾數趨勢"
   },
   "proInsights7dAgo": {
     "message": "7 天前"
@@ -1336,7 +1336,7 @@
     "message": "通常 $1 左右開播"
   },
   "proMinutesUnit": {
-    "message": "分鐘"
+    "message": "分"
   },
   "proHoursUnit": {
     "message": "小時"
@@ -1567,5 +1567,182 @@
         "content": "$1"
       }
     }
+  },
+  "proCheckingBinding": {
+    "message": "檢查綁定中…"
+  },
+  "proWeeklyReport": {
+    "message": "每週觀看週報"
+  },
+  "proWeeklyExport": {
+    "message": "匯出週報圖片"
+  },
+  "proWeeklyTotal": {
+    "message": "本週觀看"
+  },
+  "proWeeklyUp": {
+    "message": "▲ 比上週多 $PCT$%",
+    "placeholders": {
+      "PCT": {
+        "content": "$1"
+      }
+    }
+  },
+  "proWeeklyDown": {
+    "message": "▼ 比上週少 $PCT$%",
+    "placeholders": {
+      "PCT": {
+        "content": "$1"
+      }
+    }
+  },
+  "proWeeklyPeakHour": {
+    "message": "最常看時段"
+  },
+  "proWeeklyRanking": {
+    "message": "觀看排行"
+  },
+  "proWeeklyDateFmt": {
+    "message": "$M$ 月 $D$ 日",
+    "placeholders": {
+      "M": {
+        "content": "$1"
+      },
+      "D": {
+        "content": "$2"
+      }
+    }
+  },
+  "proSyncTitle": {
+    "message": "Google Drive 雲端自動備份"
+  },
+  "proSyncEnabled": {
+    "message": "跨裝置自動備份"
+  },
+  "proSyncEnabledDesc": {
+    "message": "這台電腦的變更會自動上傳，開啟擴充時自動下載最新資料"
+  },
+  "proSyncFavorites": {
+    "message": "備份頻道與愛心收藏"
+  },
+  "proSyncSettings": {
+    "message": "備份設定"
+  },
+  "proSyncStats": {
+    "message": "備份觀看統計"
+  },
+  "proSyncBinding": {
+    "message": "同步 Pro 綁定"
+  },
+  "proSyncNow": {
+    "message": "立即備份"
+  },
+  "proSyncLocked": {
+    "message": "Pro 功能 · 解鎖後自動開啟備份"
+  },
+  "proSyncFailed": {
+    "message": "備份失敗：$DETAIL$",
+    "placeholders": {
+      "DETAIL": {
+        "content": "$1"
+      }
+    }
+  },
+  "proSyncDone": {
+    "message": "已備份 · $TIME$",
+    "placeholders": {
+      "TIME": {
+        "content": "$1"
+      }
+    }
+  },
+  "proSyncPending": {
+    "message": "等待備份"
+  },
+  "proSyncOff": {
+    "message": "自動備份未開啟"
+  },
+  "proSyncMeta": {
+    "message": "收藏 $COUNT$ 個頻道 · 統計 $WEEKS$ 週",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      },
+      "WEEKS": {
+        "content": "$2"
+      }
+    }
+  },
+  "proReportBrandName": {
+    "message": "Twitch 實況通知器"
+  },
+  "proTrendExport": {
+    "message": "匯出趨勢圖片"
+  },
+  "proSyncToday": {
+    "message": "今天"
+  },
+  "proSyncYesterday": {
+    "message": "昨天"
+  },
+  "localBackupTitle": {
+    "message": "本機備份"
+  },
+  "authOpenSettings": {
+    "message": "開啟設定"
+  },
+  "authClose": {
+    "message": "關閉"
+  },
+  "proBindNeedsKey": {
+    "message": "此 Google 帳號已綁定序號，輸入序號即可啟用並完成綁定。"
+  },
+  "proBindLabel": {
+    "message": "Google 綁定"
+  },
+  "proFilterLabel": {
+    "message": "通知過濾"
+  },
+  "proBoundYes": {
+    "message": "已綁定"
+  },
+  "proBoundNo": {
+    "message": "未綁定"
+  },
+  "proDeactivatePro": {
+    "message": "停用 Pro"
+  },
+  "proDeactivateConfirmTitle": {
+    "message": "停用 Pro？"
+  },
+  "proDeactivateConfirmBody": {
+    "message": "請先備份你的序號，遺失將無法再次啟用。"
+  },
+  "proDeactivateKeyLabel": {
+    "message": "你的序號"
+  },
+  "proDeactivateCopyKey": {
+    "message": "複製"
+  },
+  "proDeactivateCopied": {
+    "message": "已複製"
+  },
+  "proDeactivateBackupCheck": {
+    "message": "我已備份序號"
+  },
+  "proDeactivateConfirmBtn": {
+    "message": "確認停用"
+  },
+  "proDeactivateCancel": {
+    "message": "取消"
+  },
+  "proDeactivateShowKey": {
+    "message": "顯示"
+  },
+  "proDeactivateHideKey": {
+    "message": "隱藏"
+  },
+  "proDeactivateBackupHint": {
+    "message": "請先按「顯示」或「複製序號」備份序號"
   }
 }

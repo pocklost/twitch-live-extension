@@ -1297,7 +1297,7 @@
     "message": "观看统计"
   },
   "proInsightsTrend": {
-    "message": "观众数趋势（7 天）"
+    "message": "观众数趋势"
   },
   "proInsights7dAgo": {
     "message": "7 天前"
@@ -1336,7 +1336,7 @@
     "message": "通常 $1 左右开播"
   },
   "proMinutesUnit": {
-    "message": "分钟"
+    "message": "分"
   },
   "proHoursUnit": {
     "message": "小时"
@@ -1567,5 +1567,182 @@
         "content": "$1"
       }
     }
+  },
+  "proCheckingBinding": {
+    "message": "检查绑定中…"
+  },
+  "proWeeklyReport": {
+    "message": "每周观看周报"
+  },
+  "proWeeklyExport": {
+    "message": "导出周报图片"
+  },
+  "proWeeklyTotal": {
+    "message": "本周观看"
+  },
+  "proWeeklyUp": {
+    "message": "▲ 比上周多 $PCT$%",
+    "placeholders": {
+      "PCT": {
+        "content": "$1"
+      }
+    }
+  },
+  "proWeeklyDown": {
+    "message": "▼ 比上周少 $PCT$%",
+    "placeholders": {
+      "PCT": {
+        "content": "$1"
+      }
+    }
+  },
+  "proWeeklyPeakHour": {
+    "message": "最常看时段"
+  },
+  "proWeeklyRanking": {
+    "message": "观看排行"
+  },
+  "proWeeklyDateFmt": {
+    "message": "$M$ 月 $D$ 日",
+    "placeholders": {
+      "M": {
+        "content": "$1"
+      },
+      "D": {
+        "content": "$2"
+      }
+    }
+  },
+  "proSyncTitle": {
+    "message": "Google Drive 云端自动备份"
+  },
+  "proSyncEnabled": {
+    "message": "跨设备自动备份"
+  },
+  "proSyncEnabledDesc": {
+    "message": "这台电脑的变更会自动上传，打开扩展时自动下载最新数据"
+  },
+  "proSyncFavorites": {
+    "message": "备份频道与爱心收藏"
+  },
+  "proSyncSettings": {
+    "message": "备份设置"
+  },
+  "proSyncStats": {
+    "message": "备份观看统计"
+  },
+  "proSyncBinding": {
+    "message": "同步 Pro 绑定"
+  },
+  "proSyncNow": {
+    "message": "立即备份"
+  },
+  "proSyncLocked": {
+    "message": "Pro 功能 · 解锁后自动开启备份"
+  },
+  "proSyncFailed": {
+    "message": "备份失败：$DETAIL$",
+    "placeholders": {
+      "DETAIL": {
+        "content": "$1"
+      }
+    }
+  },
+  "proSyncDone": {
+    "message": "已备份 · $TIME$",
+    "placeholders": {
+      "TIME": {
+        "content": "$1"
+      }
+    }
+  },
+  "proSyncPending": {
+    "message": "等待备份"
+  },
+  "proSyncOff": {
+    "message": "自动备份未开启"
+  },
+  "proSyncMeta": {
+    "message": "收藏 $COUNT$ 个频道 · 统计 $WEEKS$ 周",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      },
+      "WEEKS": {
+        "content": "$2"
+      }
+    }
+  },
+  "proReportBrandName": {
+    "message": "Twitch 直播通知器"
+  },
+  "proTrendExport": {
+    "message": "导出趋势图片"
+  },
+  "proSyncToday": {
+    "message": "今天"
+  },
+  "proSyncYesterday": {
+    "message": "昨天"
+  },
+  "localBackupTitle": {
+    "message": "本机备份"
+  },
+  "authOpenSettings": {
+    "message": "打开设置"
+  },
+  "authClose": {
+    "message": "关闭"
+  },
+  "proBindNeedsKey": {
+    "message": "此 Google 账号已绑定序列号，输入序列号即可启用并完成绑定。"
+  },
+  "proBindLabel": {
+    "message": "Google 绑定"
+  },
+  "proFilterLabel": {
+    "message": "通知过滤"
+  },
+  "proBoundYes": {
+    "message": "已绑定"
+  },
+  "proBoundNo": {
+    "message": "未绑定"
+  },
+  "proDeactivatePro": {
+    "message": "停用 Pro"
+  },
+  "proDeactivateConfirmTitle": {
+    "message": "停用 Pro？"
+  },
+  "proDeactivateConfirmBody": {
+    "message": "请先备份你的序列号，遗失将无法再次启用。"
+  },
+  "proDeactivateKeyLabel": {
+    "message": "你的序列号"
+  },
+  "proDeactivateCopyKey": {
+    "message": "复制"
+  },
+  "proDeactivateCopied": {
+    "message": "已复制"
+  },
+  "proDeactivateBackupCheck": {
+    "message": "我已备份序列号"
+  },
+  "proDeactivateConfirmBtn": {
+    "message": "确认停用"
+  },
+  "proDeactivateCancel": {
+    "message": "取消"
+  },
+  "proDeactivateShowKey": {
+    "message": "显示"
+  },
+  "proDeactivateHideKey": {
+    "message": "隐藏"
+  },
+  "proDeactivateBackupHint": {
+    "message": "请先按「显示」或「复制序列号」备份序列号"
   }
 }

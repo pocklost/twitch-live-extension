@@ -6,91 +6,155 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;">
     <title>Authorization Successful</title>
     <style>
+        :root {
+            --bg: #0e0e10;
+            --card: #18181b;
+            --card-border: #26262b;
+            --text: #efeff1;
+            --muted: #adadb8;
+            --primary: #9146ff;
+            --primary-dark: #772ce8;
+            --success: #00c853;
+            --hint-bg: #1f1f23;
+            --ghost-border: #3a3a3d;
+        }
+        @media (prefers-color-scheme: light) {
+            :root {
+                --bg: #f7f7f8;
+                --card: #ffffff;
+                --card-border: #e4e4e7;
+                --text: #0e0e10;
+                --muted: #53535f;
+                --hint-bg: #efeff1;
+                --ghost-border: #d4d4d8;
+            }
+        }
+        * { box-sizing: border-box; }
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            font-family: "Segoe UI", "Microsoft JhengHei", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
             margin: 0;
             padding: 20px;
-            background: #1a1a1a;
+            background: var(--bg);
+            color: var(--text);
             display: flex;
             align-items: center;
             justify-content: center;
-            height: 100vh;
-            overflow: hidden;
+            min-height: 100vh;
         }
-        
         .container {
-            background: #2d2d2d;
-            border-radius: 12px;
-            padding: 50px;
-            box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+            background: var(--card);
+            border: 1px solid var(--card-border);
+            border-radius: 16px;
+            padding: 40px 36px 32px;
             text-align: center;
-            max-width: 500px;
+            max-width: 440px;
             width: 100%;
         }
-        
+        .brand {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--muted);
+            margin-bottom: 28px;
+        }
+        .brand img { width: 22px; height: 22px; border-radius: 6px; }
         .success-icon {
-            width: 64px;
-            height: 64px;
-            margin: 0 auto 24px;
-            background: #4caf50;
+            width: 72px;
+            height: 72px;
+            margin: 0 auto 20px;
+            border: 3px solid var(--success);
             border-radius: 50%;
             display: flex;
             align-items: center;
             justify-content: center;
-            font-size: 28px;
-            font-weight: bold;
-            color: white;
+            color: var(--success);
         }
-        
         .title {
-            font-size: 28px;
-            font-weight: 500;
-            color: #ffffff;
-            margin-bottom: 16px;
+            font-size: 22px;
+            font-weight: 700;
+            margin: 0 0 8px;
         }
-        
         .message {
-            font-size: 18px;
-            color: #b0b0b0;
-            margin-bottom: 30px;
+            font-size: 14px;
+            color: var(--muted);
+            line-height: 1.6;
+            margin: 0 0 24px;
         }
-        
         .hint {
-            background: #3a3a3a;
-            border-left: 4px solid #4caf50;
-            padding: 20px;
-            margin: 30px 0;
+            background: var(--hint-bg);
+            border-radius: 10px;
+            padding: 14px 16px;
             text-align: left;
-            font-size: 16px;
-            color: #e0e0e0;
-            border-radius: 4px;
+            font-size: 13px;
+            line-height: 1.6;
+            margin-bottom: 24px;
         }
-        
+        .actions {
+            display: flex;
+            justify-content: center;
+            gap: 10px;
+        }
         .button {
-            background: #4caf50;
-            color: white;
             border: none;
-            padding: 12px 24px;
-            border-radius: 6px;
-            font-size: 16px;
+            padding: 10px 26px;
+            border-radius: 999px;
+            font-size: 14px;
+            font-weight: 700;
             cursor: pointer;
-            transition: background-color 0.2s;
+            transition: background-color 0.15s, border-color 0.15s, color 0.15s;
         }
-        
-        .button:hover {
-            background: #45a049;
+        .button--primary {
+            background: var(--primary);
+            color: #fff;
+        }
+        .button--primary:hover { background: var(--primary-dark); }
+        .button--ghost {
+            background: transparent;
+            color: var(--text);
+            border: 1px solid var(--ghost-border);
+        }
+        .button--ghost:hover { border-color: var(--primary); color: var(--primary); }
+        .countdown {
+            height: 4px;
+            background: var(--hint-bg);
+            border-radius: 2px;
+            margin-top: 24px;
+            overflow: hidden;
+        }
+        .countdown i {
+            display: block;
+            height: 100%;
+            background: var(--primary);
+            border-radius: 2px;
+            animation: shrink 5s linear forwards;
+        }
+        @keyframes shrink {
+            from { width: 100%; }
+            to { width: 0%; }
         }
     </style>
 </head>
 <body>
     <div class="container">
-        <div class="success-icon">✓</div>
+        <div class="brand">
+            <img src="icons/icon128.png" alt="">
+            <span id="brandName">Twitch Live Notifier</span>
+        </div>
+        <div class="success-icon">
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+        </div>
         <h1 class="title" id="title">Authorization Successful</h1>
         <p class="message" id="message">Your Twitch account has been authorized successfully</p>
-        
+
         <div class="hint" id="hint">Tip: To auto-fetch followed streamers, enable 'Auto Tracking' in Settings</div>
-        
-        
+
+        <div class="actions">
+            <button class="button button--primary" id="closeBtn" type="button">Close</button>
+        </div>
+        <div class="countdown" aria-hidden="true"><i></i></div>
     </div>
 
     <script src="authorization-success.js"></script>

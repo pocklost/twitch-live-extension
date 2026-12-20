@@ -1,0 +1,3047 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://api.twitch.tv https://id.twitch.tv https://gql.twitch.tv https://translate.googleapis.com https://api-edge.cognitive.microsofttranslator.com https://edge.microsoft.com; img-src 'self' data: https:;">
+    <title data-i18n="extensionTitle">Twitch Live</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <style>
+      * { 
+        box-sizing: border-box; 
+        margin: 0;
+        padding: 0;
+      }
+      
+      html, body {
+        height: 100%;
+        overflow: hidden;
+      }
+      
+      :root {
+        --primary: #6366f1;
+        --primary-light: #818cf8;
+        --primary-dark: #4f46e5;
+        --bg-primary: #fafafa;
+        --bg-secondary: #ffffff;
+        --bg-tertiary: #f5f5f5;
+        --text-primary: #1a1a1a;
+        --text-secondary: #525252;
+        --text-muted: #737373;
+        --border-light: #e5e5e5;
+        --border-medium: #d4d4d4;
+        --shadow-subtle: 0 2px 8px rgba(0, 0, 0, 0.04);
+        --shadow-medium: 0 4px 16px rgba(0, 0, 0, 0.08);
+        --shadow-strong: 0 8px 32px rgba(0, 0, 0, 0.12);
+        --radius-sm: 8px;
+        --radius-md: 12px;
+        --radius-lg: 16px;
+        --spacing-xs: 4px;
+        --spacing-sm: 8px;
+        --spacing-md: 16px;
+        --spacing-lg: 24px;
+        --spacing-xl: 32px;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg-primary: #0f0f0f;
+          --bg-secondary: #1a1a1a;
+          --bg-tertiary: #262626;
+          --text-primary: #fafafa;
+          --text-secondary: #d4d4d4;
+          --text-muted: #a3a3a3;
+          --border-light: #262626;
+          --border-medium: #404040;
+          --shadow-subtle: 0 2px 8px rgba(0, 0, 0, 0.3);
+          --shadow-medium: 0 4px 16px rgba(0, 0, 0, 0.4);
+          --shadow-strong: 0 8px 32px rgba(0, 0, 0, 0.5);
+        }
+      }
+
+      body {
+        font-family: 'Noto Sans JP', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        background: var(--bg-primary);
+        color: var(--text-primary);
+        line-height: 1.6;
+        font-weight: 400;
+        width: 400px;
+        height: 550px;
+        overflow: hidden;
+        margin: 0;
+        padding: 0;
+      }
+
+      .header {
+        background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+        padding: var(--spacing-lg);
+        color: white;
+        text-align: center;
+        position: relative;
+        overflow: hidden;
+      }
+
+      .header::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40' viewBox='0 0 40 40'%3E%3Cg fill='%23ffffff' fill-opacity='0.03'%3E%3Cpath d='m0 40l40-40h-40v40zm40 0v-40h-40l40 40z'/%3E%3C/g%3E%3C/svg%3E") repeat;
+        pointer-events: none;
+      }
+
+      .header-content {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .header h1 {
+        font-size: 18px;
+        font-weight: 700;
+        letter-spacing: -0.3px;
+      }
+
+      .header-actions {
+        display: flex;
+        gap: var(--spacing-sm);
+      }
+
+      .btn-icon {
+        width: 32px;
+        height: 32px;
+        border: none;
+        background: rgba(255, 255, 255, 0.2);
+        color: white;
+        border-radius: var(--radius-sm);
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 16px;
+        transition: all 0.2s ease;
+      }
+
+      .btn-icon:hover {
+        background: rgba(255, 255, 255, 0.3);
+        transform: translateY(-1px);
+      }
+
+      .content {
+        height: 100vh;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        position: relative;
+      }
+
+      .status-bar {
+        padding: var(--spacing-sm) var(--spacing-md);
+        background: var(--bg-secondary);
+        border-top: 1px solid var(--border-light);
+        font-size: 13px;
+        color: var(--text-muted);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        position: fixed;
+        bottom: 43px;
+        left: 0;
+        right: 0;
+        z-index: 15;
+      }
+
+
+      #belowSearchBar {
+        position: fixed;
+        bottom: 81px;
+        left: 0;
+        right: 0;
+        z-index: 24;
+        background: var(--bg-primary);
+        padding: 6px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        border-top: 1px solid var(--border-light);
+      }
+      #belowSearchBar[hidden] { display: none; }
+      body[data-active-tab="settings"] #belowSearchBar { display: none !important; }
+      #globalAudioBar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        color: var(--text-primary);
+      }
+      #globalAudioBar[hidden] { display: none; }
+      #globalAudioLabel {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-weight: 600;
+      }
+      .global-audio-volume-wrap {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 0;
+        opacity: 0;
+        visibility: hidden;
+        overflow: hidden;
+        transition: max-width 0.2s ease, opacity 0.2s ease, visibility 0.2s;
+      }
+      #globalAudioBar:hover .global-audio-volume-wrap,
+      #globalAudioBar:focus-within .global-audio-volume-wrap {
+        max-width: 160px;
+        opacity: 1;
+        visibility: visible;
+      }
+      #globalAudioVolume { flex: 0 1 110px; min-width: 60px; accent-color: var(--primary); }
+      #globalAudioVolumeLabel { flex: 0 0 36px; text-align: right; color: var(--text-muted); font-size: 12px; }
+      #globalAudioStop {
+        flex: 0 0 auto;
+        padding: 4px 10px;
+        border: 1px solid var(--border-medium);
+        border-radius: var(--radius-sm);
+        background: var(--bg-secondary);
+        color: var(--text-primary);
+        font-size: 12px;
+        cursor: pointer;
+      }
+      #globalAudioStop:hover { background: var(--bg-tertiary); }
+
+      .search-container {
+        padding: 8px 16px;
+        border-bottom: 1px solid var(--border-light);
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        z-index: 25;
+        background: var(--bg-primary);
+      }
+
+      .search-container-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .search-container-row input[type="text"] {
+        width: 200px;
+        padding: 4px 8px;
+        border: 1px solid var(--border-medium);
+        border-radius: var(--radius-sm);
+        background: var(--bg-secondary);
+        color: var(--text-primary);
+        font-size: 12px;
+        height: 28px;
+        flex-shrink: 1;
+        min-width: 0;
+      }
+
+      .search-container .user-profile {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+
+      .update-info {
+        display: flex;
+        align-items: center;
+        gap: var(--spacing-xs);
+      }
+
+      .countdown-timer {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .separator {
+        color: var(--text-muted);
+        font-size: 11px;
+        margin: 0 2px;
+      }
+
+
+      .stream-list {
+        height: calc(100vh - 120px);
+        overflow-y: auto;
+        padding: var(--spacing-sm);
+        margin-top: 50px;
+        margin-bottom: 90px;
+      }
+
+      .stream-list::-webkit-scrollbar {
+        width: 6px;
+      }
+
+      .stream-list::-webkit-scrollbar-track {
+        background: var(--bg-tertiary);
+        border-radius: 3px;
+      }
+
+      .stream-list::-webkit-scrollbar-thumb {
+        background: var(--border-medium);
+        border-radius: 3px;
+      }
+
+      .stream-list::-webkit-scrollbar-thumb:hover {
+        background: var(--text-muted);
+      }
+
+      #streamList {
+        margin-bottom: 16px;
+      }
+
+      .channels-container::-webkit-scrollbar {
+        width: 6px;
+      }
+
+      .channels-container::-webkit-scrollbar-track {
+        background: var(--bg-tertiary);
+        border-radius: 3px;
+      }
+
+      .channels-container::-webkit-scrollbar-thumb {
+        background: var(--border-medium);
+        border-radius: 3px;
+      }
+
+      .channels-container::-webkit-scrollbar-thumb:hover {
+        background: var(--text-muted);
+      }
+
+      .settings-container::-webkit-scrollbar {
+        width: 6px;
+      }
+
+      .settings-container::-webkit-scrollbar-track {
+        background: var(--bg-tertiary);
+        border-radius: 3px;
+      }
+
+      .settings-container::-webkit-scrollbar-thumb {
+        background: var(--border-medium);
+        border-radius: 3px;
+      }
+
+      .settings-container::-webkit-scrollbar-thumb:hover {
+        background: var(--text-muted);
+      }
+
+      .offline-section {
+        margin-top: var(--spacing-md);
+        margin-bottom: var(--spacing-md);
+        border-top: 1px solid var(--border-light);
+        padding-top: var(--spacing-md);
+      }
+
+      .offline-header {
+        display: flex;
+        align-items: center;
+        margin-bottom: var(--spacing-md);
+      }
+
+      .offline-title {
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--text-secondary);
+      }
+
+      .offline-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+        gap: var(--spacing-sm);
+        margin: 0;
+        padding: 0;
+      }
+
+      .offline-card {
+        background: var(--bg-secondary);
+        border: 1px solid var(--border-light);
+        border-radius: var(--radius-md);
+        padding: var(--spacing-md);
+        cursor: pointer;
+        transition: all 0.2s ease;
+        position: relative;
+        overflow: hidden;
+      }
+
+      .offline-card:hover {
+        border-color: var(--primary);
+        box-shadow: var(--shadow-subtle);
+        transform: translateY(-1px);
+      }
+
+      .offline-card-content {
+        display: flex;
+        align-items: center;
+        gap: var(--spacing-sm);
+      }
+
+      .offline-avatar {
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        background: var(--bg-tertiary);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .offline-avatar-placeholder {
+        color: var(--text-muted);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .offline-info {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .offline-name {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--text-primary);
+        margin-bottom: 2px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .offline-status {
+        font-size: 11px;
+        color: var(--text-muted);
+        background: var(--bg-tertiary);
+        padding: 2px 6px;
+        border-radius: 8px;
+        display: inline-block;
+      }
+
+      .offline-card .remove-btn {
+        position: absolute;
+        top: var(--spacing-sm);
+        right: var(--spacing-sm);
+        width: 20px;
+        height: 20px;
+        border: none;
+        background: rgba(239, 68, 68, 0.1);
+        color: #ef4444;
+        border-radius: 50%;
+        cursor: pointer;
+        font-size: 12px;
+        font-weight: bold;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        opacity: 0;
+        transition: all 0.2s ease;
+        z-index: 10;
+      }
+
+      .offline-card:hover .remove-btn {
+        opacity: 1;
+      }
+
+      .offline-card .remove-btn:hover {
+        background: rgba(239, 68, 68, 0.2);
+        transform: scale(1.1);
+      }
+
+      .offline-item {
+        border-bottom: 1px solid var(--border-light);
+        background: var(--bg-primary);
+      }
+
+      .offline-item:last-child {
+        border-bottom: none;
+      }
+
+      .stream-item {
+        background: var(--bg-secondary);
+        border: 1px solid var(--border-light);
+        border-radius: var(--radius-md);
+        margin-bottom: var(--spacing-sm);
+        cursor: pointer;
+        transition: all 0.2s ease;
+        position: relative;
+        overflow: hidden;
+      }
+
+      .stream-item:hover {
+        border-color: var(--primary);
+        box-shadow: var(--shadow-medium);
+        transform: translateY(-1px);
+      }
+
+      .stream-item.is-audio-playing:hover,
+      .stream-item.is-volume-dragging {
+        transform: none;
+      }
+
+      .stream-item.fade-in {
+        animation: fadeIn 0.3s ease-out;
+      }
+
+      @keyframes fadeIn {
+        from {
+          opacity: 0;
+          transform: translateY(10px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      .stream-content {
+        display: flex;
+		align-items: center;
+        padding: var(--spacing-md);
+        gap: var(--spacing-md);
+      }
+
+      .stream-thumbnail {
+        width: 140px;
+        height: 78px;
+        border-radius: var(--radius-sm);
+        overflow: hidden;
+        background: var(--bg-tertiary);
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .stream-thumbnail img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: center center;
+        display: block;
+        transform: translateZ(0);
+      }
+      .stream-thumbnail .live-time-badge {
+        position: absolute;
+        right: 6px;
+        bottom: 6px;
+        background: rgba(0,0,0,0.65);
+        color: #fff;
+        padding: 1px 6px;
+        border-radius: 10px;
+        font-size: 10px;
+        font-weight: 600;
+        border: 1px solid rgba(255,255,255,0.12);
+        pointer-events: none;
+      }
+
+      .stream-item .btn-fav {
+        position: absolute;
+        right: 6px;
+        top: 6px;
+        width: 24px;
+        height: 24px;
+        border: none;
+        background: rgba(0,0,0,0.6);
+        color: #fff;
+        border-radius: 6px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        opacity: 0;
+        visibility: hidden;
+        transition: all 0.2s ease;
+        backdrop-filter: blur(8px);
+      }
+
+      .stream-item .remove-btn {
+        position: absolute;
+        top: 6px;
+        right: 36px;
+        width: 24px;
+        height: 24px;
+        padding: 0;
+        border: none;
+        background: rgba(0,0,0,0.6);
+        color: #ffffff;
+        border-radius: 6px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        font-weight: 700;
+        opacity: 0;
+        visibility: hidden;
+        transition: all 0.2s ease;
+        backdrop-filter: blur(8px);
+      }
+
+      .stream-item .remove-btn:hover {
+        background: rgba(239, 68, 68, 0.9);
+        color: #ffffff;
+      }
+
+      .stream-item:hover .btn-fav {
+        opacity: 1;
+        visibility: visible;
+      }
+
+      .stream-item:hover .remove-btn {
+        opacity: 1;
+        visibility: visible;
+      }
+
+      .stream-item .btn-fav:hover {
+        background: rgba(239, 68, 68, 0.9);
+        color: #ffffff;
+      }
+
+      .stream-item .btn-fav .fav-icon {
+        width: 12px;
+        height: 12px;
+        stroke: currentColor;
+        fill: none;
+        transition: all 0.2s ease;
+      }
+
+      .stream-item .btn-audio {
+        position: absolute;
+        right: 36px;
+        top: 6px;
+        width: 24px;
+        height: 24px;
+        border: none;
+        background: rgba(0,0,0,0.6);
+        color: #fff;
+        border-radius: 6px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        opacity: 0;
+        visibility: hidden;
+        transition: all 0.2s ease;
+        backdrop-filter: blur(8px);
+        z-index: 2;
+      }
+
+      .stream-item:has(.remove-btn) .btn-audio {
+        right: 66px;
+      }
+
+      .stream-item:hover .btn-audio {
+        opacity: 1;
+        visibility: visible;
+      }
+
+      .stream-item:hover .btn-audio:hover,
+      .stream-item:hover .btn-audio.active {
+        background: rgba(99, 102, 241, 0.95);
+        color: #ffffff;
+      }
+
+      .stream-item .btn-audio .audio-icon {
+        width: 12px;
+        height: 12px;
+      }
+
+      .stream-item.is-audio-playing {
+        border-color: var(--primary);
+      }
+
+      .stream-audio-bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        min-width: 0;
+        transition: max-height 0.2s ease, opacity 0.2s ease, margin-top 0.2s ease;
+      }
+
+      .stream-item.is-audio-playing .stream-audio-bar:not(.is-loading) {
+        max-height: 0;
+        margin-top: 0;
+        opacity: 0;
+        overflow: hidden;
+        pointer-events: none;
+      }
+
+      .stream-item.is-audio-playing:hover .stream-audio-bar:not(.is-loading),
+      .stream-item.is-audio-playing .stream-audio-bar:not(.is-loading):focus-within,
+      .stream-item.is-audio-playing.is-volume-dragging .stream-audio-bar:not(.is-loading),
+      .stream-item.is-audio-playing .stream-audio-bar:not(.is-loading):has(.stream-audio-volume:active) {
+        max-height: 24px;
+        margin-top: 8px;
+        opacity: 1;
+        overflow: visible;
+        pointer-events: auto;
+      }
+
+      .stream-item.is-volume-dragging .stream-audio-bar:not(.is-loading),
+      .stream-item.is-audio-playing .stream-audio-bar:not(.is-loading):has(.stream-audio-volume:active) {
+        transition: none;
+      }
+
+      .stream-audio-speaker {
+        width: 14px;
+        height: 14px;
+        color: var(--text-muted);
+        flex-shrink: 0;
+      }
+
+      .stream-audio-bar .stream-audio-volume {
+        flex: 1;
+        min-width: 0;
+        height: 3px;
+        margin: 0;
+        padding: 0;
+        border: none;
+        border-radius: 2px;
+        outline: none;
+        cursor: pointer;
+        -webkit-appearance: none;
+        appearance: none;
+        background: linear-gradient(
+          to right,
+          var(--primary) 0%,
+          var(--primary) var(--vol, 50%),
+          var(--border-medium) var(--vol, 50%),
+          var(--border-medium) 100%
+        );
+      }
+
+      .stream-audio-volume-label {
+        flex-shrink: 0;
+        min-width: 28px;
+        color: var(--text-muted);
+        font-size: 10px;
+        font-weight: 500;
+        line-height: 1;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .stream-audio-bar .stream-audio-volume::-webkit-slider-runnable-track {
+        height: 3px;
+        border-radius: 2px;
+        background: transparent;
+      }
+
+      .stream-audio-bar .stream-audio-volume::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        width: 10px;
+        height: 10px;
+        margin-top: -3.5px;
+        border-radius: 50%;
+        background: var(--primary);
+        border: none;
+        box-shadow: none;
+        cursor: pointer;
+      }
+
+      .stream-audio-bar .stream-audio-volume::-moz-range-track {
+        height: 3px;
+        border-radius: 2px;
+        background: var(--border-medium);
+        border: none;
+      }
+
+      .stream-audio-bar .stream-audio-volume::-moz-range-progress {
+        height: 3px;
+        border-radius: 2px;
+        background: var(--primary);
+      }
+
+      .stream-audio-bar .stream-audio-volume::-moz-range-thumb {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--primary);
+        border: none;
+        box-shadow: none;
+        cursor: pointer;
+      }
+
+      .stream-item.is-audio-loading {
+        border-color: var(--primary-light);
+      }
+
+      .stream-audio-bar.is-loading {
+        margin-top: 8px;
+        color: var(--text-muted);
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 1;
+      }
+
+      .stream-audio-loading-text {
+        color: var(--text-muted);
+        white-space: nowrap;
+      }
+
+      .stream-item .btn-audio:disabled {
+        opacity: 0.45;
+        cursor: default;
+        pointer-events: none;
+      }
+
+      .stream-info {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .stream-title {
+        font-size: 13.7px;
+        font-weight: 600;
+        color: var(--text-primary);
+        margin-bottom: var(--spacing-xs);
+        line-height: 1.4;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+
+      .stream-meta {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        font-size: 12px;
+        color: var(--text-secondary);
+        min-width: 0;
+      }
+
+      .streamer-avatar {
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        object-fit: cover;
+        flex-shrink: 0;
+        border: 1px solid var(--border-light);
+      }
+
+      .streamer-name {
+	    font-size: 12.5px;
+        font-weight: 500;
+        color: var(--text-primary);
+        white-space: normal;
+        word-break: break-word;
+        overflow-wrap: anywhere;
+        line-height: 1.3;
+      }
+
+      .game-name {
+        color: var(--text-muted);
+        background: var(--bg-tertiary);
+        padding: 2px 8px;
+        border-radius: 12px;
+        font-size: 11px;
+        font-weight: 500;
+        display: inline-block;
+        border: 1px solid var(--border-light);
+        max-width: 115px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .game-name-full {
+        max-width: none;
+        white-space: normal;
+        word-wrap: break-word;
+        line-height: 1.3;
+        min-height: 1.3em;
+        max-height: 2.6em;
+        overflow: hidden;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+        -webkit-box-orient: vertical;
+      }
+
+      .stream-stats {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        min-width: 0;
+      }
+
+      .viewer-section {
+        display: flex;
+        align-items: center;
+        gap: 3px;
+        flex-shrink: 0;
+      }
+
+      .viewer-icon {
+        display: flex;
+        align-items: center;
+        color: var(--primary);
+      }
+
+      .viewer-icon svg {
+        fill: #ef4444;
+      }
+
+      .viewer-count {
+        color: #ef4444;
+        font-weight: 600;
+        font-size: 14px;
+      }
+
+      .viewer-label {
+        margin: 0;
+        color: var(--text-muted);
+        font-size: 11px;
+        display: none;
+      }
+
+      .duration-section {
+        display: flex;
+        align-items: center;
+        flex-shrink: 0;
+      }
+
+      .live-time {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .live-time span {
+        color: #ffffff;
+        font-weight: 600;
+        font-size: 14px;
+      }
+
+      .duration-label {
+        margin: 0;
+        color: var(--text-muted);
+        font-size: 11px;
+        display: none;
+      }
+
+      .live-dot {
+        width: 6px;
+        height: 6px;
+        background: #ef4444;
+        border-radius: 50%;
+        animation: pulse 2s infinite;
+      }
+
+      @keyframes pulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.5; }
+      }
+
+      .remove-btn {
+        position: absolute;
+        top: var(--spacing-sm);
+        right: var(--spacing-sm);
+        width: 24px;
+        height: 24px;
+        border: none;
+        background: rgba(239, 68, 68, 0.1);
+        color: #ef4444;
+        border-radius: 50%;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        font-weight: bold;
+        opacity: 0;
+        transition: all 0.2s ease;
+      }
+
+      .auto-follow-mode .remove-btn {
+        display: none;
+      }
+
+      .channels-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        margin-top: 8px;
+        min-height: 120px;
+        align-content: start;
+        grid-auto-rows: min-content;
+      }
+
+      body.unauthorized .channels-container {
+        padding-top: 60px !important;
+      }
+
+      .channel-item {
+        display: flex;
+        flex-direction: column;
+        padding: 8px;
+        border: 1px solid var(--border-light);
+        border-radius: var(--radius-sm);
+        background: var(--bg-secondary);
+        transition: all 0.2s ease;
+        position: relative;
+        min-height: 80px;
+        overflow: hidden;
+        cursor: pointer;
+      }
+
+      .channel-item:hover {
+        background: var(--bg-tertiary);
+        border-color: var(--primary);
+        transform: translateY(-1px);
+        box-shadow: var(--shadow-subtle);
+      }
+
+      .channel-item.fade-in {
+        animation: fadeIn 0.3s ease-out;
+      }
+
+      .channel-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 4px;
+        min-height: 24px;
+      }
+
+      .channel-avatar {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        object-fit: cover;
+        flex-shrink: 0;
+        border: 1px solid var(--border-light);
+      }
+
+      .channel-name {
+        font-weight: 600;
+        color: var(--primary);
+        font-size: 13px;
+        cursor: pointer;
+        text-decoration: none;
+        transition: color 0.2s ease;
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        flex: 1;
+        min-width: 0;
+      }
+
+      .channel-name span {
+        white-space: normal;
+        word-break: break-word;
+        overflow-wrap: anywhere;
+        line-height: 1.3;
+      }
+
+      .channel-name:hover {
+        color: var(--primary-dark);
+        text-decoration: none;
+      }
+
+      .channel-details {
+        font-size: 12px;
+        color: var(--text-secondary);
+        margin-bottom: 6px;
+        flex: 1;
+        min-width: 0;
+      }
+
+      .channel-desc {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        word-break: break-word;
+        white-space: normal;
+        margin-top: 2px;
+        position: relative;
+      }
+
+
+      .user-card {
+        margin-bottom: var(--spacing-md);
+        padding: 12px;
+        border: 1px solid var(--border-light);
+        border-radius: var(--radius-md);
+        background: var(--bg-secondary);
+        box-shadow: var(--shadow-subtle);
+      }
+      .user-card-header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .user-card-avatar {
+        width: 36px;
+        height: 36px;
+        border-radius: 50%;
+        object-fit: cover;
+        border: 2px solid var(--primary);
+      }
+      .user-card-name {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--text-primary);
+      }
+      .user-card-login {
+        font-size: 12px;
+        color: var(--text-muted);
+        margin-left: 6px;
+      }
+      .user-card-desc {
+        margin-top: 6px;
+        font-size: 12px;
+        color: var(--text-secondary);
+        line-height: 1.5;
+        white-space: pre-wrap;
+      }
+      .user-card-subrow {
+        margin-top: 2px;
+        display: flex;
+        align-items: center;
+        justify-content: flex-start;
+        gap: 8px;
+      }
+      .user-card-created {
+        font-size: 14px;
+        color: var(--text-muted);
+      }
+      .btn-logout {
+        padding: 4px 10px;
+        border-radius: 8px;
+        border: 1px solid #ef4444;
+        background: rgba(239, 68, 68, 0.08);
+        color: #ef4444;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .btn-logout:hover { background: rgba(239, 68, 68, 0.14); }
+
+      .channel-footer {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .channel-hr {
+        height: 1px;
+        background: var(--border-medium);
+        border: none;
+        width: 100%;
+        opacity: 1;
+      }
+
+      .channel-item:hover .channel-hr {
+        background: var(--border-medium); /* 保持可見，不隨 hover 變淡 */
+        opacity: 1;
+      }
+	  
+      .channel-notification {
+        display: flex;
+        align-items: center;
+        justify-content: space-between; /* 左右放：左文字，右開關 */
+        gap: 10px;
+        width: 100%;
+        min-width: 0;
+      }
+
+      .notification-label {
+        font-size: 12px;
+        color: var(--text-secondary);
+        font-weight: 500;
+        white-space: nowrap;
+      }
+
+      .notification-label {
+        font-size: 12px;
+        color: var(--text-secondary);
+        font-weight: 500;
+      }
+
+      .channel-footer .channel-actions {
+        display: flex;
+        gap: 5px;
+        justify-content: center;
+        width: 100%;
+        margin-left: 0;
+      }
+
+      .channels-header .channel-actions {
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+      }
+
+      .btn-vod {
+        padding: 6px 10px;
+        background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+        color: white;
+        border: none;
+        border-radius: 12px;
+        cursor: pointer;
+        transition: all 0.3s ease;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 11px;
+        font-weight: 600;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+        white-space: nowrap;
+      }
+
+      .btn-vod:hover {
+        background: linear-gradient(135deg, var(--primary-dark) 0%, var(--primary) 100%);
+        transform: translateY(-2px);
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+      }
+
+      .btn-vod:disabled {
+        background: var(--text-muted);
+        cursor: not-allowed;
+        opacity: 0.5;
+      }
+
+      .btn-go-channel {
+        padding: 6px 10px;
+        background: var(--bg-tertiary);
+        color: var(--text-primary);
+        border: 1px solid var(--border-light);
+        border-radius: 12px;
+        cursor: pointer;
+        transition: all 0.3s ease;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 11px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      @media (max-width: 380px) {
+        .channel-footer { gap: 8px; }
+        .channel-actions { justify-content: center; }
+      }
+
+      .btn-go-channel:hover {
+        background: var(--bg-secondary);
+        border-color: var(--primary);
+        color: var(--primary);
+        transform: translateY(-2px);
+      }
+
+      /* VOD Sidebar Styles */
+      .vod-modal {
+        position: fixed;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 0;
+        background: var(--bg-secondary);
+        z-index: 10000;
+        overflow: hidden;
+        transition: width 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+        box-shadow: -4px 0 20px rgba(0, 0, 0, 0.3);
+        border-left: 1px solid var(--border-light);
+      }
+
+      .vod-modal.open {
+        width: 400px;
+      }
+
+      .vod-modal-content {
+        width: 400px;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg-secondary);
+      }
+
+      .vod-modal-header {
+        padding: 20px 24px;
+        border-bottom: 1px solid var(--border-light);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: var(--bg-primary);
+        flex-shrink: 0;
+      }
+
+      .vod-modal-title {
+        font-size: 16px;
+        font-weight: 600;
+        color: var(--text-primary);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .vod-modal-close {
+        width: 32px;
+        height: 32px;
+        border: none;
+        background: var(--bg-tertiary);
+        color: var(--text-muted);
+        border-radius: 8px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 16px;
+        transition: all 0.2s ease;
+      }
+
+      .vod-modal-close:hover {
+        background: var(--primary);
+        color: white;
+        transform: scale(1.05);
+      }
+
+      .vod-modal-body {
+        flex: 1;
+        padding: 0;
+        overflow-y: auto;
+        scrollbar-width: thin;
+        scrollbar-color: var(--primary) var(--bg-tertiary);
+      }
+
+      .vod-modal-body::-webkit-scrollbar {
+        width: 6px;
+      }
+
+      .vod-modal-body::-webkit-scrollbar-track {
+        background: var(--bg-tertiary);
+        border-radius: 3px;
+      }
+
+      .vod-modal-body::-webkit-scrollbar-thumb {
+        background: var(--primary);
+        border-radius: 3px;
+        transition: background 0.2s ease;
+      }
+
+      .vod-modal-body::-webkit-scrollbar-thumb:hover {
+        background: var(--primary-dark);
+      }
+
+      .vod-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 16px;
+      }
+
+      .vod-item {
+        background: var(--bg-primary);
+        border: 1px solid var(--border-light);
+        border-radius: 12px;
+        padding: 12px;
+        cursor: pointer;
+        transition: all 0.3s ease;
+        position: relative;
+        overflow: hidden;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+      }
+
+      .vod-item:hover {
+        border-color: var(--primary);
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+        transform: translateY(-1px);
+        background: var(--bg-secondary);
+      }
+
+      .vod-thumbnail {
+        width: 120px;
+        height: 68px;
+        background: var(--bg-tertiary);
+        border-radius: 8px;
+        overflow: hidden;
+        position: relative;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+        flex-shrink: 0;
+      }
+
+      .vod-thumbnail img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        transition: transform 0.3s ease;
+      }
+
+      .vod-item:hover .vod-thumbnail img {
+        transform: scale(1.05);
+      }
+
+      .vod-duration {
+        background: var(--bg-tertiary);
+        padding: 2px 6px;
+        border-radius: 12px;
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--text-secondary);
+        border: 1px solid var(--border-light);
+      }
+
+      .vod-content {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .vod-title {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--text-primary);
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        line-height: 1.3;
+        transition: color 0.2s ease;
+        margin: 0;
+      }
+
+      .vod-item:hover .vod-title {
+        color: var(--primary);
+      }
+
+      .vod-meta {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 11px;
+        margin-top: auto;
+      }
+
+      .vod-views {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        background: var(--bg-tertiary);
+        padding: 2px 6px;
+        border-radius: 12px;
+        font-weight: 500;
+      }
+
+      .vod-date {
+        color: var(--text-secondary);
+        font-weight: 500;
+      }
+
+      .vod-loading {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: var(--spacing-xl);
+        color: var(--text-muted);
+        font-size: 14px;
+        gap: var(--spacing-md);
+      }
+
+      .vod-loading .spinner {
+        width: 32px;
+        height: 32px;
+        border: 3px solid var(--border-light);
+        border-top: 3px solid var(--primary);
+        border-radius: 50%;
+        animation: spin 1s linear infinite;
+      }
+
+      .vod-error {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: var(--spacing-xl);
+        color: #ef4444;
+        font-size: 14px;
+        text-align: center;
+        gap: var(--spacing-sm);
+        background: rgba(239, 68, 68, 0.05);
+        border: 1px solid rgba(239, 68, 68, 0.2);
+        border-radius: var(--radius-md);
+        margin: var(--spacing-md);
+      }
+
+      .vod-error svg {
+        width: 48px;
+        height: 48px;
+        opacity: 0.7;
+      }
+
+      @keyframes spin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+      }
+
+      .toggle-switch {
+        position: relative;
+        display: inline-block;
+        width: 36px;
+        height: 18px;
+      }
+
+      .toggle-switch input {
+        opacity: 0;
+        width: 0;
+        height: 0;
+      }
+
+      .toggle-slider {
+        position: absolute;
+        cursor: pointer;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background-color: #ccc;
+        transition: .4s;
+        border-radius: 20px;
+      }
+
+      .toggle-slider:before {
+        position: absolute;
+        content: "";
+        height: 14px;
+        width: 14px;
+        left: 2px;
+        bottom: 2px;
+        background-color: white;
+        transition: .4s;
+        border-radius: 50%;
+      }
+
+      input:checked + .toggle-slider {
+        background-color: var(--primary);
+      }
+
+      input:checked + .toggle-slider:before {
+        transform: translateX(18px);
+      }
+
+      @media (max-width: 360px) {
+        .channels-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+
+    .stream-item:hover .remove-btn {
+      opacity: 1;
+    }
+
+
+      .remove-btn:hover {
+        background: rgba(239, 68, 68, 0.2);
+        transform: scale(1.1);
+      }
+
+      .empty-state, .loading-state, .error-state {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: var(--spacing-xl);
+        text-align: center;
+        color: var(--text-muted);
+      }
+
+      .empty-state.hidden, .loading-state.hidden, .error-state.hidden {
+        display: none;
+      }
+
+      .empty-state .icon, .loading-state .icon, .error-state .icon {
+        margin-top: 35px;
+        font-size: 48px;
+        opacity: 0.5;
+      }
+
+      .empty-state h3, .loading-state h3, .error-state h3 {
+        font-size: 16px;
+        font-weight: 600;
+        margin-bottom: var(--spacing-sm);
+        color: var(--text-secondary);
+      }
+
+      .empty-state p, .loading-state p, .error-state p {
+        font-size: 14px;
+        line-height: 1.5;
+      }
+
+      .spinner {
+        width: 24px;
+        height: 24px;
+        border: 2px solid var(--border-light);
+        border-top: 2px solid var(--primary);
+        border-radius: 50%;
+        animation: spin 1s linear infinite;
+        margin: 0 auto var(--spacing-md);
+      }
+
+      @keyframes spin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+      }
+
+      .tabs {
+        display: flex;
+        background: var(--bg-secondary);
+        border-top: 1px solid var(--border-light);
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        z-index: 20;
+      }
+
+      .tab-btn {
+        flex: 1;
+        padding: 12px 16px;
+        border: none;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 14px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: all 0.2s ease;
+        border-top: 2px solid transparent;
+      }
+
+      .tab-btn:hover {
+        color: var(--text-primary);
+        background: var(--bg-tertiary);
+      }
+
+      .tab-btn.active {
+        color: var(--primary);
+        border-top-color: var(--primary);
+        background: var(--bg-primary);
+      }
+
+      .tab-content {
+        display: none;
+      }
+
+      .tab-content.active {
+        display: block;
+      }
+
+      .settings-container {
+        padding: 20px;
+        height: calc(100vh - 50px);
+        overflow-y: auto;
+        margin-bottom: 50px;
+        padding-bottom: 30px;
+      }
+
+      .settings-section {
+        margin-bottom: 14px;
+        background: var(--bg-secondary);
+        border: 1px solid var(--border-light);
+        border-radius: 8px;
+        padding: 20px;
+      }
+
+      .section-title {
+        font-size: 18px;
+        font-weight: 600;
+        color: var(--text-primary);
+        margin-bottom: 16px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding-bottom: 8px;
+        border-bottom: 1px solid var(--border-light);
+      }
+
+      .settings-section--collapsible.is-collapsed .section-body {
+        display: none;
+      }
+
+      .settings-section--collapsible.is-collapsed .section-title--toggle {
+        margin-bottom: 0;
+        padding-bottom: 0;
+        border-bottom: none;
+      }
+
+      .section-title--toggle {
+        cursor: pointer;
+        user-select: none;
+        width: 100%;
+        box-sizing: border-box;
+      }
+
+      .section-title--toggle:hover {
+        color: var(--primary);
+      }
+
+      .section-chevron {
+        margin-left: auto;
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--text-muted);
+        transition: transform 0.2s ease;
+      }
+
+      .settings-section--collapsible.is-collapsed .section-chevron {
+        transform: rotate(-90deg);
+      }
+
+      .input-group {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 16px;
+        align-items: center;
+      }
+
+      .text-input {
+        flex: 1;
+        padding: 10px 12px;
+        border: 1px solid var(--border-medium);
+        border-radius: 6px;
+        background: var(--bg-primary);
+        color: var(--text-primary);
+        font-size: 14px;
+        transition: border-color 0.2s ease;
+      }
+
+      .text-input:focus {
+        outline: none;
+        border-color: var(--primary);
+      }
+
+      .btn-primary {
+        padding: 8px 16px;
+        background: var(--primary);
+        color: white;
+        border: none;
+        border-radius: 6px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background-color 0.2s ease;
+        font-size: 13px;
+      }
+
+      .btn-primary:hover {
+        background: var(--primary-dark);
+      }
+
+      #exportSettings:hover {
+        background: #059669 !important;
+        border-color: #059669 !important;
+      }
+
+      #importSettings:hover {
+        background: #2563eb !important;
+        border-color: #2563eb !important;
+      }
+
+      .help-text {
+        font-size: 13.5px;
+        color: var(--text-muted);
+        margin-bottom: 16px;
+        line-height: 1.5;
+      }
+
+      .auth-help-box {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        padding: 0;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        transition: all 0.2s ease;
+      }
+
+      .auth-help-icon {
+        display: none;
+        margin-top: 1px;
+        color: #f59e0b;
+        flex-shrink: 0;
+      }
+
+      .auth-help-box.auth-help-warning {
+        padding: 10px 12px;
+        border: 1px solid rgba(245, 158, 11, 0.4);
+        background: rgba(245, 158, 11, 0.12);
+      }
+
+      .auth-help-box.auth-help-warning .auth-help-icon {
+        display: inline-flex;
+      }
+
+      .auth-help-box.auth-help-warning #authorizeHelpText {
+        color: #f8d38d;
+      }
+
+      .auth-status {
+        position: relative;
+      }
+
+      .auth-pending.hidden {
+        display: none;
+      }
+
+      #authSection.hidden {
+        display: none;
+      }
+
+      .tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 16px;
+      }
+
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 10px;
+        background: var(--bg-tertiary);
+        border: 1px solid var(--border-light);
+        border-radius: 4px;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--text-secondary);
+        transition: background-color 0.2s ease;
+      }
+
+      .tag-remove {
+        width: 16px;
+        height: 16px;
+        border: none;
+        background: none;
+        color: var(--text-muted);
+        cursor: pointer;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        transition: background-color 0.2s ease;
+      }
+
+      .tag-remove:hover {
+        background: rgba(239, 68, 68, 0.1);
+        color: #ef4444;
+      }
+
+      .settings-grid {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 6px;
+        margin-bottom: 16px;
+      }
+
+      .option {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 14px;
+        color: var(--text-secondary);
+        padding: 4px 0;
+      }
+
+      .checkbox {
+        width: 18px;
+        height: 18px;
+        border: 2px solid var(--border-medium);
+        border-radius: 4px;
+        position: relative;
+        cursor: pointer;
+        transition: border-color 0.2s ease;
+        background: var(--bg-primary);
+      }
+
+      .checkbox:hover {
+        border-color: var(--primary);
+      }
+
+      .checkbox input {
+        opacity: 0;
+        position: absolute;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        cursor: pointer;
+      }
+
+      .checkbox input:checked + .checkmark {
+        background: var(--primary);
+        border-color: var(--primary);
+      }
+
+      .checkbox input:checked + .checkmark::after {
+        opacity: 1;
+        transform: translate(-50%, -50%) scale(1);
+      }
+
+      .checkmark {
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        border-radius: 4px;
+        transition: all 0.2s ease;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .checkmark::after {
+        content: '✓';
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%) scale(0);
+        color: white;
+        font-size: 12px;
+        font-weight: bold;
+        opacity: 0;
+        transition: all 0.2s ease;
+      }
+
+      .number-input {
+        width: 60px;
+        padding: 6px 8px;
+        border: 1px solid var(--border-medium);
+        border-radius: 4px;
+        background: var(--bg-primary);
+        color: var(--text-primary);
+        font-size: 13px;
+        text-align: center;
+        transition: border-color 0.2s ease;
+      }
+
+      .number-input:focus {
+        outline: none;
+        border-color: var(--primary);
+      }
+
+      .section-divider { display: none; }
+
+      .drive-panel {
+        margin-top: 16px;
+        padding-top: 16px;
+        border-top: 1px solid var(--border-light);
+      }
+
+      .drive-panel__title {
+        margin: 0 0 4px;
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--text-primary);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .drive-panel__chrome-hint {
+        margin: 0 0 12px;
+        font-size: 12px;
+        color: var(--text-muted);
+        line-height: 1.4;
+      }
+
+      .drive-panel__title svg {
+        flex-shrink: 0;
+        opacity: 0.9;
+      }
+
+      .drive-panel__signin {
+        text-align: center;
+        padding: 8px 0 4px;
+      }
+
+      .drive-panel__hint {
+        margin: 0 0 14px;
+        font-size: 13px;
+        color: var(--text-muted);
+        line-height: 1.5;
+      }
+
+      .drive-panel__body {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .drive-panel__account {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 12px;
+        background: var(--bg-primary);
+        border: 1px solid var(--border-light);
+        border-radius: 8px;
+        font-size: 13px;
+      }
+
+      .drive-panel__email {
+        color: var(--text-primary);
+        font-weight: 500;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        min-width: 0;
+      }
+
+      .drive-panel__meta {
+        margin: 0;
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+
+      .drive-link-btn {
+        flex-shrink: 0;
+        padding: 0;
+        border: none;
+        background: none;
+        color: var(--text-muted);
+        font-size: 12px;
+        cursor: pointer;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+      }
+
+      .drive-link-btn:hover {
+        color: var(--text-primary);
+      }
+
+      .drive-panel__toolbar {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 8px;
+      }
+
+      .drive-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        min-height: 40px;
+        padding: 10px 14px;
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 500;
+        line-height: 1.2;
+        cursor: pointer;
+        box-sizing: border-box;
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+        border: 1px solid var(--border-medium);
+        background: var(--bg-primary);
+        color: var(--text-primary);
+      }
+
+      .drive-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .drive-btn--google {
+        width: 100%;
+        min-height: 40px;
+        background: #fff;
+        color: #3c4043;
+        border-color: #dadce0;
+      }
+
+      .drive-btn--google:hover:not(:disabled) {
+        background: #f8f9fa;
+        border-color: #c6c9cc;
+      }
+
+      .drive-btn--primary {
+        background: var(--primary);
+        color: #fff;
+        border-color: var(--primary);
+      }
+
+      .drive-btn--primary:hover:not(:disabled) {
+        background: var(--primary-dark);
+        border-color: var(--primary-dark);
+        color: #fff;
+      }
+
+      .drive-btn--ghost,
+      .drive-btn--list {
+        background: var(--bg-primary);
+        color: var(--text-secondary);
+        border-color: var(--border-medium);
+      }
+
+      .drive-btn--ghost:hover:not(:disabled),
+      .drive-btn--list:hover:not(:disabled) {
+        color: var(--primary);
+        border-color: var(--primary);
+        background: var(--bg-secondary);
+      }
+
+      .drive-btn--list {
+        width: 100%;
+      }
+
+      .drive-modal-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 10050;
+        background: rgba(0, 0, 0, 0.55);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        box-sizing: border-box;
+      }
+
+      .drive-modal {
+        width: 100%;
+        max-width: 360px;
+        max-height: min(420px, 85vh);
+        background: var(--bg-secondary);
+        border: 1px solid var(--border-light);
+        border-radius: 12px;
+        box-shadow: var(--shadow-strong);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .drive-modal__head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 14px 16px;
+        border-bottom: 1px solid var(--border-light);
+        background: var(--bg-primary);
+        flex-shrink: 0;
+      }
+
+      .drive-modal__title {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--text-primary);
+      }
+
+      .drive-modal__close {
+        width: 32px;
+        height: 32px;
+        border: none;
+        border-radius: 8px;
+        background: var(--bg-tertiary);
+        color: var(--text-muted);
+        cursor: pointer;
+        font-size: 18px;
+        line-height: 1;
+        flex-shrink: 0;
+      }
+
+      .drive-modal__close:hover {
+        background: var(--primary);
+        color: #fff;
+      }
+
+      .drive-modal__body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 10px 12px 14px;
+        scrollbar-width: thin;
+        scrollbar-color: var(--primary) var(--bg-tertiary);
+      }
+
+      .drive-modal__body::-webkit-scrollbar {
+        width: 6px;
+      }
+
+      .drive-modal__body::-webkit-scrollbar-track {
+        background: var(--bg-tertiary);
+        border-radius: 3px;
+        margin: 4px 0;
+      }
+
+      .drive-modal__body::-webkit-scrollbar-thumb {
+        background: var(--primary);
+        border-radius: 3px;
+        transition: background 0.2s ease;
+      }
+
+      .drive-modal__body::-webkit-scrollbar-thumb:hover {
+        background: var(--primary-dark);
+      }
+
+      .drive-modal__empty {
+        margin: 24px 8px;
+        text-align: center;
+        font-size: 13px;
+        color: var(--text-muted);
+        line-height: 1.5;
+      }
+
+      .drive-modal__item {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 12px;
+        margin-bottom: 8px;
+        background: var(--bg-primary);
+        border: 1px solid var(--border-light);
+        border-radius: 8px;
+      }
+
+      .drive-modal__item:last-child {
+        margin-bottom: 0;
+      }
+
+      .drive-modal__name {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--text-primary);
+        word-break: break-all;
+        line-height: 1.35;
+      }
+
+      .drive-modal__meta {
+        font-size: 12px;
+        color: var(--text-muted);
+        line-height: 1.4;
+      }
+
+      .drive-modal__actions {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+
+      .drive-modal__btn {
+        min-height: 36px;
+        padding: 8px 12px;
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 500;
+        line-height: 1.2;
+        cursor: pointer;
+        box-sizing: border-box;
+        border: 1px solid var(--border-medium);
+        background: var(--bg-primary);
+        color: var(--text-secondary);
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+      }
+
+      .drive-modal__btn:hover:not(:disabled) {
+        color: var(--primary);
+        border-color: var(--primary);
+        background: var(--bg-secondary);
+      }
+
+      .drive-modal__btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .drive-modal__btn--delete {
+        color: #f87171;
+        border-color: rgba(248, 113, 113, 0.35);
+        background: var(--bg-primary);
+      }
+
+      .drive-modal__btn--delete:hover:not(:disabled) {
+        color: #fca5a5;
+        background: rgba(248, 113, 113, 0.12);
+        border-color: rgba(248, 113, 113, 0.55);
+      }
+
+      .drive-confirm-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 10100;
+        background: rgba(0, 0, 0, 0.6);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        box-sizing: border-box;
+      }
+
+      .drive-confirm-dialog {
+        width: 100%;
+        max-width: 300px;
+        background: var(--bg-secondary);
+        border: 1px solid var(--border-light);
+        border-radius: 12px;
+        padding: 16px;
+        box-shadow: var(--shadow-strong);
+      }
+
+      .drive-confirm-dialog__title {
+        margin: 0 0 8px;
+        font-size: 16px;
+        font-weight: 600;
+        color: var(--text-primary);
+      }
+
+      .drive-confirm-dialog__message {
+        margin: 0 0 16px;
+        font-size: 14px;
+        color: var(--text-secondary);
+        line-height: 1.5;
+      }
+
+      .drive-confirm-dialog__actions {
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+      }
+
+      .drive-confirm-dialog__btn {
+        min-height: 36px;
+        padding: 8px 16px;
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 500;
+        line-height: 1.2;
+        cursor: pointer;
+        box-sizing: border-box;
+        border: 1px solid var(--border-medium);
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+      }
+
+      .drive-confirm-dialog__btn--cancel {
+        background: var(--bg-primary);
+        color: var(--text-secondary);
+      }
+
+      .drive-confirm-dialog__btn--cancel:hover {
+        color: var(--primary);
+        border-color: var(--primary);
+        background: var(--bg-secondary);
+      }
+
+      .drive-confirm-dialog__btn--ok {
+        background: #ef4444;
+        color: #fff;
+        border-color: #ef4444;
+      }
+
+      .drive-confirm-dialog__btn--ok:hover {
+        background: #dc2626;
+        border-color: #dc2626;
+      }
+
+      .donation-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 12px 24px;
+        background: linear-gradient(135deg, #ff6b6b 0%, #ff8e8e 100%);
+        color: white;
+        text-decoration: none;
+        border-radius: 12px;
+        font-weight: 600;
+        font-size: 14px;
+        transition: all 0.3s ease;
+        border: none;
+        cursor: pointer;
+        position: relative;
+        overflow: hidden;
+      }
+
+      .donation-btn::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: -100%;
+        width: 100%;
+        height: 100%;
+        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.2), transparent);
+        transition: left 0.5s ease;
+      }
+
+      .donation-btn:hover::before {
+        left: 100%;
+      }
+
+      .donation-btn:hover {
+        background: linear-gradient(135deg, #ff5252 0%, #ff7979 100%);
+        transform: translateY(-2px);
+        text-decoration: none;
+        color: white;
+      }
+
+      .donation-btn:active {
+        transform: translateY(0);
+        box-shadow: 0 2px 8px rgba(255, 107, 107, 0.3);
+      }
+
+      .donation-btn svg {
+        transition: transform 0.3s ease;
+      }
+
+      .donation-btn:hover svg {
+        transform: scale(1.1) rotate(10deg);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="tabs">
+      <button class="tab-btn active" id="streamsTab" data-i18n="streamsTab">Streams</button>
+      <button class="tab-btn" id="channelsTab" data-i18n="channelsTab">Channels</button>
+      <button class="tab-btn" id="settingsTab" data-i18n="settingsTab">Settings</button>
+    </div>
+
+        <div id="belowSearchBar" hidden>
+          <div id="globalAudioBar" hidden>
+            <span id="globalAudioLabel"></span>
+            <span class="global-audio-volume-wrap">
+              <input type="range" id="globalAudioVolume" min="0" max="100" value="100" aria-label="Volume">
+              <span id="globalAudioVolumeLabel" aria-hidden="true">100%</span>
+            </span>
+            <button type="button" id="globalAudioStop"></button>
+          </div>
+        </div>
+    <div class="content">
+      <div class="tab-content active" id="streamsContent">
+        <div class="search-container" id="streamsSearchContainer">
+          <div class="search-container-row">
+            <input type="text" id="streamsSearch" placeholder="" data-i18n-placeholder="searchStreams">
+            <div class="user-profile">
+              <img id="userAvatar" src="" alt="User Avatar" style="width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--primary); object-fit: cover; display: none;">
+              <span id="userName" style="font-size: 12px; font-weight: 600; color: var(--text-primary); display: none;"></span>
+              <button id="headerAuthBtn" class="btn-primary" style="display: none; padding: 4px 8px; font-size: 11px; height: 28px;">
+                <span data-i18n="authorizeTwitchAccount"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="status-bar" id="streamsStatusBar">
+          <span id="status" data-i18n="loading">Loading...</span>
+          <div class="update-info" id="updateInfo" style="display: none;">
+            <div class="countdown-timer">
+              <svg class="countdown-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <polyline points="1 20 1 14 7 14"></polyline>
+                <path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4-5.64 5.64A9 9 0 0 1 3.51 15"></path>
+              </svg>
+              <span id="countdown">0</span>
+            </div>
+            <span class="separator">|</span>
+            <span id="lastUpdate"></span>
+          </div>
+        </div>
+
+        <div class="stream-list">
+          <div class="loading-state" id="loading">
+            <div class="spinner"></div>
+            <h3 data-i18n="loading">Loading...</h3>
+            <p data-i18n="checkingStreamStatus">Checking stream status</p>
+          </div>
+
+          <div class="empty-state hidden" id="empty">
+            <div class="icon">
+              <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="7" width="20" height="15" rx="2" ry="2"></rect>
+                <polyline points="17 2 12 7 7 2"></polyline>
+              </svg>
+            </div>
+            <h3 data-i18n="noStreams">No streams</h3>
+            <p data-i18n="noStreamsDescription">No tracked streamers are currently live</p>
+          </div>
+
+          <div class="error-state hidden" id="error">
+            <div class="icon">
+              <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                <line x1="12" y1="9" x2="12" y2="13"></line>
+                <line x1="12" y1="17" x2="12.01" y2="17"></line>
+              </svg>
+            </div>
+            <h3 data-i18n="loadFailed">Load failed</h3>
+            <p id="errorMessage" data-i18n="unableToLoadStreamData">Unable to load stream data</p>
+          </div>
+
+          <ul id="streamList"></ul>
+        </div>
+      </div>
+
+      <div class="tab-content" id="channelsContent">
+        <div class="search-container" style="padding: 8px 16px; border-bottom: 1px solid var(--border-light); position: fixed; top: 0; left: 0; right: 0; z-index: 25; background: var(--bg-primary);">
+          <input type="text" id="channelsSearch" placeholder="" data-i18n-placeholder="searchChannels" style="width: 200px; padding: 4px 8px; border: 1px solid var(--border-medium); border-radius: var(--radius-sm); background: var(--bg-secondary); color: var(--text-primary); font-size: 12px; height: 28px; float: left;">
+          <div class="user-profile" style="display: flex; align-items: center; gap: 8px; float: right;">
+            <img id="userAvatar2" src="" alt="User Avatar" style="width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--primary); object-fit: cover; display: none;">
+            <span id="userName2" style="font-size: 12px; font-weight: 600; color: var(--text-primary); display: none;"></span>
+            <button id="headerAuthBtn2" class="btn-primary" style="display: none; padding: 4px 8px; font-size: 11px; height: 28px;">
+              <span data-i18n="authorizeTwitchAccount"></span>
+            </button>
+          </div>
+        </div>
+        <div id="channelsUserInfo" style="display:none; padding: 8px 16px; border-bottom: 1px solid var(--border-light); background: var(--bg-secondary);">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <img id="channelsUserAvatar" src="" alt="" style="width:24px; height:24px; border-radius:50%; object-fit:cover;">
+            <div style="font-size:12px; color:var(--text-secondary);">
+              <span id="channelsUserName"></span>
+              <span id="channelsUserEmail" style="margin-left:8px;"></span>
+            </div>
+          </div>
+          <div id="channelsUserDesc" style="margin-top:4px; font-size:12px; color:var(--text-secondary);"></div>
+        </div>
+        
+        <div class="status-bar" id="channelsStatusBar">
+          <span id="channelsStatus" data-i18n="loading">Loading...</span>
+          <div class="update-info" id="channelsUpdateInfo" style="display: none;">
+            <div class="countdown-timer">
+              <svg class="countdown-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <polyline points="1 20 1 14 7 14"></polyline>
+                <path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4-5.64 5.64A9 9 0 0 1 3.51 15"></path>
+              </svg>
+              <span id="channelsCountdown">0</span>
+            </div>
+            <span class="separator">|</span>
+            <span id="channelsLastUpdate"></span>
+          </div>
+        </div>
+        
+        <div class="channels-container" style="padding: 16px 16px 100px; height: calc(100vh - 50px); overflow-y: auto; box-sizing: border-box;">
+          <div class="channels-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+            <h3 data-i18n="channelManagement">Channel Management</h3>
+            <div class="channel-actions">
+              <button class="btn-primary" id="selectAllChannels" style="background: #10b981; border-color: #10b981; margin-right: 8px;">
+                <span data-i18n="selectAll">Select All</span>
+              </button>
+              <button class="btn-primary" id="deselectAllChannels" style="background: #6b7280; border-color: #6b7280;">
+                <span data-i18n="deselectAll">Deselect All</span>
+              </button>
+            </div>
+          </div>
+          
+          <div class="loading-state" id="channelsLoading">
+            <div class="spinner"></div>
+            <h3 data-i18n="loading">Loading...</h3>
+          </div>
+
+          <div class="empty-state hidden" id="channelsEmpty">
+            <div class="icon">
+              <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="7" width="20" height="15" rx="2" ry="2"></rect>
+                <polyline points="17 2 12 7 7 2"></polyline>
+              </svg>
+            </div>
+            <h3 data-i18n="noChannels">No channels</h3>
+            <p data-i18n="noChannelsDescription">No tracked channels found</p>
+          </div>
+
+          <div class="error-state hidden" id="channelsError">
+            <div class="icon">
+              <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                <line x1="12" y1="9" x2="12" y2="13"></line>
+                <line x1="12" y1="17" x2="12.01" y2="17"></line>
+              </svg>
+            </div>
+            <h3 data-i18n="loadFailed">Load failed</h3>
+            <p id="channelsErrorMessage" data-i18n="unableToLoadChannels">Unable to load channels data</p>
+          </div>
+          
+          <div class="channels-grid" id="channelsList">
+          </div>
+        </div>
+      </div>
+
+      <div class="tab-content" id="settingsContent">
+        <div class="settings-container">
+          <div id="settingsUserInfo" class="user-card" style="display:none;">
+            <div class="user-card-header">
+              <img id="settingsUserAvatar" class="user-card-avatar" src="" alt="">
+              <div style="flex-direction:column; gap:4px;font-size: 13px;">
+                <div>
+                  <span id="settingsUserName" class="user-card-name" style="font-size: 14px;"></span>
+                  <span id="settingsUserLogin" class="user-card-login" style="font-size: 14px;"></span>
+                </div>
+                <div class="user-card-subrow">
+                  <div id="settingsUserCreatedAt" class="user-card-created"></div>
+                </div>
+              </div>
+            </div>
+            <div id="settingsUserDesc" class="user-card-desc"></div>
+          </div>
+
+          <div class="settings-section" id="manualChannelSection" style="display: none;">
+            <div class="section-divider"></div>
+            <h3 class="section-title"><span aria-hidden="true" style="display:inline-flex;align-items:center;gap:6px;vertical-align:middle;">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                <circle cx="12" cy="7" r="4"/>
+              </svg>
+            </span> <span data-i18n="streamerManagement">Streamer Management</span></h3>
+            <div class="input-group">
+              <input 
+                type="text" 
+                class="text-input" 
+                id="channelInput" 
+                placeholder="Enter Twitch login name or URL, separate multiple with commas" data-i18n-placeholder="channelInputPlaceholder" 
+              />
+              <button class="btn-primary" id="addChannel" data-i18n="add">Add</button>
+            </div>
+            <div class="help-text">
+              <span data-i18n="channelInputHelp">Enter the Twitch ID or URL of the streamer (e.g., kaicenat, https://www.twitch.tv/kaicenat)</span>
+            </div>
+            <div class="tags" id="chips"></div>
+            <div class="input-group" style="margin-top: 16px;">
+              <button class="btn-primary" id="deleteAllChannels" data-i18n="deleteAllChannels" style="background: #ef4444; border-color: #ef4444;">Delete All Channels</button>
+            </div>
+          </div>
+
+                <div class="settings-section" id="authSection">
+                  <h3 class="section-title"><span aria-hidden="true" style="display:inline-flex;align-items:center;gap:6px;vertical-align:middle;">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                      <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                    </svg>
+                  </span> <span data-i18n="twitchAuth">Twitch Authorization</span></h3>
+                  <div class="auth-section">
+                    <div id="authStatus" class="auth-status">
+                      <div class="auth-pending" id="authPending">
+                        <button class="btn-primary" id="authorizeBtn" style="width: 100%; margin-bottom: 16px;">
+                          <span data-i18n="authorizeTwitchAccount">Authorize Twitch Account</span>
+                        </button>
+                        <div class="help-text auth-help-box" id="authorizeHelpBox">
+                          <span class="auth-help-icon" id="authorizeHelpIcon" aria-hidden="true">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                              <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                              <line x1="12" y1="9" x2="12" y2="13"></line>
+                              <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                            </svg>
+                          </span>
+                          <span id="authorizeHelpText" data-i18n="authorizeHelp">Click the button above to authorize your Twitch account</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+          <div class="settings-section settings-section--collapsible is-collapsed" id="kickChannelSection" style="display: block;">
+            <div class="section-divider"></div>
+            <h3 class="section-title section-title--toggle" id="kickSectionToggle" role="button" tabindex="0" aria-expanded="false" aria-controls="kickSectionBody">
+              <span aria-hidden="true" style="display:inline-flex;align-items:center;gap:6px;vertical-align:middle;">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 12h-6l-2-2-2 2H2"/>
+                <path d="M9 18h6"/>
+                <path d="M4 4h16v16H4z"/>
+              </svg>
+            </span>
+              <span data-i18n="kickStreamerManagement">Kick Channel Management</span>
+              <span class="section-chevron" aria-hidden="true">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+              </span>
+            </h3>
+            <div class="section-body" id="kickSectionBody">
+            <div class="input-group">
+              <input
+                type="text"
+                class="text-input"
+                id="kickChannelInput"
+                placeholder="Enter Kick login name or URL, separate multiple with commas"
+                data-i18n-placeholder="kickChannelInputPlaceholder"
+              />
+              <button class="btn-primary" id="addKickChannel" data-i18n="add">Add</button>
+            </div>
+            <div class="help-text">
+              <span data-i18n="kickChannelInputHelp">Enter the Kick channel slug or URL (e.g., kaicenat, https://kick.com/kaicenat)</span>
+            </div>
+            <div class="tags" id="kickChips"></div>
+            <div style="margin-top: 12px; font-size: 12px; color: var(--text-secondary);" data-i18n="kickNotificationSettingsLabel">
+              Kick Live Notifications
+            </div>
+            <div id="kickNotificationChannels" style="margin-top: 6px;"></div>
+            <div class="input-group" style="margin-top: 16px;">
+              <button class="btn-primary" id="deleteAllKickChannels" data-i18n="deleteAllKickChannels" style="background: #ef4444; border-color: #ef4444;">Delete All Kick Channels</button>
+            </div>
+            </div>
+          </div>
+
+                <div class="settings-section" id="autoTrackingSection" style="display: none;">
+                  <div class="section-divider"></div>
+                  <h3 class="section-title"><span aria-hidden="true" style="display:inline-flex;align-items:center;gap:6px;vertical-align:middle;">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="1 4 1 10 7 10"/>
+                      <polyline points="23 20 23 14 17 14"/>
+                      <path d="M20.49 9A9 9 0 0 0 6.64 5L1 10m22 4-5.64 5a9 9 0 0 1-13.85-4"/>
+                    </svg>
+                  </span> <span data-i18n="autoTracking">Auto Tracking</span></h3>
+                  <div class="settings-grid">
+                    <label class="option">
+                      <div class="checkbox">
+                        <input type="checkbox" id="autoFollow" />
+                        <span class="checkmark"></span>
+                      </div>
+                      <span data-i18n="autoFollowStreamers">Automatically fetch followed streamers</span>
+                    </label>
+                  </div>
+                  <div class="help-text">
+                    <span data-i18n="autoFollowHelp">When enabled, it will automatically sync streamers you follow on your Twitch account</span>
+                  </div>
+                  <div class="auth-section" style="display: none;">
+                    <button class="btn-primary" id="testAutoFollow" style="margin-bottom: 16px;">
+                      <span data-i18n="manualTriggerAutoFetch">Manually trigger auto fetch</span>
+                    </button>
+                    <div class="help-text">
+                      <span data-i18n="manualTriggerHelp">If auto fetch fails, click this button to manually trigger</span>
+                    </div>
+                  </div>
+                </div>
+
+                
+
+                <div class="settings-section" id="translationSection">
+                  <h3 class="section-title"><span aria-hidden="true" style="display:inline-flex;align-items:center;gap:6px;vertical-align:middle;">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 0 1 6.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129"/>
+                </svg>
+                  </span> <span data-i18n="chatTranslationSettings">Translation Settings</span></h3>
+                  <div class="settings-grid">
+                    <label class="option">
+                      <div class="checkbox">
+                        <input type="checkbox" id="translationEnabled" />
+                        <span class="checkmark"></span>
+                      </div>
+                      <span data-i18n="chatEnableTranslation">Enable translation</span>
+                    </label>
+                    <label class="option">
+                      <span data-i18n="chatTranslationProvider">Translation Provider</span>
+                      <select id="translationProvider" class="text-input" style="width: 200px; margin-left: 8px;">
+                        <option value="microsoft" selected>Microsoft Translator</option>
+                        <option value="google">Google Translate</option>
+                      </select>
+                    </label>
+                    <label class="option">
+                      <span data-i18n="chatTargetLanguage">Target language</span>
+                      <select id="targetLanguage" class="text-input" style="width: 200px; margin-left: 8px;">
+                        <option value="af">Afrikaans</option>
+                        <option value="sq">Shqip</option>
+                        <option value="am">አማርኛ</option>
+                        <option value="ar">العربية</option>
+                        <option value="hy">Հայերեն</option>
+                        <option value="az">Azərbaycanca</option>
+                        <option value="eu">Euskara</option>
+                        <option value="be">Беларуская</option>
+                        <option value="bn">বাংলা</option>
+                        <option value="bs">Bosanski</option>
+                        <option value="bg">Български</option>
+                        <option value="ca">Català</option>
+                        <option value="ceb">Cebuano</option>
+                        <option value="ny">Chichewa</option>
+                        <option value="zh-cn">简体中文</option>
+                        <option value="zh-tw">繁體中文</option>
+                        <option value="co">Corsu</option>
+                        <option value="hr">Hrvatski</option>
+                        <option value="cs">Čeština</option>
+                        <option value="da">Dansk</option>
+                        <option value="nl">Nederlands</option>
+                        <option value="en">English</option>
+                        <option value="eo">Esperanto</option>
+                        <option value="et">Eesti</option>
+                        <option value="tl">Filipino</option>
+                        <option value="fi">Suomi</option>
+                        <option value="fr">Français</option>
+                        <option value="fy">Frysk</option>
+                        <option value="gl">Galego</option>
+                        <option value="ka">ქართული</option>
+                        <option value="de">Deutsch</option>
+                        <option value="el">Ελληνικά</option>
+                        <option value="gu">ગુજરાતી</option>
+                        <option value="ht">Kreyòl Ayisyen</option>
+                        <option value="ha">Hausa</option>
+                        <option value="haw">ʻŌlelo Hawaiʻi</option>
+                        <option value="iw">עברית</option>
+                        <option value="hi">हिन्दी</option>
+                        <option value="hmn">Hmoob</option>
+                        <option value="hu">Magyar</option>
+                        <option value="is">Íslenska</option>
+                        <option value="ig">Igbo</option>
+                        <option value="id">Bahasa Indonesia</option>
+                        <option value="ga">Gaeilge</option>
+                        <option value="it">Italiano</option>
+                        <option value="ja">日本語</option>
+                        <option value="jw">Basa Jawa</option>
+                        <option value="kn">ಕನ್ನಡ</option>
+                        <option value="kk">Қазақ тілі</option>
+                        <option value="km">ខ្មែរ</option>
+                        <option value="ko">한국어</option>
+                        <option value="ku">Kurdî (Kurmanji)</option>
+                        <option value="ky">Кыргызча</option>
+                        <option value="lo">ລາວ</option>
+                        <option value="la">Latina</option>
+                        <option value="lv">Latviešu</option>
+                        <option value="lt">Lietuvių</option>
+                        <option value="lb">Lëtzebuergesch</option>
+                        <option value="mk">Македонски</option>
+                        <option value="mg">Malagasy</option>
+                        <option value="ms">Bahasa Melayu</option>
+                        <option value="ml">മലയാളം</option>
+                        <option value="mt">Malti</option>
+                        <option value="mi">Māori</option>
+                        <option value="mr">मराठी</option>
+                        <option value="mn">Монгол</option>
+                        <option value="my">မြန်မာ</option>
+                        <option value="ne">नेपाली</option>
+                        <option value="no">Norsk</option>
+                        <option value="ps">پښتو</option>
+                        <option value="fa">فارسی</option>
+                        <option value="pl">Polski</option>
+                        <option value="pt">Português</option>
+                        <option value="pt-br">Português (Brasil)</option>
+                        <option value="pa">ਪੰਜਾਬੀ</option>
+                        <option value="ro">Română</option>
+                        <option value="ru">Русский</option>
+                        <option value="sm">Gagana Samoa</option>
+                        <option value="gd">Gàidhlig</option>
+                        <option value="sr">Српски</option>
+                        <option value="st">Sesotho</option>
+                        <option value="sn">Shona</option>
+                        <option value="sd">سنڌي</option>
+                        <option value="si">සිංහල</option>
+                        <option value="sk">Slovenčina</option>
+                        <option value="sl">Slovenščina</option>
+                        <option value="so">Soomaali</option>
+                        <option value="es">Español</option>
+                        <option value="su">Basa Sunda</option>
+                        <option value="sw">Kiswahili</option>
+                        <option value="sv">Svenska</option>
+                        <option value="tg">Тоҷикӣ</option>
+                        <option value="ta">தமிழ்</option>
+                        <option value="te">తెలుగు</option>
+                        <option value="th">ไทย</option>
+                        <option value="tr">Türkçe</option>
+                        <option value="uk">Українська</option>
+                        <option value="ur">اردو</option>
+                        <option value="uz">Oʻzbekcha</option>
+                        <option value="vi">Tiếng Việt</option>
+                        <option value="cy">Cymraeg</option>
+                        <option value="xh">isiXhosa</option>
+                        <option value="yi">ייִדיש</option>
+                        <option value="yo">Yorùbá</option>
+                        <option value="zu">isiZulu</option>
+                      </select>
+                    </label>
+                    <label class="option">
+                      <span data-i18n="chatTranslationPrefix">Translation prefix</span>
+                      <input type="text" id="customPrefix" class="text-input" placeholder="[xx]" style="width: 100px; margin-left: 8px;" maxlength="20">
+                    </label>
+                  </div>
+                  
+                <div class="help-text" style="text-align: center;">
+                  <span data-i18n="translationRefreshHint">After changing translation settings, refresh the Twitch page for changes to take effect.</span>
+                </div>
+                </div>
+
+                <div class="settings-section" id="notificationSettingsSection" style="display: none;">
+                  <div class="section-divider"></div>
+                  <h3 class="section-title"><span aria-hidden="true" style="display:inline-flex;align-items:center;gap:6px;vertical-align:middle;">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
+                      <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+                    </svg>
+                  </span> <span data-i18n="notificationSettings">Notification Settings</span></h3>
+                  <div class="settings-grid">
+                    <label class="option" style="margin-top: 10px;">
+                      <div class="checkbox">
+                        <input type="checkbox" id="autoBonusEnabled" checked />
+                        <span class="checkmark"></span>
+                      </div>
+                      <span data-i18n="featureAutoBonus">Auto claim channel points</span>
+                    </label>
+                    <div class="section-divider"></div>
+                    <label class="option">
+                      <div class="checkbox">
+                        <input type="checkbox" id="chattersCountEnabled" />
+                        <span class="checkmark"></span>
+                      </div>
+                      <span data-i18n="featureChattersCount">Twitch Chatters Count</span>
+                    </label>
+                    <label class="option">
+                      <div class="checkbox">
+                        <input type="checkbox" id="sharedChatSourceEnabled" />
+                        <span class="checkmark"></span>
+                      </div>
+                      <span data-i18n="featureSharedChatSource">Shared chat source identifier</span>
+                    </label>
+                    <div class="help-text">
+                      <span data-i18n="settingsRefreshHint">After changing settings, refresh the Twitch page for changes to take effect.</span>
+                    </div>
+                    <label class="option">
+                      <div class="checkbox">
+                        <input type="checkbox" id="muteNotifications" />
+                        <span class="checkmark"></span>
+                      </div>
+                      <span data-i18n="muteNotifications">Mute notifications</span>
+                    </label>
+                    <label class="option">
+                      <div class="checkbox">
+                        <input type="checkbox" id="hidePreviews" />
+                        <span class="checkmark"></span>
+                      </div>
+                      <span data-i18n="hidePreviews">Hide previews</span>
+                    </label>
+                    <label class="option">
+                      <div class="checkbox">
+                        <input type="checkbox" id="useKDisplay" />
+                        <span class="checkmark"></span>
+                      </div>
+                      <span data-i18n="useKDisplay">Use K format for viewer count</span>
+                    </label>
+                    <label class="option">
+                      <span data-i18n="checkInterval">Check interval (minutes)</span>
+                      <input 
+                        type="number" 
+                        class="number-input" 
+                        id="pollMinutes" 
+                        value="1" 
+                        min="1" 
+                        max="60" 
+                      />
+                    </label>
+                  </div>
+                  <div class="help-text">
+                    <span data-i18n="checkIntervalHelp">How often to check stream status, recommended 1-5 minutes</span>
+                  </div>
+                </div>
+
+                <div class="settings-section" id="backupSection" style="display: none;">
+                  <h3 class="section-title"><span aria-hidden="true" style="display:inline-flex;align-items:center;gap:6px;vertical-align:middle;">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M20 21V7a2 2 0 0 0-2-2h-6l-2-2H6a2 2 0 0 0-2 2v16z"/>
+                      <line x1="8" y1="13" x2="16" y2="13"/>
+                      <line x1="8" y1="17" x2="16" y2="17"/>
+                    </svg>
+                  </span> <span data-i18n="settingsBackup"></span></h3>
+                  <div class="input-group" style="margin-top: 30px; margin-bottom: 12px; justify-content: center;">
+                    <button class="btn-primary" id="exportSettings" style="background: #10b981; border-color: #10b981; margin-right: 8px; display: inline-flex; align-items: center; gap: 6px;">
+                      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5-5 5 5"/><path d="M12 15V5"/></svg>
+                      <span data-i18n="exportSettings"></span>
+                    </button>
+                    <button class="btn-primary" id="importSettings" style="background: #3b82f6; border-color: #3b82f6; display: inline-flex; align-items: center; gap: 6px;">
+                      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 4v11"/></svg>
+                      <span data-i18n="importSettings"></span>
+                    </button>
+                  </div>
+                  <div class="help-text" style="text-align: center;">
+                    <span data-i18n="settingsBackupHelp"></span>
+                  </div>
+                  <input type="file" id="importFileInput" accept=".json" style="display: none;">
+
+                  <div id="driveBackupSection" class="drive-panel">
+                    <h4 class="drive-panel__title">
+                      <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+                      <span data-i18n="driveBackupTitle">Google Drive Cloud Backup</span>
+                    </h4>
+                    <p class="drive-panel__chrome-hint" data-i18n="driveChromeOnlyHint">Chrome browser only</p>
+
+                    <div id="driveSigninBlock" class="drive-panel__signin">
+                      <p id="driveStatusText" class="drive-panel__hint" data-i18n="driveBackupLoading">Loading...</p>
+                      <button type="button" class="drive-btn drive-btn--google" id="driveConnectBtn">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>
+                        <span data-i18n="driveConnect">Connect Google</span>
+                      </button>
+                    </div>
+
+                    <div id="driveMainBlock" class="drive-panel__body" style="display: none;">
+                      <div class="drive-panel__account">
+                        <span id="driveAccountText" class="drive-panel__email"></span>
+                        <button type="button" class="drive-link-btn" id="driveDisconnectBtn">
+                          <span data-i18n="driveDisconnect">Disconnect</span>
+                        </button>
+                      </div>
+                      <p id="driveLastBackupHint" class="drive-panel__meta"></p>
+                      <div class="drive-panel__toolbar">
+                        <button type="button" class="drive-btn drive-btn--primary" id="driveUploadBtn" disabled>
+                          <span data-i18n="driveUpload">Backup to Drive</span>
+                        </button>
+                        <button type="button" class="drive-btn drive-btn--ghost" id="driveRefreshListBtn" disabled>
+                          <span data-i18n="driveRefreshList">Refresh</span>
+                        </button>
+                      </div>
+                      <button type="button" class="drive-btn drive-btn--list" id="driveOpenListBtn" disabled>
+                        <span id="driveOpenListBtnLabel" data-i18n="driveOpenBackupList">View backups</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="settings-section" id="donationSection">
+                  <h3 class="section-title"><span aria-hidden="true" style="display:inline-flex;align-items:center;gap:6px;vertical-align:middle;">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>
+                    </svg>
+                  </span> <span data-i18n="supportDeveloper"></span></h3>
+                  <div style="text-align: center; padding: 16px 0;">
+                    <p style="color: var(--text-secondary); font-size: 14px; margin-bottom: 16px; line-height: 1.5;">
+                      <span data-i18n="supportDeveloperDescription"></span>
+                    </p>
+                    <a href="https://ko-fi.com/pocket377" target="_blank" class="donation-btn">
+                      <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>
+                      </svg>
+                      <span data-i18n="supportDeveloperButton"></span>
+                    </a>
+                  </div>
+                </div>
+        </div>
+        
+        <div class="status-bar" id="settingsStatusBar" style="display: none;">
+          <span id="settingsStatus" data-i18n="loading">Loading...</span>
+          <div class="update-info" id="settingsUpdateInfo" style="display: none;">
+            <div class="countdown-timer">
+              <svg class="countdown-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <polyline points="1 20 1 14 7 14"></polyline>
+                <path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4-5.64 5.64A9 9 0 0 1 3.51 15"></path>
+              </svg>
+              <span id="settingsCountdown">0</span>
+            </div>
+            <span class="separator">|</span>
+            <span id="settingsLastUpdate"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script src="drive-backup.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -239,6 +239,7 @@ async function getProStatus() {
   let driveSignedIn = false;
   let bindError = null;
   let restored = false;
+  let bindingExists = false;
   if (!(license?.key && isProUnlocked(license))) {
     const authStatus = await getCloudDriveAuthStatus();
     driveSignedIn = authStatus?.signedIn === true;
@@ -247,6 +248,8 @@ async function getProStatus() {
       if (restoreResult?.ok && restoreResult.restored) {
         restored = true;
         license = await getProLicense();
+      } else if (restoreResult?.bindingExists) {
+        bindingExists = true;
       }
     }
   }
@@ -260,6 +263,10 @@ async function getProStatus() {
       && binding.keyHash === keyHash
       && binding.deviceId === deviceId);
 
+    if (driveBound && driveSignedIn && !binding.key) {
+      // v1 綁定（只有雜湊、沒有序號）升級為 v2，換機/重登才能自動還原。
+      await ensureProBinding();
+    }
     if (!driveBound && driveSignedIn) {
       const ensured = await ensureProBinding();
       if (ensured?.ok) {
@@ -286,7 +293,10 @@ async function getProStatus() {
     driveBound,
     bindError,
     driveSignedIn,
-    restored
+    bindingExists,
+    restored,
+    // 綁定檢查（自動還原）還在跑時告知 popup 先維持檢查中，不要先跳序號欄。
+    restorePending: proRestorePending === true || !!proRestoreInFlight || proRestoreTransient === true
   };
 }
 
@@ -441,6 +451,18 @@ async function ensureProBinding(options = {}) {
 }
 
 let proRestoreInFlight = null;
+let proRestorePending = false;
+let proRestoreTransient = false;
+let proRestoreRetryTimer = null;
+
+function scheduleProRestoreRetry() {
+  if (proRestoreRetryTimer) return;
+  proRestoreRetryTimer = setTimeout(async () => {
+    proRestoreRetryTimer = null;
+    try { await restoreProFromBinding({ interactiveRetry: true }); } catch (_) {}
+    try { await chrome.runtime.sendMessage({ type: 'pro:stateChanged' }); } catch (_) {}
+  }, 4000);
+}
 
 // 已綁定 Google 帳號時自動還原 Pro：從使用者自己的 Drive appData 綁定檔讀回序號，
 // 走既有啟用流程（Payhip 驗證、同台電腦偵測、limit 接管語意完全相同），不用再輸入序號。
@@ -453,16 +475,30 @@ async function restoreProFromBinding(options = {}) {
         return { ok: false, error: 'already_unlocked' };
       }
       if (await getProTakenOverMarker()) {
+        proRestoreTransient = false;
         return { ok: false, error: 'taken_over' };
       }
       const authStatus = await getCloudDriveAuthStatus();
       if (authStatus?.signedIn !== true) {
         return { ok: false, error: 'not_signed_in' };
       }
-      const binding = await readProBinding(true, options);
-      if (!binding) {
-        return { ok: false, error: getLastProBindingError() || 'no_binding' };
+      let bindingRead = await readProBindingDetailed(true, options);
+      if (bindingRead.error) {
+        // 讀取失敗不等于沒有綁定：等一下重讀一次，避免誤跳序號輸入。
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        bindingRead = await readProBindingDetailed(true, { interactiveRetry: true });
       }
+      const binding = bindingRead.value;
+      if (!binding) {
+        if (bindingRead.error) {
+          proRestoreTransient = true;
+          scheduleProRestoreRetry();
+          return { ok: false, error: bindingRead.error, transient: true };
+        }
+        proRestoreTransient = false;
+        return { ok: false, error: 'no_binding' };
+      }
+      proRestoreTransient = false;
       const keyHash = String(binding.keyHash || '');
       const attempt = await getProRestoreAttempt();
       if (attempt?.keyHash === keyHash
@@ -471,7 +507,7 @@ async function restoreProFromBinding(options = {}) {
       }
       if (!binding.key) {
         await setProRestoreAttempt(keyHash, 'no_key_in_binding');
-        return { ok: false, error: 'no_key_in_binding' };
+        return { ok: false, error: 'no_key_in_binding', bindingExists: true };
       }
       if (await proKeyHash(binding.key) !== keyHash) {
         await setProRestoreAttempt(keyHash, 'binding_key_mismatch');
@@ -503,9 +539,10 @@ async function deactivateProLicense() {
   }
   await clearProLicense();
   if (license?.key) {
-    const binding = await readProBinding(true, { interactiveRetry: true });
+    // 停用不開登入頁：只用既有登入狀態處理綁定檔。
+    const binding = await readProBinding(true, { interactiveRetry: false });
     if (binding?.keyHash === await proKeyHash(license.key)) {
-      await deleteProBinding({ interactiveRetry: true });
+      await deleteProBinding({ interactiveRetry: false });
     }
   }
   await clearProRestoreAttempt();
@@ -556,6 +593,15 @@ function insightsWeekKey(date = new Date()) {
   const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
   const week = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
   return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+}
+
+// 觀看入帳時標記該頻道進行中的直播場次為「有看」，供錯過開播判定；
+// 同時累計每小時觀看量，供週報「最常看時段」。
+function creditWatchHour(watchStats, weekKey, delta) {
+  if (!watchStats[weekKey]) watchStats[weekKey] = {};
+  if (!watchStats[weekKey]._hours) watchStats[weekKey]._hours = {};
+  const h = String(new Date().getHours());
+  watchStats[weekKey]._hours[h] = Number(watchStats[weekKey]._hours[h] || 0) + delta;
 }
 
 async function recordInsights(liveMap, { twitchOk = true, kickOk = true } = {}) {
@@ -623,6 +669,7 @@ async function recordInsights(liveMap, { twitchOk = true, kickOk = true } = {}) 
         const id = String(audioState.username).toLowerCase();
         if (!watchStats[weekKey][id]) watchStats[weekKey][id] = { audioMs: 0, opens: 0 };
         watchStats[weekKey][id].audioMs += delta;
+        creditWatchHour(watchStats, weekKey, delta);
       }
     }
     try {
@@ -640,6 +687,7 @@ async function recordInsights(liveMap, { twitchOk = true, kickOk = true } = {}) 
         if (delta <= 0) continue;
         if (!watchStats[weekKey][login]) watchStats[weekKey][login] = { audioMs: 0, opens: 0, watchMs: 0 };
         watchStats[weekKey][login].watchMs = Number(watchStats[weekKey][login].watchMs || 0) + delta;
+        creditWatchHour(watchStats, weekKey, delta);
       }
     } catch (_) {}
 
@@ -693,6 +741,7 @@ async function recordWatchTick(msg, sender) {
     if (!watchStats[weekKey]) watchStats[weekKey] = {};
     if (!watchStats[weekKey][login]) watchStats[weekKey][login] = { audioMs: 0, opens: 0, watchMs: 0 };
     watchStats[weekKey][login].watchMs = Number(watchStats[weekKey][login].watchMs || 0) + credit;
+    creditWatchHour(watchStats, weekKey, credit);
     await tracker.write({ [STORAGE.watchStats]: watchStats });
   } catch (_) {}
 }
@@ -779,7 +828,9 @@ async function fetchVodSessions(login, accessToken) {
     return (data?.data || []).map((vod) => {
       const start = Date.parse(vod?.created_at);
       const dur = parseVodDurationMs(vod?.duration);
-      return Number.isFinite(start) && dur > 0 ? { start, end: start + dur } : null;
+      return Number.isFinite(start) && dur > 0
+        ? { start, end: start + dur, id: String(vod?.id || ''), url: String(vod?.url || ''), title: String(vod?.title || '') }
+        : null;
     }).filter(Boolean);
   } catch (_) {
     return null;
@@ -902,7 +953,13 @@ async function buildInsights() {
   try {
     const accessToken = await tracker.ensureAccessToken({ interactive: false }).catch(() => null);
     if (accessToken && channelLogins.length) {
-      userInfos = await tracker.getUserIds(channelLogins, accessToken);
+      // 頭像/名稱只是補齊資訊：網路慢時不擋數據回覆，逾時先用快取渲染，
+      // 背景抓完會寫入 userInfoCache，下次開啟即完整。
+      const fetchPromise = tracker.getUserIds(channelLogins, accessToken).catch(() => ({}));
+      userInfos = await Promise.race([
+        fetchPromise,
+        new Promise((resolve) => setTimeout(() => resolve({}), 700))
+      ]);
     }
   } catch (_) {}
   Object.entries(userInfos).forEach(([login, info]) => {
@@ -983,21 +1040,346 @@ async function buildInsights() {
   channels.sort((a, b) => (Number(b.live) - Number(a.live)) || (b.peak - a.peak) || a.name.localeCompare(b.name));
 
   const weeklyTop = Object.entries(week)
+    .filter(([id]) => !id.startsWith('_'))
     .map(([id, v]) => ({ id, name: nameById[id] || id.replace(/^kick:/, ''), avatar: avatarById[id] || '', watchMin: watchMinOf(v) }))
     .filter((x) => x.watchMin > 0)
     .sort((a, b) => b.watchMin - a.watchMin)
     .slice(0, 30);
-  const totalWatchMin = Object.values(week).reduce((acc, v) => acc + watchMinOf(v), 0);
-  const watchChannelCount = Object.values(week).filter((v) => watchMinOf(v) > 0).length;
+  const totalWatchMin = Object.entries(week).filter(([id]) => !id.startsWith('_')).reduce((acc, [, v]) => acc + watchMinOf(v), 0);
+  const watchChannelCount = Object.entries(week).filter(([id, v]) => !id.startsWith('_') && watchMinOf(v) > 0).length;
 
+  // 每週觀看週報：本週 vs 上週、最常看時段。
+  const prevWeekKey = insightsWeekKey(new Date(now - 7 * 24 * 60 * 60 * 1000));
+  const prevWeek = watchStats[prevWeekKey] || {};
+  const prevTotalWatchMin = Object.entries(prevWeek).filter(([id]) => !id.startsWith('_')).reduce((acc, [, v]) => acc + watchMinOf(v), 0);
+  const hoursMap = week._hours || {};
+  let peakHour = null;
+  let peakHourMs = 0;
+  Object.entries(hoursMap).forEach(([h, ms]) => {
+    if (Number(ms) > peakHourMs) { peakHourMs = Number(ms); peakHour = Number(h); }
+  });
+  const weekStart = (() => {
+    const d = new Date(now);
+    const day = d.getDay() || 7;
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - (day - 1));
+    return d.getTime();
+  })();
   return {
     channels: channels.slice(0, 300),
     weekly: {
       top: weeklyTop,
       totalWatchMin,
       watchChannelCount
+    },
+    report: {
+      weekStart,
+      weekEnd: weekStart + 7 * 24 * 60 * 60 * 1000 - 1,
+      totalWatchMin,
+      prevTotalWatchMin,
+      watchChannelCount,
+      peakHour,
+      top: weeklyTop.slice(0, 5)
     }
   };
+}
+
+// ===== Drive 自動同步（Pro）=====
+// 同步檔放在 Drive appDataFolder；收藏/設定以更新時間新者為準，統計以最大值合併。
+const SYNC_FILE_NAME = 'twitch-live-sync.json';
+const SYNC_STATE_KEY = 'tsn_sync_state';
+let syncInFlight = null;
+let syncApplyingRemote = false;
+let syncDebounceTimer = null;
+
+function syncOptionsFromSettings(settings) {
+  return {
+    enabled: settings?.proSyncEnabled !== false,
+    favorites: settings?.proSyncFavorites !== false,
+    settings: settings?.proSyncSettings !== false,
+    stats: settings?.proSyncStats !== false
+  };
+}
+
+async function getSyncState() {
+  const obj = await chrome.storage.local.get([SYNC_STATE_KEY]);
+  const state = obj[SYNC_STATE_KEY] || {};
+  return {
+    sections: state.sections || {},
+    lastSyncAt: Number(state.lastSyncAt || 0),
+    lastDeviceId: String(state.lastDeviceId || ''),
+    lastError: String(state.lastError || ''),
+    lastHash: String(state.lastHash || ''),
+    lastRemoteModified: String(state.lastRemoteModified || '')
+  };
+}
+
+async function setSyncState(patch) {
+  const state = await getSyncState();
+  await chrome.storage.local.set({ [SYNC_STATE_KEY]: { ...state, ...patch } });
+}
+
+async function findSyncFileId() {
+  const q = `name='${SYNC_FILE_NAME}' and trashed=false`;
+  const params = new URLSearchParams({
+    q,
+    fields: 'files(id,name,modifiedTime)',
+    orderBy: 'modifiedTime desc',
+    pageSize: '5',
+    spaces: DRIVE_APPDATA_PARENT
+  });
+  const res = await driveApiFetch(`/files?${params}`, { interactive: false });
+  const data = await res.json();
+  return data?.files?.[0]?.id || '';
+}
+
+const SYNC_MIN_INTERVAL_MS = 5 * 60 * 1000;
+
+async function findSyncFileMeta() {
+  const q = `name='${SYNC_FILE_NAME}' and trashed=false`;
+  const params = new URLSearchParams({
+    q,
+    fields: 'files(id,name,modifiedTime)',
+    orderBy: 'modifiedTime desc',
+    pageSize: '5',
+    spaces: DRIVE_APPDATA_PARENT
+  });
+  const res = await driveApiFetch(`/files?${params}`, { interactive: false });
+  const data = await res.json();
+  const file = data?.files?.[0];
+  return file ? { id: file.id || '', modifiedTime: String(file.modifiedTime || '') } : { id: '', modifiedTime: '' };
+}
+
+async function hashSyncPayload(text) {
+  try {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch (_) {
+    let h = 0;
+    for (let i = 0; i < text.length; i++) h = ((h << 5) - h + text.charCodeAt(i)) | 0;
+    return `fallback-${h}`;
+  }
+}
+
+async function downloadSyncFile() {
+  const id = await findSyncFileId();
+  if (!id) return null;
+  const res = await driveApiFetch(`/files/${encodeURIComponent(id)}?alt=media`, { interactive: false });
+  const text = await res.text();
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function uploadSyncFile(payload) {
+  const bodyText = JSON.stringify(payload);
+  const id = await findSyncFileId();
+  if (id) {
+    await driveApiFetch(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(id)}?uploadType=media`, {
+      interactive: false,
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: bodyText
+    });
+    return;
+  }
+  const boundary = `tsnsync${crypto.randomUUID().replace(/-/g, '')}`;
+  const meta = JSON.stringify({ name: SYNC_FILE_NAME, mimeType: 'application/json', parents: [DRIVE_APPDATA_PARENT] });
+  const multipart =
+    `--${boundary}\r\n` +
+    'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
+    meta +
+    '\r\n' +
+    `--${boundary}\r\n` +
+    'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
+    bodyText +
+    `\r\n--${boundary}--`;
+  await driveApiFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', {
+    interactive: false,
+    method: 'POST',
+    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+    body: multipart
+  });
+}
+
+function mergeWatchStats(localStats, remoteStats) {
+  const merged = JSON.parse(JSON.stringify(localStats || {}));
+  let changed = false;
+  Object.entries(remoteStats || {}).forEach(([weekKey, weekData]) => {
+    if (!weekData || typeof weekData !== 'object') return;
+    if (!merged[weekKey]) { merged[weekKey] = {}; changed = true; }
+    Object.entries(weekData).forEach(([id, v]) => {
+      if (id === '_hours') {
+        if (!merged[weekKey]._hours) merged[weekKey]._hours = {};
+        Object.entries(v || {}).forEach(([h, ms]) => {
+          const next = Math.max(Number(merged[weekKey]._hours[h] || 0), Number(ms || 0));
+          if (next !== Number(merged[weekKey]._hours[h] || 0)) { merged[weekKey]._hours[h] = next; changed = true; }
+        });
+        return;
+      }
+      if (!merged[weekKey][id]) { merged[weekKey][id] = { audioMs: 0, opens: 0, watchMs: 0 }; changed = true; }
+      ['watchMs', 'audioMs', 'opens'].forEach((field) => {
+        const next = Math.max(Number(merged[weekKey][id][field] || 0), Number(v?.[field] || 0));
+        if (next !== Number(merged[weekKey][id][field] || 0)) { merged[weekKey][id][field] = next; changed = true; }
+      });
+    });
+  });
+  return { merged, changed };
+}
+
+async function runDriveSync(force = false) {
+  if (syncInFlight) return syncInFlight;
+  syncInFlight = (async () => {
+    try {
+      const license = await getProLicense();
+      if (!isProUnlocked(license)) return { ok: false, error: 'pro_locked' };
+      const settingsObj = await tracker.read([STORAGE.settings]);
+      const settings = settingsObj[STORAGE.settings] || {};
+      const opts = syncOptionsFromSettings(settings);
+      if (!opts.enabled) return { ok: false, error: 'sync_disabled' };
+      const authStatus = await getCloudDriveAuthStatus();
+      if (!authStatus?.signedIn) return { ok: false, error: 'not_signed_in' };
+
+      const deviceId = await getDeviceId();
+      const state = await getSyncState();
+      const nowMs = Date.now();
+      if (!force && state.lastSyncAt && nowMs - state.lastSyncAt < SYNC_MIN_INTERVAL_MS) {
+        scheduleDriveSyncSoon();
+        return { ok: true, skipped: 'throttled', lastSyncAt: state.lastSyncAt };
+      }
+      const localObjEarly = await tracker.read([STORAGE.channels, STORAGE.kickChannels, STORAGE.watchStats, STORAGE.followDates, STORAGE.notificationSettings]);
+      const localExtraEarly = await chrome.storage.local.get(['tsn_favorites', 'chatTranslationSettings']);
+      const { proSyncEnabled: _e, proSyncFavorites: _f, proSyncSettings: _s, proSyncStats: _t, ...syncableEarly } = settings;
+      const localHash = await hashSyncPayload(JSON.stringify({
+        favorites: opts.favorites ? { channels: localObjEarly[STORAGE.channels] || [], kickChannels: localObjEarly[STORAGE.kickChannels] || [], favorites: localExtraEarly.tsn_favorites || {}, followDates: localObjEarly[STORAGE.followDates] || {} } : null,
+        settings: opts.settings ? { settings: syncableEarly, notificationSettings: localObjEarly[STORAGE.notificationSettings] || {}, chatTranslationSettings: localExtraEarly.chatTranslationSettings || {} } : null,
+        stats: opts.stats ? (localObjEarly[STORAGE.watchStats] || {}) : null
+      }));
+      const meta = await findSyncFileMeta();
+      if (!force && state.lastHash && localHash === state.lastHash && meta.modifiedTime && meta.modifiedTime === state.lastRemoteModified) {
+        await setSyncState({ lastSyncAt: nowMs, lastError: '' });
+        return { ok: true, skipped: 'unchanged', lastSyncAt: nowMs };
+      }
+      const remote = await downloadSyncFile();
+      const remoteSections = remote?.sections || {};
+      const localObj = await tracker.read([STORAGE.channels, STORAGE.kickChannels, STORAGE.watchStats, STORAGE.followDates, STORAGE.notificationSettings]);
+      const localExtra = await chrome.storage.local.get(['tsn_favorites', 'chatTranslationSettings']);
+      const now = Date.now();
+      const nextSections = { ...(remoteSections || {}) };
+      let uploadNeeded = false;
+      const applied = {};
+
+      const localSection = (name, data) => ({
+        updatedAt: Number(state.sections?.[name]?.updatedAt || 0),
+        deviceId,
+        data
+      });
+
+      if (opts.favorites) {
+        const local = localSection('favorites', {
+          channels: Array.isArray(localObj[STORAGE.channels]) ? localObj[STORAGE.channels] : [],
+          kickChannels: Array.isArray(localObj[STORAGE.kickChannels]) ? localObj[STORAGE.kickChannels] : [],
+          favorites: localExtra.tsn_favorites && typeof localExtra.tsn_favorites === 'object' ? localExtra.tsn_favorites : {},
+          followDates: localObj[STORAGE.followDates] && typeof localObj[STORAGE.followDates] === 'object' ? localObj[STORAGE.followDates] : {}
+        });
+        const remoteSec = remoteSections.favorites;
+        const localFavEmpty = !local.data.channels.length && !local.data.kickChannels.length && !Object.keys(local.data.favorites).length;
+        const remoteFavHasData = !!(remoteSec?.data && ((remoteSec.data.channels || []).length || (remoteSec.data.kickChannels || []).length || Object.keys(remoteSec.data.favorites || {}).length));
+        if (remoteSec && remoteSec.data && (Number(remoteSec.updatedAt || 0) > local.updatedAt || (localFavEmpty && remoteFavHasData))) {
+          applied[STORAGE.channels] = Array.isArray(remoteSec.data.channels) ? remoteSec.data.channels : [];
+          applied[STORAGE.kickChannels] = Array.isArray(remoteSec.data.kickChannels) ? remoteSec.data.kickChannels : [];
+          if (remoteSec.data.favorites && typeof remoteSec.data.favorites === 'object') applied.tsn_favorites = remoteSec.data.favorites;
+          if (remoteSec.data.followDates && typeof remoteSec.data.followDates === 'object') applied[STORAGE.followDates] = remoteSec.data.followDates;
+          state.sections.favorites = { updatedAt: Number(remoteSec.updatedAt) };
+        } else if (!remoteSec || local.updatedAt > Number(remoteSec.updatedAt || 0)) {
+          nextSections.favorites = { ...local, updatedAt: Math.max(local.updatedAt, now) };
+          state.sections.favorites = { updatedAt: nextSections.favorites.updatedAt };
+          uploadNeeded = true;
+        }
+      }
+
+      if (opts.settings) {
+        const { proSyncEnabled, proSyncFavorites, proSyncSettings, proSyncStats, ...syncableSettings } = settings;
+        const local = localSection('settings', {
+          settings: syncableSettings,
+          notificationSettings: localObj[STORAGE.notificationSettings] && typeof localObj[STORAGE.notificationSettings] === 'object' ? localObj[STORAGE.notificationSettings] : {},
+          chatTranslationSettings: localExtra.chatTranslationSettings && typeof localExtra.chatTranslationSettings === 'object' ? localExtra.chatTranslationSettings : {}
+        });
+        const remoteSec = remoteSections.settings;
+        const localSettingsEmpty = !Object.keys(syncableSettings).length && !Object.keys(local.data.notificationSettings).length;
+        const remoteSettingsHasData = !!(remoteSec?.data && Object.keys(remoteSec.data.settings || remoteSec.data).length);
+        if (remoteSec && remoteSec.data && (Number(remoteSec.updatedAt || 0) > local.updatedAt || (localSettingsEmpty && remoteSettingsHasData))) {
+          const remoteSettings = remoteSec.data.settings && typeof remoteSec.data.settings === 'object' ? remoteSec.data.settings : remoteSec.data;
+          applied[STORAGE.settings] = { ...remoteSettings, proSyncEnabled, proSyncFavorites, proSyncSettings, proSyncStats };
+          if (remoteSec.data.notificationSettings && typeof remoteSec.data.notificationSettings === 'object') applied[STORAGE.notificationSettings] = remoteSec.data.notificationSettings;
+          if (remoteSec.data.chatTranslationSettings && typeof remoteSec.data.chatTranslationSettings === 'object') applied.chatTranslationSettings = remoteSec.data.chatTranslationSettings;
+          state.sections.settings = { updatedAt: Number(remoteSec.updatedAt) };
+        } else if (!remoteSec || local.updatedAt > Number(remoteSec.updatedAt || 0)) {
+          nextSections.settings = { ...local, updatedAt: Math.max(local.updatedAt, now) };
+          state.sections.settings = { updatedAt: nextSections.settings.updatedAt };
+          uploadNeeded = true;
+        }
+      }
+
+      if (opts.stats) {
+        const localStats = localObj[STORAGE.watchStats] || {};
+        const remoteSec = remoteSections.stats;
+        const { merged, changed } = mergeWatchStats(localStats, remoteSec?.data || {});
+        if (changed) applied[STORAGE.watchStats] = merged;
+        const mergedChangedRemote = JSON.stringify(merged) !== JSON.stringify(remoteSec?.data || {});
+        if (!remoteSec || mergedChangedRemote) {
+          nextSections.stats = { updatedAt: now, deviceId, data: merged };
+          state.sections.stats = { updatedAt: now };
+          uploadNeeded = true;
+        }
+      }
+
+      if (Object.keys(applied).length) {
+        syncApplyingRemote = true;
+        try {
+          await tracker.write(applied);
+        } finally {
+          syncApplyingRemote = false;
+        }
+      }
+      if (uploadNeeded) {
+        await uploadSyncFile({ v: 1, updatedAt: now, deviceId, sections: nextSections });
+      }
+      const finalObj = await tracker.read([STORAGE.channels, STORAGE.kickChannels, STORAGE.watchStats, STORAGE.followDates, STORAGE.notificationSettings]);
+      const finalExtra = await chrome.storage.local.get(['tsn_favorites', 'chatTranslationSettings']);
+      const finalSettingsObj = await tracker.read([STORAGE.settings]);
+      const { proSyncEnabled: _e2, proSyncFavorites: _f2, proSyncSettings: _s2, proSyncStats: _t2, ...syncableFinal } = finalSettingsObj[STORAGE.settings] || {};
+      const finalHash = await hashSyncPayload(JSON.stringify({
+        favorites: opts.favorites ? { channels: finalObj[STORAGE.channels] || [], kickChannels: finalObj[STORAGE.kickChannels] || [], favorites: finalExtra.tsn_favorites || {}, followDates: finalObj[STORAGE.followDates] || {} } : null,
+        settings: opts.settings ? { settings: syncableFinal, notificationSettings: finalObj[STORAGE.notificationSettings] || {}, chatTranslationSettings: finalExtra.chatTranslationSettings || {} } : null,
+        stats: opts.stats ? (finalObj[STORAGE.watchStats] || {}) : null
+      }));
+      const finalMeta = await findSyncFileMeta().catch(() => ({ modifiedTime: '' }));
+      await setSyncState({ sections: state.sections, lastSyncAt: now, lastDeviceId: deviceId, lastError: '', lastHash: finalHash, lastRemoteModified: finalMeta.modifiedTime || '' });
+      return { ok: true, lastSyncAt: now };
+    } catch (e) {
+      const message = String(e?.message || e);
+      await setSyncState({ lastError: message }).catch(() => {});
+      return { ok: false, error: message };
+    }
+  })().finally(() => { syncInFlight = null; });
+  return syncInFlight;
+}
+
+async function scheduleDriveSyncSoon() {
+  if (syncDebounceTimer) clearTimeout(syncDebounceTimer);
+  let delay = 15000;
+  try {
+    const state = await getSyncState();
+    const elapsed = Date.now() - Number(state.lastSyncAt || 0);
+    if (state.lastSyncAt && elapsed < SYNC_MIN_INTERVAL_MS) {
+      delay = Math.max(delay, SYNC_MIN_INTERVAL_MS - elapsed);
+    }
+  } catch (_) {}
+  syncDebounceTimer = setTimeout(() => { runDriveSync().catch(() => {}); }, delay);
 }
 
 let proRevalidateInFlight = null;
@@ -3022,7 +3404,44 @@ async function performPollOnce() {
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'tsn_poll_v1') performPollAndBroadcast();
+  if (alarm.name === 'tsn_drive_renew_v1') {
+    renewDriveTokenIfNeeded();
+    runDriveSync().catch(() => {});
+  }
 });
+
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area !== 'local' || syncApplyingRemote) return;
+  const sectionByKey = {
+    [STORAGE.channels]: 'favorites',
+    [STORAGE.kickChannels]: 'favorites',
+    tsn_favorites: 'favorites',
+    [STORAGE.followDates]: 'favorites',
+    [STORAGE.settings]: 'settings',
+    [STORAGE.notificationSettings]: 'settings',
+    chatTranslationSettings: 'settings',
+    [STORAGE.watchStats]: 'stats'
+  };
+  const touched = Object.keys(changes).map((k) => sectionByKey[k]).filter(Boolean);
+  if (!touched.length) return;
+  try {
+    const settingsObj = await tracker.read([STORAGE.settings]);
+    if (!syncOptionsFromSettings(settingsObj[STORAGE.settings] || {}).enabled) return;
+    const state = await getSyncState();
+    const now = Date.now();
+    touched.forEach((name) => { state.sections[name] = { updatedAt: now }; });
+    await setSyncState({ sections: state.sections });
+    scheduleDriveSyncSoon();
+  } catch (_) {}
+});
+
+async function ensureDriveRenewAlarm() {
+  try {
+    const existing = await chrome.alarms.get('tsn_drive_renew_v1');
+    if (!existing) chrome.alarms.create('tsn_drive_renew_v1', { periodInMinutes: 15 });
+  } catch (_) {}
+}
+ensureDriveRenewAlarm();
 
 async function refreshLocaleOverride() {
   try {
@@ -3064,6 +3483,7 @@ chrome.runtime.onInstalled.addListener(async () => {
 });
 
 chrome.runtime.onStartup.addListener(async () => {
+  runDriveSync().catch(() => {});
   debugLog('Extension startup, setting up background polling...');
   const settingsObj = await tracker.read([STORAGE.settings]);
   const settings = settingsObj[STORAGE.settings] || {};
@@ -4020,8 +4440,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const obj = await tracker.read([STORAGE.settings]);
       const settings = obj[STORAGE.settings] || {};
       if (settings.autoBonusEnabled === undefined) settings.autoBonusEnabled = true;
-      if (settings.chattersCountEnabled === undefined) settings.chattersCountEnabled = false;
-      if (settings.sharedChatSourceEnabled === undefined) settings.sharedChatSourceEnabled = false;
+      if (settings.chattersCountEnabled === undefined) settings.chattersCountEnabled = true;
+      if (settings.sharedChatSourceEnabled === undefined) settings.sharedChatSourceEnabled = true;
       sendResponse({ settings });
       return;
     }
@@ -4043,10 +4463,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           next.autoBonusEnabled = true;
         }
         if (next.chattersCountEnabled === undefined) {
-          next.chattersCountEnabled = false;
+          next.chattersCountEnabled = true;
         }
         if (next.sharedChatSourceEnabled === undefined) {
-          next.sharedChatSourceEnabled = false;
+          next.sharedChatSourceEnabled = true;
         }
         next.proKeywords = String(next.proKeywords || '').slice(0, 500);
         next.proKeywordsEnabled = next.proKeywordsEnabled !== undefined
@@ -4675,16 +5095,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg?.type === 'cloudDrive:signIn') {
       try {
         const status = await signInGoogleDrive();
-        // 登入完成立刻回覆，popup 的「登入中…」馬上結束；
-        // 自動還原/綁定在背景繼續，完成後廣播讓 popup 即時刷新。
+        // 先清還原節流標記並標記檢查中，再回覆：popup 隨後查狀態時
+        // 不會因節流誤判未綁定而先跳序號欄。還原本身在背景繼續。
+        proRestorePending = true;
+        try {
+          await clearProTakenOverMarker();
+          await clearProRestoreAttempt();
+        } catch (_) {}
         sendResponse({ ok: true, status });
         (async () => {
           try {
-            await clearProTakenOverMarker();
-            await clearProRestoreAttempt();
             const restoreResult = await restoreProFromBinding({ interactiveRetry: true });
             if (!restoreResult?.ok) await ensureProBinding();
           } catch (_) {}
+          // 登入後立即同步：先下載雲端合併，再備份，避免舊資料覆蓋雲端。
+          try { await runDriveSync(true); } catch (_) {}
+          proRestorePending = false;
           try {
             await chrome.runtime.sendMessage({ type: 'pro:stateChanged' });
           } catch (_) {}
@@ -4696,6 +5122,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     if (msg?.type === 'cloudDrive:revoke') {
       try {
+        // Google 綁定的 Pro：取消連結時一併停用 Pro（序號使用次數歸還、綁定檔刪除）。
+        const licenseBeforeRevoke = await getProLicense();
+        if (licenseBeforeRevoke?.key) {
+          const bindingBeforeRevoke = await readProBinding(true, { interactiveRetry: false });
+          if (bindingBeforeRevoke?.keyHash === await proKeyHash(licenseBeforeRevoke.key)) {
+            await deactivateProLicense();
+            try { chrome.runtime.sendMessage({ type: 'pro:stateChanged' }); } catch (_) {}
+          }
+        }
         await revokeGoogleDriveAccess();
         await chrome.storage.local.remove(['tsn_drive_last_backup']);
         sendResponse({ ok: true });
@@ -4782,6 +5217,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       return;
     }
+    if (msg?.type === 'pro:getKeyForDeactivate') {
+      try {
+        const license = await getProLicense();
+        sendResponse({ ok: true, key: license?.key || '' });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e?.message || e) });
+      }
+      return;
+    }
     if (msg?.type === 'pro:deactivate') {
       try {
         sendResponse(await deactivateProLicense());
@@ -4790,9 +5234,40 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       return;
     }
+    if (msg?.type === 'sync:status') {
+      try {
+        const settingsObj = await tracker.read([STORAGE.settings]);
+        const settings = settingsObj[STORAGE.settings] || {};
+        const opts = syncOptionsFromSettings(settings);
+        const state = await getSyncState();
+        const license = await getProLicense();
+        const unlocked = isProUnlocked(license);
+        if (opts.enabled && unlocked && Date.now() - state.lastSyncAt > 5 * 60 * 1000) {
+          runDriveSync().catch(() => {});
+        }
+        const localObj = await tracker.read([STORAGE.channels, STORAGE.watchStats]);
+        sendResponse({
+          ok: true,
+          unlocked,
+          options: opts,
+          lastSyncAt: state.lastSyncAt,
+          lastError: state.lastError,
+          favoritesCount: Array.isArray(localObj[STORAGE.channels]) ? localObj[STORAGE.channels].length : 0,
+          statsWeeks: Object.keys(localObj[STORAGE.watchStats] || {}).length
+        });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e?.message || e) });
+      }
+      return;
+    }
+    if (msg?.type === 'sync:now') {
+      const result = await runDriveSync(true);
+      sendResponse(result);
+      return;
+    }
     if (msg?.type === 'pro:bindNow') {
       try {
-        const result = await ensureProBinding({ interactiveRetry: true });
+        const result = await ensureProBinding({ interactiveRetry: true, manual: true });
         const status = await getProStatus();
         const driveBound = status.driveBound === true;
         sendResponse({

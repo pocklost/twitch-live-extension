@@ -1667,6 +1667,55 @@
       .insights-container { height: calc(100vh - 50px); overflow-y: auto; overflow-x: hidden; padding: 14px 12px 44px; }
       .insights-container.insights-noscroll { overflow-y: hidden; }
       .insights-card { background: var(--bg-secondary); border: 1px solid var(--border-light); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+      .pro-tag { color: var(--primary, #9146ff); font-weight: 700; font-size: 10px; border: 1px solid var(--primary, #9146ff); border-radius: 4px; padding: 1px 4px; margin-left: 6px; vertical-align: 2px; }
+      .weekly-big { font-size: 24px; font-weight: 700; }
+      .weekly-up { color: #00c853; font-size: 11px; margin-left: 6px; font-weight: 700; }
+      .weekly-down { color: #eb0400; font-size: 11px; margin-left: 6px; font-weight: 700; }
+      .weekly-grid { display: flex; gap: 8px; margin: 10px 0; }
+      .weekly-cell { flex: 1; text-align: center; background: var(--bg-tertiary); border-radius: 10px; padding: 10px 4px; }
+      .weekly-num { font-size: 17px; font-weight: 700; }
+      .weekly-lab { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+      .weekly-bar-row { display: flex; align-items: center; gap: 8px; margin: 7px 0; font-size: 12px; }
+      .weekly-bar-name { width: 88px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .weekly-bar { flex: 1; height: 8px; background: var(--bg-tertiary); border-radius: 4px; overflow: hidden; }
+      .weekly-bar i { display: block; height: 100%; background: var(--primary, #9146ff); }
+      .weekly-bar-val { color: var(--text-muted); width: 70px; text-align: right; }
+      .weekly-export-btn { margin-top: 10px; }
+      .sync-panel { margin-top: 14px; border-top: 1px solid var(--border-light); padding-top: 12px; }
+      .sync-panel__head { display: flex; align-items: center; gap: 8px; }
+      .sync-panel__title { font-size: 13px; font-weight: 700; }
+      .sync-panel__status { font-size: 12px; color: #00c853; display: inline-flex; align-items: center; gap: 5px; }
+      .sync-foot__info { display: flex; flex-direction: column; gap: 2px; }
+      .sync-panel__status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #00c853; flex: none; }
+      .sync-panel__status.sync-error { color: #eb0400; }
+      .sync-panel__status.sync-error::before { background: #eb0400; }
+      .sync-panel__status:empty::before { display: none; }
+      .sync-main-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0 2px; }
+      .sync-sub { margin: 8px 0 0 2px; padding: 2px 12px; background: var(--bg-tertiary); border-radius: 10px; }
+      .sync-sub .sync-row { border-top: 1px solid var(--border-light); }
+      .sync-sub .sync-row:first-child { border-top: none; }
+      .sync-sub.sync-sub-off { opacity: 0.45; }
+      .sync-panel.sync-locked .sync-main-row, .sync-panel.sync-locked .sync-sub { opacity: 0.45; }
+      .sync-panel.sync-locked .sync-panel__status { color: var(--text-muted); }
+      .sync-panel.sync-locked .sync-panel__status::before { background: var(--text-muted); }
+      .sync-panel__meta { font-size: 11px; color: var(--text-muted); line-height: 1.6; }
+      .sync-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; }
+      .sync-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; }
+      .sync-lab { font-size: 13px; }
+      .sync-desc { font-size: 11px; color: var(--text-muted); margin-top: 1px; }
+      .weekly-total-lbl { font-size: 12px; color: var(--text-muted); margin-left: 8px; }
+      .weekly-rank-row { margin-top: 10px; }
+      .weekly-rank-head { display: flex; align-items: center; gap: 8px; }
+      .weekly-rank-name { font-size: 13px; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .weekly-rank-val { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+      .weekly-rank-track { height: 6px; background: var(--bg-tertiary); border-radius: 3px; margin: 5px 0 0 32px; }
+      .weekly-rank-fill { height: 100%; background: #9146ff; border-radius: 3px; }
+      .weekly-more-btn { display: block; margin: 10px auto 0; background: none; border: none; color: var(--primary, #9146ff); font-size: 12px; cursor: pointer; padding: 4px 8px; }
+      .export-icon-btn { width: 30px; height: 30px; flex: none; border-radius: 8px; background: var(--bg-tertiary); border: 1px solid var(--border-light); color: var(--text-secondary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+      .export-icon-btn:hover { color: var(--text-primary, inherit); }
+      .weekly-title-row { display: flex; align-items: center; gap: 8px; }
+      .weekly-title-row .export-icon-btn { margin-left: auto; }
+      .weekly-range { font-size: 12px; color: var(--text-muted); font-weight: 400; white-space: nowrap; }
       .insights-card-title { font-size: 14px; font-weight: 700; margin-bottom: 10px; }
       .insights-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
       .insights-record-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 2px 2px 12px; }
@@ -2182,6 +2231,18 @@
         color: var(--text-primary);
       }
 
+      .backup-sect { font-size: 12px; font-weight: 700; color: var(--text-muted); margin: 0 0 8px; }
+      .drive-panel .drive-panel__title { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border-light); }
+      .backup-btnrow { display: flex; gap: 8px; margin-top: 4px; }
+      .drive-panel .backup-btnrow { margin-top: 10px; }
+      .drive-panel > .backup-btnrow:first-child { margin-top: 0; }
+      .backup-btnrow .drive-btn { flex: 1; }
+      .backup-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .backup-meta-row .drive-panel__meta { margin: 0; }
+      .backup-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+      .backup-grid .drive-btn { width: 100%; }
+      .backup-grid--local { margin: 0 0 10px; }
+      .backup-help { margin-top: 8px; }
       .drive-panel__toolbar {
         display: grid;
         grid-template-columns: 1fr auto;
@@ -3101,8 +3162,40 @@
       .pro-activate-btn, .pro-buy-btn { height: 34px; padding: 0 14px; border-radius: 10px; font-size: 12.5px; flex-shrink: 0; }
       .pro-buy-btn { width: 100%; }
       .pro-unlocked-text { flex: 1; font-size: 12.5px; color: var(--text-primary); }
-      .pro-bound-text { font-size: 11.5px; color: var(--text-secondary, #888); white-space: nowrap; }
-      .pro-unlocked-row { flex-wrap: wrap; }
+      .pro-bound-text { font-size: 12px; color: #00c853; white-space: nowrap; }
+      .pro-bound-text.pro-bound-no { color: var(--text-secondary, #888); }
+      .pro-deactivate-wrap { text-align: center; margin-top: 10px; }
+      .pro-deactivate-confirm { margin-top: 12px; background: var(--bg-secondary, #18181b); border: 1px solid var(--border-light); border-radius: 12px; padding: 14px 16px; }
+      .pro-deactivate-confirm[hidden] { display: none; }
+      .pro-deactivate-confirm__title { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+      .pro-deactivate-confirm__warn { width: 18px; height: 18px; border-radius: 50%; background: rgba(233, 25, 60, 0.15); color: #ff5c7a; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+      .pro-deactivate-confirm__body { font-size: 12px; color: var(--text-secondary); line-height: 1.5; margin-top: 6px; }
+      .pro-deactivate-confirm__label { font-size: 12px; color: var(--text-secondary); margin-top: 10px; }
+      .pro-deactivate-confirm__keyrow { display: flex; align-items: center; gap: 8px; margin-top: 6px; background: var(--bg-primary, #0e0e10); border: 1px solid var(--border-light); border-radius: 10px; padding: 8px 10px; }
+      .pro-deactivate-confirm__key { flex: 1; min-width: 0; font-family: Consolas, "Courier New", monospace; font-size: 12px; letter-spacing: 1px; word-break: break-all; line-height: 1.5; }
+      .pro-deactivate-confirm__smallbtn { min-height: 32px; padding: 6px 12px; font-size: 12px; flex: none; }
+      .pro-deactivate-confirm__toggle { border: 1px solid var(--border-light); background: transparent; color: var(--text-primary); border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; white-space: nowrap; flex: none; }
+      .pro-deactivate-confirm__toggle:hover { color: var(--text-primary); }
+      .pro-deactivate-confirm__copy { border-radius: 999px; white-space: nowrap; flex: none; padding: 5px 12px; }
+      .pro-deactivate-confirm__check { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-top: 12px; cursor: pointer; }
+      .pro-deactivate-confirm__check input { width: 16px; height: 16px; accent-color: #9146ff; cursor: pointer; }
+      .pro-deactivate-confirm__hint { font-size: 12px; color: #f5a623; margin-top: 6px; }
+      .pro-deactivate-confirm__hint[hidden] { display: none; }
+      .pro-deactivate-confirm__actions { display: flex; gap: 8px; margin-top: 16px; }
+      .pro-deactivate-confirm__actions .drive-btn { flex: 1; }
+      .btn-danger { background: #9146ff; color: #fff; border: none; border-radius: 999px; padding: 7px 16px; font-size: 12px; font-weight: 700; cursor: pointer; }
+      .btn-danger:disabled { opacity: .45; cursor: not-allowed; }
+      .pro-deactivate-wrap[hidden] { display: none; }
+      .pro-deactivate-link { background: none; border: none; color: var(--accent, #bf94ff); font-size: 12px; cursor: pointer; padding: 4px 8px; }
+      .pro-unlocked-head[hidden] { display: none; }
+      .pro-unlocked-head .pro-unlocked-text { font-weight: 700; }
+      .pro-status-card { margin-top: 10px; background: var(--bg-tertiary); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; flex: 1 1 100%; width: 100%; }
+      .pro-unlocked-row { display: block; }
+      .pro-unlocked-row[hidden] { display: none; }
+      .pro-status-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+      .pro-status-label { color: var(--text-secondary); }
+      .pro-status-value { display: inline-flex; align-items: center; gap: 8px; color: var(--text-secondary); }
+      
       .pro-unlocked-row .pro-unlocked-text { min-width: 0; }
       .pro-bind-now-btn[hidden] { display: none; }
       .pro-bind-status-note, .pro-bind-error { flex-basis: 100%; margin-top: 0; line-height: 1.45; }
@@ -3215,7 +3308,7 @@
       .tags { margin: 10px 0 0; }
       .auth-help-box { background: var(--bg-tertiary); border-radius: 12px; padding: 10px 12px; }
       #authorizeBtn { margin-bottom: 10px !important; }
-      .drive-panel { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-light); }
+      .drive-panel { margin-top: 2px; padding-top: 2px; border-top: none; }
       .drive-panel__title { font-size: 14px; font-weight: 700; }
 
       /* ===== v19: help text belongs to its row (no divider between) ===== */
@@ -3550,7 +3643,7 @@
           </div>
           <div id="insightsMain" hidden>
             <div class="insights-card" id="insightsTrendCard">
-              <div class="insights-card-title" data-i18n="proInsightsTrend">Viewer trend (7 days)</div>
+              <div class="insights-card-title weekly-title-row"><span data-i18n="proInsightsTrend">Viewer trend</span><span class="weekly-range" id="trendRange"></span><button type="button" class="export-icon-btn" id="trendExportBtn" data-i18n-title="proTrendExport"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button></div>
               <button type="button" class="channel-picker-btn" id="insightsChannelBtn">
                 <span id="insightsChannelAvatar"></span>
                 <span class="picker-name" id="insightsChannelName"></span>
@@ -3559,9 +3652,9 @@
               <div class="chart-wrap" id="insightsChart"></div>
               <div class="stat-grid" id="insightsStats"></div>
             </div>
-            <div class="insights-card" id="insightsWeeklyCard">
-              <div class="insights-card-title" data-i18n="proInsightsWeekly">This week</div>
-              <div id="insightsWeeklyBody"></div>
+            <div class="insights-card" id="weeklyReportCard">
+              <div class="insights-card-title weekly-title-row"><span data-i18n="proWeeklyReport">Weekly report</span><span class="weekly-range" id="weeklyRange"></span><button type="button" class="export-icon-btn" id="weeklyExportBtn" data-i18n-title="proWeeklyExport"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button></div>
+              <div id="weeklyReportBody"></div>
             </div>
             <div class="insights-delete-row"><button type="button" class="insights-delete-btn" id="insightsDeleteBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M10 11v6M14 11v6"/></svg><span data-i18n="proInsightsDelete">Delete records</span></button></div>
             <div class="insights-card" id="insightsRecordOffCard" hidden>
@@ -4053,23 +4146,54 @@
                       <button type="button" class="bind-signin-btn" id="proBindSignInBtn"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg><span data-i18n="proBindSignInBtn">Connect Google</span></button>
                       <span class="bind-skip-link" id="proBindSkip" data-i18n="proBindSkip">Enter key without signing in</span>
                     </div>
-                    <div class="pro-license-row" id="proLicenseRow">
+                    <div class="pro-license-row" id="proLicenseRow" hidden>
                       <input type="text" class="pro-key-input" id="proLicenseKey" autocomplete="off" spellcheck="false" data-i18n-placeholder="proLicenseKeyPlaceholder" placeholder="Enter license key" />
                       <button type="button" class="btn-primary pro-activate-btn" id="proActivateBtn"><span data-i18n="proActivate">Activate</span></button>
                     </div>
                                         <div class="bind-note" id="proBindNote" hidden></div>
                     <div class="pro-license-row pro-unlocked-row" id="proUnlockedRow" hidden>
-                      <span class="pro-unlocked-text" data-i18n="proUnlockedStatus">Pro unlocked. Thank you for sponsoring!</span>
-                      <span class="pro-bound-text" id="proBoundText" hidden></span>
-                      <button type="button" class="btn-secondary pro-deactivate-btn pro-bind-btn pro-bind-now-btn" id="proBindNowBtn" hidden></button>
-                      <button type="button" class="btn-secondary pro-deactivate-btn" id="proDeactivateBtn"><span data-i18n="proDeactivate">Deactivate</span></button>
-                      <span class="bind-note bind-note-warn pro-bind-status-note" id="proBindStatusNote" hidden></span>
-                      <span class="bind-note pro-bind-error" id="proBindError" hidden></span>
+                      <div class="pro-status-card">
+                        <div class="pro-status-line">
+                          <span class="pro-status-label" data-i18n="proBindLabel">Google binding</span>
+                          <span class="pro-status-value">
+                            <span class="pro-bound-text" id="proBoundText" hidden></span>
+                            <button type="button" class="btn-secondary pro-deactivate-btn pro-bind-btn pro-bind-now-btn" id="proBindNowBtn" hidden></button>
+                          </span>
+                        </div>
+                        <div class="pro-status-line">
+                          <span class="pro-status-label" data-i18n="proFilterLabel">Notification filters</span>
+                          <span class="pro-status-value" id="proSummaryText"></span>
+                        </div>
+                        <span class="bind-note bind-note-warn pro-bind-status-note" id="proBindStatusNote" hidden></span>
+                        <span class="bind-note pro-bind-error" id="proBindError" hidden></span>
+                      </div>
                     </div>
                     <div class="pro-message" id="proMessage" hidden></div>
                     <div class="pro-buyline" id="proBuyRow"><span data-i18n="proBuyHint">No key yet?</span> <span class="pro-buy-link" id="proBuyBtn" data-i18n="proBuy">Get Pro</span></div>
                     <div class="pro-summary" id="proSummary" hidden></div>
                     <button type="button" class="btn-primary pro-open-page-btn" id="proOpenPageBtn"><span data-i18n="proOpenSettingsPage">Open Pro settings page</span></button>
+                    <div class="pro-deactivate-confirm" id="proDeactivateConfirm" hidden>
+                      <div class="pro-deactivate-confirm__title" data-i18n="proDeactivateConfirmTitle">Deactivate Pro?</div>
+                      <div class="pro-deactivate-confirm__body" data-i18n="proDeactivateConfirmBody">Deactivating returns the key usage. Back up your key first; if lost, it cannot be activated again.</div>
+                      <div class="pro-deactivate-confirm__label" data-i18n="proDeactivateKeyLabel">Your key</div>
+                      <div class="pro-deactivate-confirm__keyrow">
+                        <code class="pro-deactivate-confirm__key" id="proDeactivateKeyText"></code>
+                        <button type="button" class="drive-btn pro-deactivate-confirm__smallbtn" id="proDeactivateToggleBtn"><span data-i18n="proDeactivateShowKey">Show</span></button>
+                        <button type="button" class="drive-btn pro-deactivate-confirm__smallbtn" id="proDeactivateCopyBtn"><span data-i18n="proDeactivateCopyKey">Copy key</span></button>
+                      </div>
+                      <label class="pro-deactivate-confirm__check">
+                        <input type="checkbox" id="proDeactivateBackupCheck">
+                        <span data-i18n="proDeactivateBackupCheck">I have backed up my key</span>
+                      </label>
+                      <div class="pro-deactivate-confirm__hint" id="proDeactivateBackupHint" data-i18n="proDeactivateBackupHint">Press “Show” or “Copy key” first to back up your key</div>
+                      <div class="pro-deactivate-confirm__actions">
+                        <button type="button" class="drive-btn" id="proDeactivateCancelBtn"><span data-i18n="proDeactivateCancel">Cancel</span></button>
+                        <button type="button" class="drive-btn drive-btn--primary" id="proDeactivateConfirmBtn" disabled><span data-i18n="proDeactivateConfirmBtn">Deactivate</span></button>
+                      </div>
+                    </div>
+                    <div class="pro-deactivate-wrap" id="proDeactivateWrap" hidden>
+                      <button type="button" class="pro-deactivate-link" id="proDeactivateBtn"><span data-i18n="proDeactivatePro">Deactivate Pro</span></button>
+                    </div>
                   </div>
                 </div>
 
@@ -4082,22 +4206,22 @@
                     </svg>
                   </span> <span data-i18n="settingsBackup"></span><span class="section-chevron" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></span></h3>
                   <div class="section-body" id="backupSectionBody">
-                  <div class="input-group" style="margin-top: 30px; margin-bottom: 12px; justify-content: center;">
-                    <button class="btn-primary" id="exportSettings" style="background: #10b981; border-color: #10b981; margin-right: 8px; display: inline-flex; align-items: center; gap: 6px;">
-                      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 4v11"/></svg>
-                      <span data-i18n="exportSettings"></span>
-                    </button>
-                    <button class="btn-primary" id="importSettings" style="background: #3b82f6; border-color: #3b82f6; display: inline-flex; align-items: center; gap: 6px;">
-                      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5-5 5 5"/><path d="M12 15V5"/></svg>
-                      <span data-i18n="importSettings"></span>
-                    </button>
-                  </div>
-                  <div class="help-text" style="text-align: center;">
-                    <span data-i18n="settingsBackupHelp"></span>
-                  </div>
                   <input type="file" id="importFileInput" accept=".json" style="display: none;">
 
                   <div id="driveBackupSection" class="drive-panel">
+                    <div class="backup-btnrow">
+                      <button type="button" class="drive-btn drive-btn--primary" id="exportSettings">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 4v11"/></svg>
+                        <span data-i18n="exportSettings"></span>
+                      </button>
+                      <button type="button" class="drive-btn drive-btn--ghost" id="importSettings">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5-5 5 5"/><path d="M12 15V5"/></svg>
+                        <span data-i18n="importSettings"></span>
+                      </button>
+                    </div>
+                    <div class="help-text backup-help">
+                      <span data-i18n="settingsBackupHelp"></span>
+                    </div>
                     <h4 class="drive-panel__title">
                       <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
                       <span data-i18n="driveBackupTitle">Google Drive Cloud Backup</span>
@@ -4119,18 +4243,50 @@
                           <span data-i18n="driveDisconnect">Disconnect</span>
                         </button>
                       </div>
-                      <p id="driveLastBackupHint" class="drive-panel__meta"></p>
-                      <div class="drive-panel__toolbar">
-                        <button type="button" class="drive-btn drive-btn--primary" id="driveUploadBtn" disabled>
-                          <span data-i18n="driveUpload">Backup to Drive</span>
-                        </button>
-                        <button type="button" class="drive-btn drive-btn--ghost" id="driveRefreshListBtn" disabled>
+                      <div class="backup-meta-row">
+                        <p id="driveLastBackupHint" class="drive-panel__meta"></p>
+                        <button type="button" class="drive-link-btn" id="driveRefreshListBtn" disabled>
                           <span data-i18n="driveRefreshList">Refresh</span>
                         </button>
                       </div>
-                      <button type="button" class="drive-btn drive-btn--list" id="driveOpenListBtn" disabled>
-                        <span id="driveOpenListBtnLabel" data-i18n="driveOpenBackupList">View backups</span>
-                      </button>
+                      <div class="backup-btnrow">
+                        <button type="button" class="drive-btn drive-btn--primary" id="driveUploadBtn" disabled>
+                          <span data-i18n="driveUpload">Backup to Drive</span>
+                        </button>
+                        <button type="button" class="drive-btn drive-btn--ghost" id="driveOpenListBtn" disabled>
+                          <span id="driveOpenListBtnLabel" data-i18n="driveOpenBackupList">View backups</span>
+                        </button>
+                      </div>
+                      <div class="sync-panel" id="syncPanel">
+                        <div class="sync-panel__head">
+                          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg><span class="sync-panel__title" data-i18n="proSyncTitle">Auto sync</span><span class="pro-badge" id="proBadgeSync">PRO</span>
+                        </div>
+                        <div class="sync-main-row">
+                          <div><div class="sync-lab" data-i18n="proSyncEnabled">Auto sync</div><div class="sync-desc" data-i18n="proSyncEnabledDesc">Upload on change, download on open</div></div>
+                          <label class="toggle-switch"><input type="checkbox" id="syncEnabledToggle" /><span class="toggle-slider"></span></label>
+                        </div>
+                        <div class="sync-sub">
+                          <div class="sync-row">
+                            <div class="sync-lab" data-i18n="proSyncFavorites">Sync favorites</div>
+                            <label class="toggle-switch"><input type="checkbox" id="syncFavoritesToggle" checked /><span class="toggle-slider"></span></label>
+                          </div>
+                          <div class="sync-row">
+                            <div class="sync-lab" data-i18n="proSyncStats">Sync watch stats</div>
+                            <label class="toggle-switch"><input type="checkbox" id="syncStatsToggle" checked /><span class="toggle-slider"></span></label>
+                          </div>
+                          <div class="sync-row">
+                            <div class="sync-lab" data-i18n="proSyncSettings">Sync settings</div>
+                            <label class="toggle-switch"><input type="checkbox" id="syncSettingsToggle" checked /><span class="toggle-slider"></span></label>
+                          </div>
+                        </div>
+                        <div class="sync-foot">
+                          <span class="sync-foot__info">
+                            <span class="sync-panel__status" id="syncStatusText"></span>
+                            <span class="sync-panel__meta" id="syncMetaText"></span>
+                          </span>
+                          <button type="button" class="drive-btn drive-btn--ghost" id="syncNowBtn"><span data-i18n="proSyncNow">Sync now</span></button>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>

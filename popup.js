@@ -881,10 +881,10 @@ function loadSettings() {
       addListenerOnce(chattersCountEnabledEl, 'change', saveSettings, 'chatters');
     }
     if (sharedChatSourceEnabledEl) {
-      sharedChatSourceEnabledEl.checked = s.sharedChatSourceEnabled === true;
+      sharedChatSourceEnabledEl.checked = s.sharedChatSourceEnabled !== false;
       addListenerOnce(sharedChatSourceEnabledEl, 'change', saveSharedChatSourceSetting, 'sharedChat');
     }
-    sharedChatSourceEnabledState = s.sharedChatSourceEnabled === true;
+    sharedChatSourceEnabledState = s.sharedChatSourceEnabled !== false;
 
     renderProSummary(s);
     refreshProSection();
@@ -1108,10 +1108,10 @@ function showProMessage(text, isError = false) {
 }
 
 function renderProSummary(s) {
-  const el = document.getElementById('proSummary');
+  const el = document.getElementById('proSummaryText');
   if (!el) return;
   if (!proUnlockedState) {
-    el.hidden = true;
+    el.textContent = '';
     return;
   }
   const settings = s || {};
@@ -1131,7 +1131,6 @@ function renderProSummary(s) {
   parts.push(featuresOn > 0 ? t('proSummaryFeatures', [String(featuresOn)]) : t('proSummaryNone'));
   if (exceptions > 0) parts.push(t('proSummaryExceptions', [String(exceptions)]));
   el.textContent = parts.join(' · ');
-  el.hidden = false;
 }
 
 const BIND_GATE_IDS = {
@@ -1140,7 +1139,33 @@ const BIND_GATE_IDS = {
   pro: { gate: 'proBindGate', signin: 'proBindSignInBtn', skip: 'proBindSkip', keyRow: 'proLicenseRow', note: 'proBindNote', cta: null }
 };
 const bindGateSkipped = {};
-function applyBindGate(prefix, signedIn) {
+// 綁定檢查流程：登入狀態與 Pro 狀態（是否已綁定/解鎖）都回來後，
+// 才決定是否顯示序號輸入；檢查期間閘門顯示「檢查綁定中…」，不先跳序號欄。
+let proStatusResolved = false;
+let proBindingExistsState = false;
+const bindGateAuth = {};
+// 保險：狀態查詢若遲遲未回，逾時視為檢查完成，避免永遠卡在檢查中。
+let proCheckFallbackTimer = null;
+let proCheckFallbackCount = 0;
+let proCheckFallbackExhausted = false;
+function armProCheckFallback() {
+  if (proCheckFallbackTimer) clearTimeout(proCheckFallbackTimer);
+  proCheckFallbackTimer = setTimeout(() => {
+    if (proStatusResolved) return;
+    proCheckFallbackCount += 1;
+    if (proCheckFallbackCount < 3) {
+      // 先重新查一次狀態（背景可能還在檢查綁定），不要直接跳序號欄。
+      refreshProSection();
+      return;
+    }
+    // 檢查一直沒回來也不自動顯示序號欄：維持檢查中，
+    // 只開放「不登入，直接輸入序號」讓使用者自己決定。
+    proCheckFallbackExhausted = true;
+    refreshAllBindGates();
+  }, 15000);
+}
+armProCheckFallback();
+function applyBindGate(prefix) {
   const ids = BIND_GATE_IDS[prefix];
   if (!ids) return;
   const gate = document.getElementById(ids.gate);
@@ -1148,13 +1173,30 @@ function applyBindGate(prefix, signedIn) {
   const note = document.getElementById(ids.note);
   const cta = ids.cta ? document.getElementById(ids.cta) : null;
   if (!gate || !keyRow) return;
-  const showInput = signedIn || bindGateSkipped[prefix] === true;
-  gate.hidden = showInput;
+  const auth = bindGateAuth[prefix];
+  const signedIn = auth?.signedIn === true;
+  const skipped = bindGateSkipped[prefix] === true;
+  const checking = !skipped && (!auth || (signedIn && !proStatusResolved));
+  const showInput = !checking && (signedIn || skipped) && !proUnlockedState;
+  gate.hidden = showInput || (proStatusResolved && proUnlockedState);
   keyRow.hidden = !showInput;
   if (cta) cta.hidden = !showInput;
+  const signinBtn = document.getElementById(ids.signin);
+  const skipLink = document.getElementById(ids.skip);
+  if (signinBtn) {
+    signinBtn.disabled = checking;
+    const label = signinBtn.querySelector('span');
+    if (label) {
+      // 檢查中拿掉 data-i18n，避免語系套用把檢查中文案蓋回登入文案。
+      if (checking) label.removeAttribute('data-i18n');
+      else label.setAttribute('data-i18n', 'proBindSignInBtn');
+      label.textContent = checking ? t('proCheckingBinding') : t('proBindSignInBtn');
+    }
+  }
+  if (skipLink) skipLink.hidden = checking && !proCheckFallbackExhausted;
   if (note) {
     note.hidden = !showInput;
-    note.textContent = signedIn ? t('proBindHintReady') : t('proBindSkippedNote');
+    note.textContent = signedIn ? (proBindingExistsState ? t('proBindNeedsKey') : t('proBindHintReady')) : t('proBindSkippedNote');
     note.classList.toggle('bind-note-ok', !!signedIn);
     note.classList.toggle('bind-note-warn', !signedIn);
   }
@@ -1162,7 +1204,8 @@ function applyBindGate(prefix, signedIn) {
 function refreshBindGate(prefix) {
   chrome.runtime.sendMessage({ type: 'cloudDrive:authStatus' }, (res) => {
     const signedIn = !chrome.runtime.lastError && res?.status?.signedIn === true;
-    applyBindGate(prefix, signedIn);
+    bindGateAuth[prefix] = { signedIn };
+    applyBindGate(prefix);
   });
 }
 function refreshAllBindGates() {
@@ -1170,6 +1213,12 @@ function refreshAllBindGates() {
 }
 // Drive 備份區登入/登出後即時同步綁定閘門與 Pro 列。
 window.onDriveAuthChanged = function onDriveAuthChanged() {
+  // 登入狀態改變後，綁定檢查要重新跑：先回到檢查中，
+  // 確定沒有綁定（或還原完成）前不顯示序號欄。
+  proStatusResolved = false;
+  proCheckFallbackCount = 0;
+  proCheckFallbackExhausted = false;
+  armProCheckFallback();
   refreshAllBindGates();
   refreshProSection();
 };
@@ -1207,6 +1256,9 @@ function bindBindGate(prefix) {
           }
           return;
         }
+        // 登入完成後先檢查綁定：檢查回來前閘門維持檢查中，不先顯示序號欄。
+        proStatusResolved = false;
+        armProCheckFallback();
         refreshAllBindGates();
         refreshProSection();
         if (typeof window.refreshDriveAuthUI === 'function') window.refreshDriveAuthUI();
@@ -1216,15 +1268,41 @@ function bindBindGate(prefix) {
   if (skipLink) {
     skipLink.addEventListener('click', () => {
       bindGateSkipped[prefix] = true;
-      applyBindGate(prefix, false);
+      applyBindGate(prefix);
     });
   }
+  applyBindGate(prefix);
 }
 
 function refreshProSection() {
+  if (!proStatusResolved) {
+    // 綁定檢查回來前不先顯示未解鎖文案與序號欄。
+    const statusTextEl = document.getElementById('proStatusText');
+    if (statusTextEl?.parentElement) statusTextEl.parentElement.hidden = true;
+    const licenseRowEl = document.getElementById('proLicenseRow');
+    if (licenseRowEl) licenseRowEl.hidden = true;
+  }
   chrome.runtime.sendMessage({ type: 'pro:status' }, (res) => {
-    if (chrome.runtime.lastError) return;
+    if (chrome.runtime.lastError) {
+      // 狀態查詢失敗不算檢查完成：維持檢查中，序號欄不顯示，稍後重查。
+      proStatusResolved = false;
+      armProCheckFallback();
+      refreshAllBindGates();
+      return;
+    }
     const unlocked = res?.unlocked === true;
+    if (!unlocked && res?.restorePending === true) {
+      // 綁定檢查（自動還原）還沒跑完：維持檢查中，序號欄不先出現；
+      // 還原完成後背景會廣播 pro:stateChanged 觸發刷新。
+      proStatusResolved = false;
+      armProCheckFallback();
+      refreshAllBindGates();
+      return;
+    }
+    proStatusResolved = true;
+    proCheckFallbackCount = 0;
+    proCheckFallbackExhausted = false;
+    proBindingExistsState = res?.bindingExists === true;
     proUnlockedState = unlocked;
     proCheckoutUrlState = res?.checkoutUrl || '';
     const badge = document.getElementById('proBadge');
@@ -1237,14 +1315,17 @@ function refreshProSection() {
       statusText.textContent = t('proLockedNote');
       statusText.parentElement.hidden = unlocked;
     }
-    if (licenseRow) licenseRow.hidden = unlocked;
+    if (licenseRow) licenseRow.hidden = true; // 序號欄顯示由綁定閘門統一決定，檢查完成前不顯示
     if (unlockedRow) unlockedRow.hidden = !unlocked;
     const driveBound = res?.driveBound === true;
     const driveSignedIn = res?.driveSignedIn === true;
+    const deactivateWrap = document.getElementById('proDeactivateWrap');
+    if (deactivateWrap) deactivateWrap.hidden = !(unlocked && !driveBound);
     const boundText = document.getElementById('proBoundText');
     if (boundText) {
-      boundText.textContent = driveBound ? t('proDriveBound') : '';
-      boundText.hidden = !(unlocked && driveBound);
+      boundText.textContent = driveBound ? t('proBoundYes') : t('proBoundNo');
+      boundText.classList.toggle('pro-bound-no', !driveBound);
+      boundText.hidden = !unlocked;
     }
     const bindNowBtn = document.getElementById('proBindNowBtn');
     if (bindNowBtn) {
@@ -1263,15 +1344,17 @@ function refreshProSection() {
     renderProBindError(unlocked && !driveBound ? res?.bindError : '');
     if (unlocked && res?.restored === true) {
       showProMessage(t('proAutoRestored'));
+    } else if (!unlocked) {
+      showProMessage('');
     }
     if (unlocked) {
       const gate = document.getElementById('proBindGate');
       const note = document.getElementById('proBindNote');
       if (gate) gate.hidden = true;
       if (note) note.hidden = true;
-    } else {
-      refreshBindGate('pro');
     }
+    // Pro 狀態已回來：三個閘門依綁定檢查結果決定是否顯示序號欄。
+    refreshAllBindGates();
     if (buyRow) buyRow.hidden = unlocked || !proCheckoutUrlState;
     const openPageBtn = document.getElementById('proOpenPageBtn');
     if (openPageBtn) openPageBtn.hidden = !unlocked;
@@ -1335,6 +1418,11 @@ function formatInsightsMinutes(totalMin) {
 let scheduleTabLoaded = false;
 let scheduleSubTab = 'stats';
 let scheduleLastRes = null;
+let scheduleShowUnreliable = false;
+let insightsSelectedId = '';
+let insightsWeeklyExpanded = false;
+let insightsCheckoutUrl = '';
+const PRO_RESET_URL = 'https://twitnot.qzz.io/reset';
 
 async function loadScheduleTab() {
   const body = document.getElementById('scheduleBody');
@@ -1556,67 +1644,6 @@ document.getElementById('scheduleSubOfficial')?.addEventListener('click', () => 
 
 document.getElementById('scheduleSubTypical')?.addEventListener('click', () => showOverviewSubTab('typical'));
 
-function renderInsightsWeekly() {
-  const body = document.getElementById('insightsWeeklyBody');
-  if (!body) return;
-  body.textContent = '';
-  const weekly = popupInsightsData?.weekly;
-  if (!weekly || !weekly.totalWatchMin) {
-    const empty = document.createElement('div');
-    empty.className = 'insights-empty';
-    empty.textContent = t('proInsightsWatchEmpty');
-    body.appendChild(empty);
-    return;
-  }
-  const big = document.createElement('div');
-  big.className = 'weekly-big';
-  const watchCell = document.createElement('div');
-  const watchNum = document.createElement('div');
-  watchNum.className = 'num';
-  watchNum.textContent = formatSessionLength(weekly.totalWatchMin);
-  const watchLbl = document.createElement('div');
-  watchLbl.className = 'lbl';
-  watchLbl.textContent = t('proInsightsWatchTotal');
-  watchCell.appendChild(watchNum);
-  watchCell.appendChild(watchLbl);
-  const chanCell = document.createElement('div');
-  const chanNum = document.createElement('div');
-  chanNum.className = 'num';
-  chanNum.textContent = String(weekly.watchChannelCount || 0);
-  const chanLbl = document.createElement('div');
-  chanLbl.className = 'lbl';
-  chanLbl.textContent = t('proInsightsWatchChannels');
-  chanCell.appendChild(chanNum);
-  chanCell.appendChild(chanLbl);
-  big.appendChild(watchCell);
-  big.appendChild(chanCell);
-  body.appendChild(big);
-
-  const maxWatch = Math.max(...weekly.top.map((x) => x.watchMin), 1);
-  const visibleTop = weekly.top;
-  visibleTop.forEach((entry) => {
-    const row = document.createElement('div');
-    row.className = 'bar-row';
-    row.appendChild(insightsAvatarEl(entry));
-    const name = document.createElement('span');
-    name.className = 'bar-name';
-    name.textContent = entry.name;
-    const track = document.createElement('div');
-    track.className = 'bar-track';
-    const fill = document.createElement('div');
-    fill.className = 'bar-fill';
-    fill.style.width = `${Math.max(2, (entry.watchMin / maxWatch) * 100)}%`;
-    track.appendChild(fill);
-    const val = document.createElement('span');
-    val.className = 'bar-val';
-    val.textContent = formatSessionLength(entry.watchMin);
-    row.appendChild(name);
-    row.appendChild(track);
-    row.appendChild(val);
-    body.appendChild(row);
-  });
-}
-
 function smoothTrendPath(pts) {
   if (pts.length < 3) {
     return pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
@@ -1636,10 +1663,20 @@ function smoothTrendPath(pts) {
   return d;
 }
 
+let trendExportData = null;
+
 function renderInsightsChart(channel) {
   const wrap = document.getElementById('insightsChart');
   const statsEl = document.getElementById('insightsStats');
   if (!wrap || !statsEl) return;
+  const rangeEl = document.getElementById('trendRange');
+  if (rangeEl) {
+    const fmtDate = (d) => t('proWeeklyDateFmt', [String(d.getMonth() + 1), String(d.getDate())]);
+    const endD = new Date();
+    const startD = new Date();
+    startD.setDate(startD.getDate() - 6);
+    rangeEl.textContent = `${fmtDate(startD)} – ${fmtDate(endD)}`;
+  }
   wrap.textContent = '';
   statsEl.textContent = '';
   if (!channel) return;
@@ -1672,6 +1709,7 @@ function renderInsightsChart(channel) {
       d.avg = d.values.length ? Math.round(d.values.reduce((a, b) => a + b, 0) / d.values.length) : 0;
       d.hours = d.values.length;
     });
+    trendExportData = { channel, days, cells: null };
     const max = Math.max(channel.peak, 1);
     const magnitude = Math.pow(10, Math.floor(Math.log10(max)));
     const steps = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
@@ -1773,6 +1811,7 @@ function renderInsightsChart(channel) {
     [channel.watchMin ? formatSessionLength(channel.watchMin) : '—', t('proInsightsWatchTotal')],
     [channel.sessionsWeek ? String(channel.sessionsWeek) : '—', t('proInsightsSessionsWeek')]
   ];
+  if (trendExportData && trendExportData.channel === channel) trendExportData.cells = cells;
   cells.forEach(([num, lbl]) => {
     const cell = document.createElement('div');
     cell.className = 'stat-cell';
@@ -1789,24 +1828,9 @@ function renderInsightsChart(channel) {
 }
 
 function renderInsightsPlaceholder() {
-  const weeklyBody = document.getElementById('insightsWeeklyBody');
+  const weeklyBody = document.getElementById('weeklyReportBody');
   if (weeklyBody) {
     weeklyBody.textContent = '';
-    const big = document.createElement('div');
-    big.className = 'weekly-big';
-    [t('proInsightsWatchTotal'), t('proInsightsWatchChannels')].forEach((lbl) => {
-      const cell = document.createElement('div');
-      const numEl = document.createElement('div');
-      numEl.className = 'num';
-      numEl.textContent = '—';
-      const lblEl = document.createElement('div');
-      lblEl.className = 'lbl';
-      lblEl.textContent = lbl;
-      cell.appendChild(numEl);
-      cell.appendChild(lblEl);
-      big.appendChild(cell);
-    });
-    weeklyBody.appendChild(big);
     [72, 54, 88, 40, 63].forEach((w) => {
       const row = document.createElement('div');
       row.className = 'bar-row';
@@ -1828,6 +1852,22 @@ function renderInsightsPlaceholder() {
       row.appendChild(track);
       weeklyBody.appendChild(row);
     });
+    const statGrid = document.createElement('div');
+    statGrid.className = 'stat-grid';
+    [t('proInsightsWatchTotal'), t('proInsightsWatchChannels'), t('proWeeklyPeakHour')].forEach((lbl) => {
+      const cell = document.createElement('div');
+      cell.className = 'stat-cell';
+      const numEl = document.createElement('div');
+      numEl.className = 'num';
+      numEl.textContent = '—';
+      const lblEl = document.createElement('div');
+      lblEl.className = 'lbl';
+      lblEl.textContent = lbl;
+      cell.appendChild(numEl);
+      cell.appendChild(lblEl);
+      statGrid.appendChild(cell);
+    });
+    weeklyBody.appendChild(statGrid);
   }
   const wrap = document.getElementById('insightsChart');
   if (wrap) {
@@ -1856,7 +1896,7 @@ function renderInsightsPlaceholder() {
   const statsEl = document.getElementById('insightsStats');
   if (statsEl) {
     statsEl.textContent = '';
-    [t('proInsightsPeak'), t('proInsightsAvg'), t('proInsightsTypical'), t('proInsightsAvgSession'), t('proInsightsWatchTotal'), t('proInsightsSessionsWeek')].forEach((lbl) => {
+    [t('proInsightsPeak'), t('proInsightsAvg'), t('proInsightsSessions')].forEach((lbl) => {
       const cell = document.createElement('div');
       cell.className = 'stat-cell';
       const numEl = document.createElement('div');
@@ -1872,12 +1912,433 @@ function renderInsightsPlaceholder() {
   }
 }
 
-let insightsCheckoutUrl = '';
-const PRO_RESET_URL = 'https://twitnot.qzz.io/reset';
-function openProResetPage(key) { try { chrome.tabs.create({ url: PRO_RESET_URL + (key ? '?key=' + encodeURIComponent(key) : '') }); } catch (_) {} }
+function renderWeeklyReport() {
+  const body = document.getElementById('weeklyReportBody');
+  if (!body) return;
+  body.textContent = '';
+  const report = popupInsightsData?.report;
+  const weekly = popupInsightsData?.weekly;
+  if (!report) return;
+  const fmtDate = (ts) => {
+    const d = new Date(ts);
+    return t('proWeeklyDateFmt', [String(d.getMonth() + 1), String(d.getDate())]);
+  };
+  const rangeEl = document.getElementById('weeklyRange');
+  if (rangeEl) rangeEl.textContent = `${fmtDate(report.weekStart)} – ${fmtDate(report.weekEnd)}`;
 
+  if (!report.totalWatchMin) {
+    const empty = document.createElement('div');
+    empty.className = 'insights-empty';
+    empty.textContent = t('proInsightsWatchEmpty');
+    body.appendChild(empty);
+    return;
+  }
+
+  const statGrid = document.createElement('div');
+  statGrid.className = 'stat-grid';
+  const makeStat = (numText, lblText, deltaEl) => {
+    const cell = document.createElement('div');
+    cell.className = 'stat-cell';
+    const numEl = document.createElement('div');
+    numEl.className = 'num';
+    numEl.textContent = numText;
+    if (deltaEl) numEl.appendChild(deltaEl);
+    const lblEl = document.createElement('div');
+    lblEl.className = 'lbl';
+    lblEl.textContent = lblText;
+    cell.appendChild(numEl);
+    cell.appendChild(lblEl);
+    return cell;
+  };
+  let deltaEl = null;
+  if (report.prevTotalWatchMin > 0) {
+    const diff = Math.round(((report.totalWatchMin - report.prevTotalWatchMin) / report.prevTotalWatchMin) * 100);
+    deltaEl = document.createElement('span');
+    deltaEl.className = diff >= 0 ? 'weekly-up' : 'weekly-down';
+    deltaEl.textContent = diff >= 0 ? t('proWeeklyUp', [String(diff)]) : t('proWeeklyDown', [String(Math.abs(diff))]);
+  }
+  statGrid.appendChild(makeStat(formatSessionLength(report.totalWatchMin), t('proInsightsWatchTotal'), deltaEl));
+  statGrid.appendChild(makeStat(String(report.watchChannelCount || 0), t('proInsightsWatchChannels'), null));
+  statGrid.appendChild(makeStat(report.peakHour === null || report.peakHour === undefined ? '—' : `${String(report.peakHour).padStart(2, '0')}:00`, t('proWeeklyPeakHour'), null));
+  body.appendChild(statGrid);
+
+  const top = Array.isArray(weekly?.top) && weekly.top.length ? weekly.top : (Array.isArray(report.top) ? report.top : []);
+  if (top.length) {
+    const maxWatch = Math.max(...top.map((x) => x.watchMin), 1);
+    const visible = insightsWeeklyExpanded ? top : top.slice(0, 5);
+    visible.forEach((entry) => {
+      const row = document.createElement('div');
+      row.className = 'weekly-rank-row';
+      const head = document.createElement('div');
+      head.className = 'weekly-rank-head';
+      head.appendChild(insightsAvatarEl(entry));
+      const name = document.createElement('span');
+      name.className = 'weekly-rank-name';
+      name.textContent = entry.name;
+      const val = document.createElement('span');
+      val.className = 'weekly-rank-val';
+      val.textContent = formatSessionLength(entry.watchMin);
+      head.appendChild(name);
+      head.appendChild(val);
+      const track = document.createElement('div');
+      track.className = 'weekly-rank-track';
+      const fill = document.createElement('div');
+      fill.className = 'weekly-rank-fill';
+      fill.style.width = `${Math.max(2, (entry.watchMin / maxWatch) * 100)}%`;
+      track.appendChild(fill);
+      row.appendChild(head);
+      row.appendChild(track);
+      body.appendChild(row);
+    });
+    if (top.length > 5) {
+      const moreBtn = document.createElement('button');
+      moreBtn.type = 'button';
+      moreBtn.className = 'weekly-more-btn';
+      moreBtn.textContent = insightsWeeklyExpanded ? t('proInsightsShowLess') : t('proInsightsShowMore', [String(top.length)]);
+      moreBtn.addEventListener('click', () => {
+        insightsWeeklyExpanded = !insightsWeeklyExpanded;
+        renderWeeklyReport();
+      });
+      body.appendChild(moreBtn);
+    }
+  }
+
+}
+
+async function exportWeeklyReportImage() {
+  const report = popupInsightsData?.report;
+  const weekly = popupInsightsData?.weekly;
+  if (!report) return;
+  const top = (Array.isArray(weekly?.top) && weekly.top.length ? weekly.top : (Array.isArray(report.top) ? report.top : [])).slice(0, 8);
+  const W = 760;
+  const H = 300 + Math.max(top.length, 1) * 64 + 80;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  const dark = document.body.dataset.theme !== 'light';
+  const bg = dark ? '#18181b' : '#ffffff';
+  const text = dark ? '#efeff1' : '#0e0e10';
+  const muted = dark ? '#adadb8' : '#53535f';
+  const cellBg = dark ? '#1f1f23' : '#efeff1';
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  const fmtDate = (ts) => {
+    const d = new Date(ts);
+    return t('proWeeklyDateFmt', [String(d.getMonth() + 1), String(d.getDate())]);
+  };
+
+  ctx.fillStyle = text;
+  ctx.font = '700 34px "Segoe UI", "Microsoft JhengHei", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(t('proWeeklyReport'), 36, 64);
+  ctx.fillStyle = muted;
+  ctx.font = '400 22px "Segoe UI", "Microsoft JhengHei", sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText(`${fmtDate(report.weekStart)} – ${fmtDate(report.weekEnd)}`, W - 36, 64);
+  ctx.textAlign = 'left';
+
+  const cells = [
+    [formatSessionLength(report.totalWatchMin), t('proInsightsWatchTotal')],
+    [String(report.watchChannelCount || 0), t('proInsightsWatchChannels')],
+    [report.peakHour === null || report.peakHour === undefined ? '—' : `${String(report.peakHour).padStart(2, '0')}:00`, t('proWeeklyPeakHour')]
+  ];
+  const cellW = (W - 72 - 16) / 3;
+  cells.forEach(([num, lab], i) => {
+    const x = 36 + i * (cellW + 8);
+    ctx.fillStyle = cellBg;
+    ctx.beginPath();
+    ctx.roundRect(x, 92, cellW, 84, 12);
+    ctx.fill();
+    ctx.fillStyle = text;
+    ctx.font = '700 26px "Segoe UI", "Microsoft JhengHei", sans-serif';
+    ctx.fillText(num, x + 16, 130);
+    ctx.fillStyle = muted;
+    ctx.font = '400 19px "Segoe UI", "Microsoft JhengHei", sans-serif';
+    ctx.fillText(lab, x + 16, 158);
+  });
+  if (report.prevTotalWatchMin > 0) {
+    const diff = Math.round(((report.totalWatchMin - report.prevTotalWatchMin) / report.prevTotalWatchMin) * 100);
+    ctx.fillStyle = diff >= 0 ? '#00c853' : '#eb0400';
+    ctx.font = '700 19px "Segoe UI", "Microsoft JhengHei", sans-serif';
+    ctx.fillText(diff >= 0 ? t('proWeeklyUp', [String(diff)]) : t('proWeeklyDown', [String(Math.abs(diff))]), 36 + 16, 196);
+  }
+
+  const loadImg = (src) => new Promise((resolve) => {
+    if (!src) { resolve(null); return; }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+  const avatars = await Promise.all(top.map((entry) => loadImg(entry.avatar ? smallAvatarUrl(entry.avatar) : '')));
+  const maxWatch = Math.max(...top.map((x) => x.watchMin), 1);
+  top.forEach((entry, i) => {
+    const y = 240 + i * 64;
+    const av = avatars[i];
+    if (av) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(36 + 15, y - 8, 15, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(av, 36, y - 23, 30, 30);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = dark ? '#26262b' : '#efeff1';
+      ctx.beginPath();
+      ctx.arc(36 + 15, y - 8, 15, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = text;
+    ctx.font = '400 24px "Segoe UI", "Microsoft JhengHei", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(entry.name.slice(0, 20), 78, y);
+    ctx.fillStyle = muted;
+    ctx.textAlign = 'right';
+    ctx.fillText(formatSessionLength(entry.watchMin), W - 36, y);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = dark ? '#26262b' : '#efeff1';
+    ctx.beginPath();
+    ctx.roundRect(78, y + 12, W - 114, 10, 5);
+    ctx.fill();
+    ctx.fillStyle = '#9146ff';
+    ctx.beginPath();
+    ctx.roundRect(78, y + 12, Math.max(12, (W - 114) * (entry.watchMin / maxWatch)), 10, 5);
+    ctx.fill();
+  });
+
+  const brandName = t('proReportBrandName');
+  const brandUrl = 'twitnot.qzz.io';
+  ctx.fillStyle = muted;
+  ctx.font = '400 19px "Segoe UI", "Microsoft JhengHei", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(brandUrl, 36, H - 36);
+  ctx.font = '700 22px "Segoe UI", "Microsoft JhengHei", sans-serif';
+  const nameW = ctx.measureText(brandName).width;
+  const iconSize = 26;
+  const nameX = W - 36 - nameW;
+  const iconImg = await loadImg(chrome.runtime.getURL('icons/icon128.png'));
+  if (iconImg) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(nameX - iconSize - 8, H - 36 - 20, iconSize, iconSize, 6);
+    ctx.clip();
+    ctx.drawImage(iconImg, nameX - iconSize - 8, H - 36 - 20, iconSize, iconSize);
+    ctx.restore();
+  }
+  ctx.fillStyle = text;
+  ctx.textAlign = 'right';
+  ctx.fillText(brandName, W - 36, H - 36);
+  ctx.textAlign = 'left';
+
+  const a = document.createElement('a');
+  a.href = canvas.toDataURL('image/png');
+  a.download = 'weekly-report.png';
+  a.click();
+}
+
+
+async function exportTrendImage() {
+  const data = trendExportData;
+  if (!data?.channel || !data.days) return;
+  const { channel, days, cells } = data;
+  const W = 760;
+  const H = 940;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  const dark = document.body.dataset.theme !== 'light';
+  const bg = dark ? '#18181b' : '#ffffff';
+  const text = dark ? '#efeff1' : '#0e0e10';
+  const muted = dark ? '#adadb8' : '#53535f';
+  const cellBg = dark ? '#1f1f23' : '#efeff1';
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  const fmtDate = (d) => t('proWeeklyDateFmt', [String(d.getMonth() + 1), String(d.getDate())]);
+  ctx.fillStyle = text;
+  ctx.font = '700 34px "Segoe UI", "Microsoft JhengHei", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(t('proInsightsTrend'), 36, 64);
+  ctx.fillStyle = muted;
+  ctx.font = '400 22px "Segoe UI", "Microsoft JhengHei", sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText(`${fmtDate(days[0].date)} – ${fmtDate(days[6].date)}`, W - 36, 64);
+  ctx.textAlign = 'left';
+
+  const loadImg = (src) => new Promise((resolve) => {
+    if (!src) { resolve(null); return; }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+  const av = await loadImg(channel.avatar ? smallAvatarUrl(channel.avatar) : '');
+  if (av) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(36 + 17, 104, 17, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(av, 36, 87, 34, 34);
+    ctx.restore();
+  } else {
+    ctx.fillStyle = cellBg;
+    ctx.beginPath();
+    ctx.arc(36 + 17, 104, 17, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = text;
+  ctx.font = '700 26px "Segoe UI", "Microsoft JhengHei", sans-serif';
+  ctx.fillText(channel.name || '', 82, 113);
+
+  const PAD_L = 92;
+  const PAD_R = 36;
+  const PAD_T = 190;
+  const PAD_B = 590;
+  const iw = W - PAD_L - PAD_R;
+  const ih = PAD_B - PAD_T;
+  const max = Math.max(channel.peak || 0, 1);
+  const magnitude = Math.pow(10, Math.floor(Math.log10(max)));
+  const steps = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+  const yMax = (steps.find((st) => st * magnitude >= max * 1.08) || 10) * magnitude;
+  const y = (v) => PAD_T + ih - (v / yMax) * ih;
+  const fmtK = (v) => {
+    if (v < 10000) return v.toLocaleString();
+    const lang = uiLocaleTag().toLowerCase();
+    const wan = (v / 10000).toFixed(1).replace(/\.0$/, '');
+    if (lang.startsWith('ko')) return `${wan}만`;
+    if (lang.startsWith('ja')) return `${wan}万`;
+    if (lang.startsWith('zh')) return `${wan}萬`;
+    return `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  };
+  [0.25, 0.5, 0.75, 1].forEach((f) => {
+    const gy = y(yMax * f);
+    ctx.strokeStyle = dark ? '#26262b' : '#e4e4e7';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(PAD_L, gy);
+    ctx.lineTo(W - PAD_R, gy);
+    ctx.stroke();
+    ctx.fillStyle = muted;
+    ctx.font = '400 18px "Segoe UI", "Microsoft JhengHei", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(fmtK(Math.round(yMax * f)), PAD_L - 10, gy + 6);
+    ctx.textAlign = 'left';
+  });
+  ctx.strokeStyle = dark ? '#3a3a3d' : '#d4d4d8';
+  ctx.beginPath();
+  ctx.moveTo(PAD_L, PAD_B);
+  ctx.lineTo(W - PAD_R, PAD_B);
+  ctx.stroke();
+
+  const slot = iw / 7;
+  const barW = Math.min(56, slot * 0.52);
+  const cxOf = (dI) => PAD_L + slot * dI + slot / 2;
+  days.forEach((d, dI) => {
+    const cx = cxOf(dI);
+    if (d.peak > 0) {
+      const by = y(d.peak);
+      ctx.fillStyle = '#9146ff';
+      ctx.beginPath();
+      ctx.roundRect(cx - barW / 2, by, barW, PAD_B - by, 8);
+      ctx.fill();
+      ctx.fillStyle = text;
+      ctx.font = '400 19px "Segoe UI", "Microsoft JhengHei", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(fmtK(d.peak), cx, by - 10);
+      ctx.textAlign = 'left';
+    } else {
+      ctx.fillStyle = dark ? '#26262b' : '#efeff1';
+      ctx.beginPath();
+      ctx.roundRect(cx - barW / 2, PAD_B - 6, barW, 6, 3);
+      ctx.fill();
+    }
+    ctx.fillStyle = muted;
+    ctx.font = '400 19px "Segoe UI", "Microsoft JhengHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(dI === 6 ? t('proInsightsNow') : d.date.toLocaleDateString(uiLocaleTag(), { weekday: 'short' }), cx, PAD_B + 30);
+    ctx.textAlign = 'left';
+  });
+  const avgPts = days.map((d, dI) => d.peak > 0 ? { px: cxOf(dI), py: y(d.avg) } : null).filter(Boolean);
+  if (avgPts.length > 1) {
+    ctx.strokeStyle = '#00c853';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    avgPts.forEach((pt, i) => { if (i === 0) ctx.moveTo(pt.px, pt.py); else ctx.lineTo(pt.px, pt.py); });
+    ctx.stroke();
+  }
+  avgPts.forEach((pt) => {
+    ctx.fillStyle = '#00c853';
+    ctx.beginPath();
+    ctx.arc(pt.px, pt.py, 5, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  const statCells = Array.isArray(cells) ? cells : [];
+  const cellW = (W - 72 - 16) / 3;
+  statCells.forEach(([num, lab], i) => {
+    const x = 36 + (i % 3) * (cellW + 8);
+    const yy = 660 + Math.floor(i / 3) * 100;
+    ctx.fillStyle = cellBg;
+    ctx.beginPath();
+    ctx.roundRect(x, yy, cellW, 84, 12);
+    ctx.fill();
+    ctx.fillStyle = text;
+    ctx.font = '700 24px "Segoe UI", "Microsoft JhengHei", sans-serif';
+    ctx.fillText(num, x + 16, yy + 38);
+    ctx.fillStyle = muted;
+    ctx.font = '400 18px "Segoe UI", "Microsoft JhengHei", sans-serif';
+    ctx.fillText(lab, x + 16, yy + 64);
+  });
+
+  const brandName = t('proReportBrandName');
+  const brandUrl = 'twitnot.qzz.io';
+  ctx.fillStyle = muted;
+  ctx.font = '400 19px "Segoe UI", "Microsoft JhengHei", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(brandUrl, 36, H - 36);
+  ctx.font = '700 22px "Segoe UI", "Microsoft JhengHei", sans-serif';
+  const nameW = ctx.measureText(brandName).width;
+  const iconSize = 26;
+  const nameX = W - 36 - nameW;
+  const iconImg = await loadImg(chrome.runtime.getURL('icons/icon128.png'));
+  if (iconImg) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(nameX - iconSize - 8, H - 36 - 20, iconSize, iconSize, 6);
+    ctx.clip();
+    ctx.drawImage(iconImg, nameX - iconSize - 8, H - 36 - 20, iconSize, iconSize);
+    ctx.restore();
+  }
+  ctx.fillStyle = text;
+  ctx.textAlign = 'right';
+  ctx.fillText(brandName, W - 36, H - 36);
+  ctx.textAlign = 'left';
+
+  const a = document.createElement('a');
+  a.href = canvas.toDataURL('image/png');
+  a.download = 'viewer-trend.png';
+  a.click();
+}
+
+function bindWeeklyExport() {
+  const trendBtn = document.getElementById('trendExportBtn');
+  if (trendBtn && !trendBtn.dataset.bound) {
+    trendBtn.dataset.bound = '1';
+    trendBtn.addEventListener('click', exportTrendImage);
+  }
+  const exportBtn = document.getElementById('weeklyExportBtn');
+  if (exportBtn && !exportBtn.dataset.bound) {
+    exportBtn.dataset.bound = '1';
+    exportBtn.addEventListener('click', exportWeeklyReportImage);
+  }
+}
 function applyInsightsRecordVisibility(recordOn) {
-  const weeklyCard = document.getElementById('insightsWeeklyCard');
+  const weeklyCard = document.getElementById('weeklyReportCard');
   const trendCard = document.getElementById('insightsTrendCard');
   const offCard = document.getElementById('insightsRecordOffCard');
   if (weeklyCard) weeklyCard.hidden = !recordOn;
@@ -1885,9 +2346,10 @@ function applyInsightsRecordVisibility(recordOn) {
   if (offCard) offCard.hidden = recordOn;
 }
 
-let scheduleShowUnreliable = false;
-let insightsSelectedId = '';
-let insightsWeeklyExpanded = false;
+function closeInsightsPicker() {
+  document.getElementById('insightsPicker')?.setAttribute('hidden', '');
+  document.getElementById('scheduleContainer')?.classList.remove('schedule-noscroll');
+}
 
 function insightsAvatarEl(channel, sizeClass) {
   if (channel?.avatar) {
@@ -1911,24 +2373,7 @@ function insightsAvatarFallback(channel) {
   return span;
 }
 
-function updateInsightsChannelButton(channel) {
-  const avatarSlot = document.getElementById('insightsChannelAvatar');
-  const nameEl = document.getElementById('insightsChannelName');
-  if (avatarSlot) {
-    avatarSlot.textContent = '';
-    if (channel) avatarSlot.appendChild(insightsAvatarEl(channel));
-  }
-  if (nameEl) {
-    nameEl.textContent = channel
-      ? (channel.platform === 'kick' ? `${channel.name} (Kick)` : channel.name)
-      : t('proInsightsPickChannel');
-  }
-}
-
-function closeInsightsPicker() {
-  document.getElementById('insightsPicker')?.setAttribute('hidden', '');
-  document.getElementById('scheduleContainer')?.classList.remove('schedule-noscroll');
-}
+function openProResetPage(key) { try { chrome.tabs.create({ url: PRO_RESET_URL + (key ? '?key=' + encodeURIComponent(key) : '') }); } catch (_) {} }
 
 function renderInsightsPicker(filterText) {
   const list = document.getElementById('insightsPickerList');
@@ -1986,7 +2431,38 @@ function renderInsightsPicker(filterText) {
   });
 }
 
+function updateInsightsChannelButton(channel) {
+  const avatarSlot = document.getElementById('insightsChannelAvatar');
+  const nameEl = document.getElementById('insightsChannelName');
+  if (avatarSlot) {
+    avatarSlot.textContent = '';
+    if (channel) avatarSlot.appendChild(insightsAvatarEl(channel));
+  }
+  if (nameEl) {
+    nameEl.textContent = channel
+      ? (channel.platform === 'kick' ? `${channel.name} (Kick)` : channel.name)
+      : t('proInsightsPickChannel');
+  }
+}
+
 function loadInsights() {
+  chrome.runtime.sendMessage({ type: 'insights:get' }, (insRes) => {
+    if (chrome.runtime.lastError || !insRes?.ok) {
+      renderInsightsPlaceholder();
+      return;
+    }
+    popupInsightsData = insRes;
+    renderWeeklyReport();
+    bindWeeklyExport();
+    const channels = insRes.channels || [];
+    if (!channels.some((c) => c.id === insightsSelectedId)) {
+      const topWatchId = insRes.weekly?.top?.[0]?.id || '';
+      insightsSelectedId = channels.some((c) => c.id === topWatchId) ? topWatchId : (channels[0]?.id || '');
+    }
+    const current = channels.find((c) => c.id === insightsSelectedId) || channels[0] || null;
+    updateInsightsChannelButton(current);
+    renderInsightsChart(current);
+  });
   chrome.runtime.sendMessage({ type: 'pro:status' }, (res) => {
     const overlay = document.getElementById('insightsOverlay');
     const main = document.getElementById('insightsMain');
@@ -2015,22 +2491,6 @@ function loadInsights() {
       applyInsightsRecordVisibility(settingsRes?.settings?.proInsightsRecord !== false);
     });
     refreshBindGate('insights');
-    chrome.runtime.sendMessage({ type: 'insights:get' }, (insRes) => {
-      if (chrome.runtime.lastError || !insRes?.ok) {
-        renderInsightsPlaceholder();
-        return;
-      }
-      popupInsightsData = insRes;
-      renderInsightsWeekly();
-      const channels = insRes.channels || [];
-      if (!channels.some((c) => c.id === insightsSelectedId)) {
-        const topWatchId = insRes.weekly?.top?.[0]?.id || '';
-        insightsSelectedId = channels.some((c) => c.id === topWatchId) ? topWatchId : (channels[0]?.id || '');
-      }
-      const current = channels.find((c) => c.id === insightsSelectedId) || channels[0] || null;
-      updateInsightsChannelButton(current);
-      renderInsightsChart(current);
-    });
   });
 }
 
@@ -2154,7 +2614,7 @@ function bindProSection() {
         if (err === 'limit') openProResetPage(key);
         return;
       }
-      showProMessage(t('proUnlockedStatus'));
+      showProMessage('');
       if (keyInput) keyInput.value = '';
       refreshProSection();
     });
@@ -2187,6 +2647,81 @@ function bindProSection() {
   }
   if (deactivateBtn) {
     deactivateBtn.addEventListener('click', () => {
+      chrome.runtime.sendMessage({ type: 'pro:getKeyForDeactivate' }, (res) => {
+        const box = document.getElementById('proDeactivateConfirm');
+        const keyText = document.getElementById('proDeactivateKeyText');
+        const check = document.getElementById('proDeactivateBackupCheck');
+        const confirmBtn = document.getElementById('proDeactivateConfirmBtn');
+        if (!box || !keyText) return;
+        keyText.dataset.key = res?.key || '';
+        keyText.textContent = '••••-••••-••••-••••';
+        const toggleBtn = document.getElementById('proDeactivateToggleBtn');
+        if (toggleBtn) {
+          toggleBtn.dataset.shown = '0';
+          const toggleLabel = toggleBtn.querySelector('span');
+          if (toggleLabel) toggleLabel.textContent = t('proDeactivateShowKey');
+        }
+        if (check) { check.checked = false; check.disabled = true; }
+        const backupHint = document.getElementById('proDeactivateBackupHint');
+        if (backupHint) backupHint.hidden = false;
+        if (confirmBtn) confirmBtn.disabled = true;
+        box.hidden = false;
+      });
+    });
+  }
+  const deactivateToggleBtn = document.getElementById('proDeactivateToggleBtn');
+  if (deactivateToggleBtn) {
+    deactivateToggleBtn.addEventListener('click', () => {
+      const keyText = document.getElementById('proDeactivateKeyText');
+      const label = deactivateToggleBtn.querySelector('span');
+      const shown = deactivateToggleBtn.dataset.shown === '1';
+      deactivateToggleBtn.dataset.shown = shown ? '0' : '1';
+      if (keyText) keyText.textContent = shown ? '••••-••••-••••-••••' : (keyText.dataset.key || '');
+      if (!shown) {
+        const check = document.getElementById('proDeactivateBackupCheck');
+        if (check) check.disabled = false;
+        const backupHint = document.getElementById('proDeactivateBackupHint');
+        if (backupHint) backupHint.hidden = true;
+      }
+      if (label) label.textContent = t(shown ? 'proDeactivateShowKey' : 'proDeactivateHideKey');
+    });
+  }
+  const deactivateCopyBtn = document.getElementById('proDeactivateCopyBtn');
+  if (deactivateCopyBtn) {
+    deactivateCopyBtn.addEventListener('click', async () => {
+      const keyText = document.getElementById('proDeactivateKeyText');
+      const label = deactivateCopyBtn.querySelector('span');
+      try { await navigator.clipboard.writeText(keyText?.dataset.key || keyText?.textContent || ''); } catch (_) {}
+      const check = document.getElementById('proDeactivateBackupCheck');
+      if (check) check.disabled = false;
+      const backupHint = document.getElementById('proDeactivateBackupHint');
+      if (backupHint) backupHint.hidden = true;
+      if (label) {
+        const original = label.textContent;
+        label.textContent = t('proDeactivateCopied');
+        setTimeout(() => { label.textContent = original; }, 1500);
+      }
+    });
+  }
+  const deactivateCheck = document.getElementById('proDeactivateBackupCheck');
+  if (deactivateCheck) {
+    deactivateCheck.addEventListener('change', () => {
+      const confirmBtn = document.getElementById('proDeactivateConfirmBtn');
+      if (confirmBtn) confirmBtn.disabled = !deactivateCheck.checked;
+    });
+  }
+  const deactivateCancelBtn = document.getElementById('proDeactivateCancelBtn');
+  if (deactivateCancelBtn) {
+    deactivateCancelBtn.addEventListener('click', () => {
+      const box = document.getElementById('proDeactivateConfirm');
+      if (box) box.hidden = true;
+    });
+  }
+  const deactivateConfirmBtn = document.getElementById('proDeactivateConfirmBtn');
+  if (deactivateConfirmBtn) {
+    deactivateConfirmBtn.addEventListener('click', () => {
+      const box = document.getElementById('proDeactivateConfirm');
+      if (box) box.hidden = true;
       chrome.runtime.sendMessage({ type: 'pro:deactivate' }, () => {
         showProMessage('');
         refreshProSection();
@@ -5082,6 +5617,15 @@ function i18n() {
     const message = t(key);
     if (message) {
       element.placeholder = message;
+    }
+  });
+
+  const titleElements = document.querySelectorAll('[data-i18n-title]');
+  titleElements.forEach(element => {
+    const key = element.getAttribute('data-i18n-title');
+    const message = t(key);
+    if (message) {
+      element.title = message;
     }
   });
 }

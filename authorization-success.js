@@ -16,6 +16,15 @@ window.addEventListener('load', function () {
   if (messageEl) messageEl.textContent = t('authSuccessMessage', 'Your Twitch account has been authorized successfully');
   var hintEl = document.getElementById('hint');
   if (hintEl) hintEl.textContent = t('enableAutoFollowHint', "Tip: To auto-fetch followed streamers, enable 'Auto Tracking' in Settings");
+  var brandEl = document.getElementById('brandName');
+  if (brandEl) brandEl.textContent = t('proReportBrandName', 'Twitch Live Notifier');
+  var closeBtn = document.getElementById('closeBtn');
+  if (closeBtn) {
+    closeBtn.textContent = t('authClose', 'Close');
+    closeBtn.addEventListener('click', function () {
+      try { window.close(); } catch (e) {}
+    });
+  }
   setTimeout(function(){
     try { window.close(); } catch (e) {}
   }, 5000);

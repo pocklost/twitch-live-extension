@@ -1,0 +1,4245 @@
+const TSN_DEBUG = false;
+const debugLog = (...args) => { if (TSN_DEBUG) debugLog(...args); };
+function escapeHtml(value) {
+  return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function safeHttpsUrl(value) {
+  try { const u = new URL(String(value || '')); return u.protocol === 'https:' ? u.href : ''; } catch (_) { return ''; }
+}
+function addListenerOnce(el, type, handler, key) {
+  if (!el) return;
+  if (!key) {
+    const src = handler.toString();
+    let hash = 0;
+    for (let i = 0; i < src.length; i++) hash = ((hash << 5) - hash + src.charCodeAt(i)) | 0;
+    key = `${type}_${hash}`;
+  }
+  const flag = `tsnBound_${String(key).replace(/[^a-zA-Z0-9_]/g, '_')}`;
+  if (el.dataset[flag]) return;
+  el.dataset[flag] = '1';
+  el.addEventListener(type, handler);
+}
+let viewerCountSettings = { useKDisplay: false };
+let chatTranslationSettings = { enabled: false, provider: 'microsoft', language: 'zh-tw', customPrefix: '' };
+let sharedChatSourceEnabledState = false;
+let currentAudioState = null;
+let currentAudioLoading = null;
+let isVolumeInteracting = false;
+
+function formatViewerCount(count) {
+  const useKDisplayEl = document.getElementById('useKDisplay');
+  const useKDisplay = useKDisplayEl ? useKDisplayEl.checked : false;
+  
+  if (useKDisplay) {
+    if (count >= 1000000) {
+      return (count / 1000000).toFixed(1) + 'M';
+    } else if (count >= 1000) {
+      return (count / 1000).toFixed(1) + 'K';
+    }
+    return count.toString();
+  } else {
+    return count.toLocaleString();
+  }
+}
+
+function formatStreamDuration(startTime) {
+  if (!startTime) return chrome.i18n.getMessage('unknown');
+  
+  const start = new Date(startTime);
+  const now = new Date();
+  const diffMs = now - start;
+  
+  const hours = Math.floor(diffMs / (1000 * 60 * 60));
+  const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+  
+  if (hours > 0) {
+    return `${hours}${chrome.i18n.getMessage('hours')}${minutes}${chrome.i18n.getMessage('minutes')}`;
+  } else {
+    return `${minutes}${chrome.i18n.getMessage('minutes')}`;
+  }
+}
+
+function formatStreamTime(startTime) {
+  if (!startTime) return '00:00:00';
+  
+  const start = new Date(startTime);
+  const now = new Date();
+  const diffMs = now - start;
+  
+  const hours = Math.floor(diffMs / (1000 * 60 * 60));
+  const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+  const seconds = Math.floor((diffMs % (1000 * 60)) / 1000);
+  
+  return `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+}
+
+function getStreamInfoEl(item) {
+  return item?.querySelector('.stream-info') || null;
+}
+
+function injectStreamAudioBar(item, bar) {
+  const info = getStreamInfoEl(item);
+  info?.querySelector('.stream-audio-bar')?.remove();
+  if (info) {
+    info.appendChild(bar);
+  } else {
+    item?.querySelector('.stream-audio-bar')?.remove();
+    item?.appendChild(bar);
+  }
+}
+
+function styleVolumeSlider(el) {
+  if (!el) return;
+  const min = Number(el.min) || 0;
+  const max = Number(el.max) || 100;
+  const val = ((Number(el.value) - min) / (max - min)) * 100;
+  el.style.setProperty('--vol', `${val}%`);
+  const label = el.closest('.stream-audio-bar')?.querySelector('.stream-audio-volume-label');
+  if (label) label.textContent = `${Math.round(val)}%`;
+}
+
+function clearStreamAudioLoadingUI() {
+  document.querySelectorAll('.stream-item.is-audio-loading .btn-audio').forEach((btn) => {
+    btn.disabled = false;
+  });
+  document.querySelectorAll('.stream-item.is-audio-loading').forEach((item) => {
+    item.classList.remove('is-audio-loading');
+    getStreamInfoEl(item)?.querySelector('.stream-audio-bar.is-loading')?.remove();
+  });
+}
+
+function setStreamAudioLoading(login, loading) {
+  clearStreamAudioLoadingUI();
+  if (!loading) {
+    currentAudioLoading = null;
+    if (!currentAudioState?.playing) updateGlobalAudioBar(null);
+    return;
+  }
+  bindGlobalAudioBar();
+  updateGlobalAudioBar(null, String(login || '').toLowerCase());
+
+  const channel = String(login || '').toLowerCase();
+  currentAudioLoading = channel;
+  const item = document.querySelector(`.stream-item[data-username="twitch:${channel}"]`);
+  if (!item) return;
+
+  item.classList.add('is-audio-loading');
+  const btn = item.querySelector('.btn-audio');
+  if (btn) btn.disabled = true;
+
+  const bar = document.createElement('div');
+  bar.className = 'stream-audio-bar is-loading';
+  const loadingText = chrome.i18n.getMessage('backgroundAudioLoading') || '連線中...';
+  bar.innerHTML = `<span class="stream-audio-loading-text">${loadingText}</span>`;
+  bar.addEventListener('click', (e) => e.stopPropagation());
+  injectStreamAudioBar(item, bar);
+}
+
+function syncStreamAudioBar(state) {
+  if (!state?.playing) return false;
+
+  const login = String(state.username || '').toLowerCase();
+  const item = document.querySelector(`.stream-item[data-username="twitch:${login}"]`);
+  if (!item) return false;
+
+  const bar = getStreamInfoEl(item)?.querySelector('.stream-audio-bar:not(.is-loading)');
+  const volumeEl = bar?.querySelector('.stream-audio-volume');
+  if (!item.classList.contains('is-audio-playing') || !volumeEl) return false;
+
+  const vol = typeof state.volume === 'number' ? Math.round(state.volume * 100) : 100;
+  if (!isVolumeInteracting && Number(volumeEl.value) !== vol) {
+    volumeEl.value = String(vol);
+    styleVolumeSlider(volumeEl);
+  }
+
+  document.querySelectorAll('.stream-item .btn-audio').forEach((btn) => {
+    const btnLogin = String(btn.dataset.username || '').toLowerCase();
+    const isActive = btnLogin === login;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+  });
+  return true;
+}
+
+function clearStreamAudioStrips() {
+  document.querySelectorAll('.stream-item.is-audio-playing').forEach((item) => {
+    item.classList.remove('is-audio-playing');
+    getStreamInfoEl(item)?.querySelector('.stream-audio-bar')?.remove();
+  });
+}
+
+function bindStreamAudioBar(bar) {
+  const volumeEl = bar.querySelector('.stream-audio-volume');
+  const item = bar.closest('.stream-item');
+
+  const startVolumeDrag = () => {
+    isVolumeInteracting = true;
+    item?.classList.add('is-volume-dragging');
+  };
+  const endVolumeDrag = () => {
+    isVolumeInteracting = false;
+    item?.classList.remove('is-volume-dragging');
+  };
+
+  volumeEl?.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    startVolumeDrag();
+    if (volumeEl.setPointerCapture && e.pointerId != null) {
+      try { volumeEl.setPointerCapture(e.pointerId); } catch (_) {}
+    }
+    const onPointerEnd = () => {
+      if (volumeEl.releasePointerCapture && e.pointerId != null) {
+        try { volumeEl.releasePointerCapture(e.pointerId); } catch (_) {}
+      }
+      endVolumeDrag();
+      document.removeEventListener('pointerup', onPointerEnd);
+      document.removeEventListener('pointercancel', onPointerEnd);
+    };
+    document.addEventListener('pointerup', onPointerEnd);
+    document.addEventListener('pointercancel', onPointerEnd);
+  });
+
+  volumeEl?.addEventListener('input', (e) => {
+    e.stopPropagation();
+    styleVolumeSlider(volumeEl);
+    const volume = Number(volumeEl.value) / 100;
+    chrome.runtime.sendMessage({ type: 'audio:volume', volume }, (response) => {
+      if (chrome.runtime.lastError || !response?.ok) return;
+      if (response.state?.volume != null && currentAudioState) {
+        currentAudioState = { ...currentAudioState, volume: response.state.volume };
+      }
+    });
+  });
+  volumeEl?.addEventListener('click', (e) => e.stopPropagation());
+  bar.addEventListener('click', (e) => e.stopPropagation());
+  styleVolumeSlider(volumeEl);
+}
+
+function createStreamAudioBar(state) {
+  const bar = document.createElement('div');
+  bar.className = 'stream-audio-bar';
+  const vol = typeof state.volume === 'number' ? Math.round(state.volume * 100) : 100;
+  bar.innerHTML = `
+    <svg class="stream-audio-speaker" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+    </svg>
+    <input type="range" class="stream-audio-volume" min="0" max="100" value="${vol}" aria-label="Volume">
+    <span class="stream-audio-volume-label" aria-hidden="true">${vol}%</span>
+  `;
+  bindStreamAudioBar(bar);
+  return bar;
+}
+
+
+function updateBelowSearchLayout() {
+  const bar = document.getElementById('belowSearchBar');
+  const audio = document.getElementById('globalAudioBar');
+  if (!bar) return;
+  const inSettings = document.getElementById('settingsContent')?.classList.contains('active');
+  const visible = !inSettings && audio && !audio.hidden;
+  bar.hidden = !visible;
+  const extra = visible ? bar.offsetHeight : 0;
+  const list = document.querySelector('#streamsContent .stream-list');
+  if (list) list.style.height = extra ? `calc(100vh - 120px - ${extra}px)` : '';
+  const channels = document.querySelector('#channelsContent .channels-container');
+  if (channels) channels.style.height = extra ? `calc(100vh - 50px - ${extra}px)` : '';
+}
+
+function updateGlobalAudioBar(state, loadingLogin = null) {
+  const bar = document.getElementById('globalAudioBar');
+  if (!bar) return;
+  const label = document.getElementById('globalAudioLabel');
+  const volumeEl = document.getElementById('globalAudioVolume');
+  const volumeLabel = document.getElementById('globalAudioVolumeLabel');
+  const stopBtn = document.getElementById('globalAudioStop');
+  if (stopBtn && !stopBtn.textContent) {
+    stopBtn.textContent = chrome.i18n.getMessage('backgroundAudioStop') || 'Stop';
+  }
+  if (state?.playing) {
+    const name = state.displayName || state.username || '';
+    if (label) label.textContent = chrome.i18n.getMessage('backgroundAudioPlaying', [name]) || name;
+    const vol = typeof state.volume === 'number' ? Math.round(state.volume * 100) : 100;
+    if (volumeEl && document.activeElement !== volumeEl) volumeEl.value = String(vol);
+    if (volumeLabel) volumeLabel.textContent = `${vol}%`;
+    if (volumeEl) volumeEl.disabled = false;
+    bar.hidden = false;
+  } else if (loadingLogin) {
+    if (label) label.textContent = `${chrome.i18n.getMessage('backgroundAudioLoading') || '...'} ${loadingLogin}`;
+    if (volumeEl) volumeEl.disabled = true;
+    bar.hidden = false;
+  } else {
+    bar.hidden = true;
+  }
+  updateBelowSearchLayout();
+}
+
+function bindGlobalAudioBar() {
+  const volumeEl = document.getElementById('globalAudioVolume');
+  const volumeLabel = document.getElementById('globalAudioVolumeLabel');
+  const stopBtn = document.getElementById('globalAudioStop');
+  if (volumeEl && !volumeEl.dataset.tsnBound) {
+    volumeEl.dataset.tsnBound = '1';
+    volumeEl.addEventListener('input', () => {
+      const vol = Number(volumeEl.value);
+      if (volumeLabel) volumeLabel.textContent = `${vol}%`;
+      if (currentAudioState) currentAudioState = { ...currentAudioState, volume: vol / 100 };
+      syncStreamAudioBar(currentAudioState);
+      chrome.runtime.sendMessage({ type: 'audio:volume', volume: vol / 100 }, () => {
+        void chrome.runtime.lastError;
+      });
+    });
+  }
+  if (stopBtn && !stopBtn.dataset.tsnBound) {
+    stopBtn.dataset.tsnBound = '1';
+    stopBtn.addEventListener('click', () => {
+      chrome.runtime.sendMessage({ type: 'audio:stop' }, (response) => {
+        if (chrome.runtime.lastError) {
+          showStatus(`❌ ${chrome.runtime.lastError.message}`, 'error');
+          return;
+        }
+        if (response?.ok) {
+          setStreamAudioLoading(null, false);
+          updateAudioBar(null);
+          showStatus(chrome.i18n.getMessage('backgroundAudioStopped'), 'success');
+        }
+      });
+    });
+  }
+}
+
+function updateAudioBar(state) {
+  bindGlobalAudioBar();
+  updateGlobalAudioBar(state, state?.playing ? null : currentAudioLoading);
+  if (isVolumeInteracting && state?.playing) {
+    currentAudioState = state;
+    syncStreamAudioBar(state);
+    return;
+  }
+
+  const pendingLoading = currentAudioLoading;
+  currentAudioState = state || null;
+
+  if (state?.playing && syncStreamAudioBar(state)) {
+    return;
+  }
+
+  clearStreamAudioStrips();
+
+  document.querySelectorAll('.stream-item .btn-audio').forEach((btn) => {
+    const login = String(btn.dataset.username || '').toLowerCase();
+    const isActive = !!(state?.playing && login === String(state.username || '').toLowerCase());
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+  });
+
+  if (state?.playing) {
+    currentAudioLoading = null;
+    clearStreamAudioLoadingUI();
+
+    const login = String(state.username || '').toLowerCase();
+    const item = document.querySelector(`.stream-item[data-username="twitch:${login}"]`);
+    if (!item) return;
+
+    item.classList.add('is-audio-playing');
+    injectStreamAudioBar(item, createStreamAudioBar(state));
+    return;
+  }
+
+  if (pendingLoading) {
+    setStreamAudioLoading(pendingLoading, true);
+  } else {
+    clearStreamAudioLoadingUI();
+  }
+}
+
+function refreshAudioStatus() {
+  chrome.runtime.sendMessage({ type: 'audio:status' }, (response) => {
+    if (chrome.runtime.lastError || !response?.ok) return;
+    updateAudioBar(response.playing ? response.state : null);
+  });
+}
+
+function stopBackgroundAudioIfMatching(login, { notify = false } = {}) {
+  const channel = String(login || '').toLowerCase();
+  if (
+    !currentAudioState?.playing ||
+    String(currentAudioState.username || '').toLowerCase() !== channel
+  ) {
+    return;
+  }
+
+  chrome.runtime.sendMessage({ type: 'audio:stop' }, (response) => {
+    if (chrome.runtime.lastError) {
+      if (notify) showStatus(`❌ ${chrome.runtime.lastError.message}`, 'error');
+      return;
+    }
+    if (response?.ok) {
+      setStreamAudioLoading(null, false);
+      updateAudioBar(null);
+      if (notify) {
+        showStatus(chrome.i18n.getMessage('backgroundAudioStopped'), 'success');
+      }
+    }
+  });
+}
+
+function toggleBackgroundAudio(stream) {
+  const login = String(stream?.username || '').toLowerCase();
+  const displayName = stream?.channel?.display_name || stream?.displayName || login;
+  const streamTitle = stream?.channel?.status || stream?.title || '';
+  const artwork = stream?.channel?.profile_image_url || '';
+  const isPlayingSame =
+    currentAudioState?.playing &&
+    String(currentAudioState.username || '').toLowerCase() === login;
+
+  if (isPlayingSame) {
+    stopBackgroundAudioIfMatching(login, { notify: true });
+    return;
+  }
+
+  if (currentAudioState?.playing) {
+    clearStreamAudioStrips();
+    document.querySelectorAll('.stream-item .btn-audio.active').forEach((btn) => {
+      btn.classList.remove('active');
+      btn.setAttribute('aria-pressed', 'false');
+    });
+  }
+  setStreamAudioLoading(login, true);
+  chrome.runtime.sendMessage({
+    type: 'audio:start',
+    username: login,
+    displayName,
+    streamTitle,
+    artwork
+  }, (response) => {
+    if (chrome.runtime.lastError) {
+      setStreamAudioLoading(null, false);
+      showStatus(`❌ ${chrome.runtime.lastError.message}`, 'error');
+      return;
+    }
+    if (response?.pending) {
+      return;
+    }
+    if (response?.ok) {
+      updateAudioBar(response.state);
+      showStatus(chrome.i18n.getMessage('backgroundAudioStarted', [displayName]), 'success');
+    } else {
+      setStreamAudioLoading(null, false);
+      if (response?.error === 'not_authorized') {
+        showStatus(chrome.i18n.getMessage('backgroundAudioNeedAuth'), 'error');
+      } else {
+        showStatus(`❌ ${response?.error || chrome.i18n.getMessage('backgroundAudioFailed')}`, 'error');
+      }
+    }
+  });
+}
+
+function attachAudioPlayButton(item, stream) {
+  if (stream.platform === 'kick') return;
+
+  const login = String(stream.username || '').toLowerCase();
+  const btn = document.createElement('button');
+  btn.className = 'btn-audio';
+  btn.dataset.username = login;
+  btn.setAttribute('aria-label', chrome.i18n.getMessage('backgroundAudioPlay'));
+  btn.setAttribute('aria-pressed', 'false');
+  btn.innerHTML = '<svg class="audio-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"></path><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"></path></svg>';
+
+  if (
+    currentAudioState?.playing &&
+    String(currentAudioState.username || '').toLowerCase() === login
+  ) {
+    btn.classList.add('active');
+    btn.setAttribute('aria-pressed', 'true');
+  } else if (currentAudioLoading === login) {
+    btn.disabled = true;
+  }
+
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (btn.disabled) return;
+    toggleBackgroundAudio(stream);
+  });
+
+  btn.addEventListener('mouseenter', (e) => {
+    const tip = btn.disabled
+      ? (chrome.i18n.getMessage('backgroundAudioLoading') || '連線中...')
+      : currentAudioState?.playing &&
+        String(currentAudioState.username || '').toLowerCase() === login
+        ? chrome.i18n.getMessage('backgroundAudioStop')
+        : chrome.i18n.getMessage('backgroundAudioPlay');
+    showUnifiedTooltip(e, tip);
+  });
+  btn.addEventListener('mousemove', (e) => moveUnifiedTooltip(e));
+  btn.addEventListener('mouseleave', () => hideUnifiedTooltip());
+
+  item.appendChild(btn);
+}
+
+function initAudioBarControls() {
+  refreshAudioStatus();
+}
+
+function switchTab(tabName) {
+  document.body.dataset.activeTab = tabName;
+  document.querySelectorAll('.tab-content').forEach(content => {
+    content.classList.remove('active');
+  });
+  
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.classList.remove('active');
+  });
+  
+  document.getElementById(tabName + 'Content').classList.add('active');
+  
+  document.getElementById(tabName + 'Tab').classList.add('active');
+  updateBelowSearchLayout();
+  
+  if (tabName === 'settings') {
+  const manualChannelSection = document.getElementById('manualChannelSection');
+  const autoTrackingSection = document.getElementById('autoTrackingSection');
+  const notificationSettingsSection = document.getElementById('notificationSettingsSection');
+  const translationSection = document.getElementById('translationSection');
+  const backupSection = document.getElementById('backupSection');
+  const settingsStatusBar = document.getElementById('settingsStatusBar');
+  if (manualChannelSection) manualChannelSection.style.display = 'none';
+  if (autoTrackingSection) autoTrackingSection.style.display = 'none';
+  if (notificationSettingsSection) notificationSettingsSection.style.display = 'none';
+  if (backupSection) backupSection.style.display = 'none';
+  if (settingsStatusBar) settingsStatusBar.style.display = 'none';
+
+    loadSettings();
+    loadChannels();
+    loadKickChannels();
+    checkAuthStatus();
+  }
+}
+
+function parseChannels(input) {
+  return input
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => {
+      const twitchUrlMatch = s.match(/https?:\/\/(?:www\.)?twitch\.tv\/([^\/\?]+)/i);
+      if (twitchUrlMatch) {
+        return twitchUrlMatch[1].toLowerCase();
+      }
+      return s.toLowerCase();
+    });
+}
+
+function parseKickSlugs(input) {
+  return input
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => {
+      const kickUrlMatch = s.match(/https?:\/\/(?:www\.)?kick\.com\/([^\/\?\#]+)/i);
+      if (kickUrlMatch) {
+        return kickUrlMatch[1].toLowerCase();
+      }
+      return s.toLowerCase();
+    });
+}
+
+function getStreamItemKey(stream) {
+  const platform = stream?.platform || 'twitch';
+  const username = stream?.username || stream?.channel?.display_name || '';
+  return `${platform}:${String(username)}`.toLowerCase();
+}
+
+function getStreamIdentityKey(stream) {
+  const u = stream?.username ?? stream?.channel?.display_name ?? '';
+  return String(u).toLowerCase();
+}
+
+/** 同一人（login/slug 不區分大小寫）只保留一筆：有 Twitch 則捨 Kick，僅 Kick 才顯示 Kick。 */
+function dedupeStreamsPreferTwitch(streams) {
+  const byId = new Map();
+  for (const s of streams || []) {
+    const id = getStreamIdentityKey(s);
+    if (!id) continue;
+    const cur = byId.get(id);
+    if (!cur) {
+      byId.set(id, s);
+      continue;
+    }
+    const isTwitch = (x) => x?.platform !== 'kick';
+    if (isTwitch(s) && !isTwitch(cur)) byId.set(id, s);
+  }
+  return Array.from(byId.values());
+}
+
+function renderChips(channels) {
+  const chips = document.getElementById('chips');
+  if (!chips) return;
+  while (chips.firstChild) {
+    chips.removeChild(chips.firstChild);
+  }
+  (channels || []).forEach((c) => {
+    const tag = document.createElement('div');
+    tag.className = 'tag';
+    const textNode = document.createTextNode(c + ' ');
+    const removeBtn = document.createElement('button');
+    removeBtn.className = 'tag-remove';
+    removeBtn.setAttribute('data-channel', c);
+    removeBtn.textContent = '×';
+    tag.appendChild(textNode);
+    tag.appendChild(removeBtn);
+    chips.appendChild(tag);
+  });
+  chips.querySelectorAll('.tag-remove').forEach((el) => {
+    el.addEventListener('click', () => {
+      const toRemove = el.getAttribute('data-channel');
+      const confirmMessage = chrome.i18n.getMessage('confirmDeleteChannel', [toRemove]);
+      showConfirmDialog(confirmMessage, () => {
+        if (el.disabled) return;
+      el.disabled = true;
+      chrome.runtime.sendMessage({ type: 'streams:remove', username: toRemove }, (response) => {
+        if (chrome.runtime.lastError) {
+          showStatus(`❌ ${chrome.runtime.lastError.message}`, 'error');
+          el.disabled = false;
+          return;
+        }
+        if (response?.ok) {
+          renderChips(response.channels || []);
+          showStatus(chrome.i18n.getMessage('channelRemoved'), 'success');
+        } else {
+          const msg = response?.error || chrome.i18n.getMessage('deleteFailed') || 'Delete failed';
+          showStatus(`❌ ${msg}`, 'error');
+          el.disabled = false;
+        }
+      });
+      }, null, chrome.i18n.getMessage('confirmDelete'));
+    });
+  });
+}
+
+function renderKickChips(channels) {
+  const chips = document.getElementById('kickChips');
+  if (!chips) return;
+  while (chips.firstChild) {
+    chips.removeChild(chips.firstChild);
+  }
+
+  (channels || []).forEach((c) => {
+    const slug = String(c).toLowerCase();
+    if (!slug) return;
+
+    const tag = document.createElement('div');
+    tag.className = 'tag';
+    const textNode = document.createTextNode(slug + ' ');
+    const removeBtn = document.createElement('button');
+    removeBtn.className = 'tag-remove';
+    removeBtn.setAttribute('data-kick-slug', slug);
+    removeBtn.textContent = '×';
+    tag.appendChild(textNode);
+    tag.appendChild(removeBtn);
+    chips.appendChild(tag);
+  });
+
+  chips.querySelectorAll('.tag-remove').forEach((el) => {
+    el.addEventListener('click', () => {
+      const toRemove = el.getAttribute('data-kick-slug');
+      if (!toRemove) return;
+
+      const confirmMessage = chrome.i18n.getMessage('confirmDeleteChannel', [toRemove]) || `確定要刪除 Kick 頻道「${toRemove}」嗎？`;
+      showConfirmDialog(confirmMessage, () => {
+        if (el.disabled) return;
+        el.disabled = true;
+
+        chrome.runtime.sendMessage({ type: 'kick:channels:remove', slug: toRemove }, (response) => {
+          if (chrome.runtime.lastError) {
+            showStatus(`❌ ${chrome.runtime.lastError.message}`, 'error');
+            el.disabled = false;
+            return;
+          }
+          if (response?.ok) {
+            loadKickChannels();
+            showStatus(chrome.i18n.getMessage('channelRemoved') || '已刪除', 'success');
+          } else {
+            const msg = response?.error || chrome.i18n.getMessage('deleteFailed') || 'Delete failed';
+            showStatus(`❌ ${msg}`, 'error');
+            el.disabled = false;
+          }
+        });
+      }, null, chrome.i18n.getMessage('confirmDelete'));
+    });
+  });
+}
+
+function renderKickNotificationToggles(channels, notificationSettings) {
+  const container = document.getElementById('kickNotificationChannels');
+  if (!container) return;
+
+  while (container.firstChild) container.removeChild(container.firstChild);
+
+  (channels || []).forEach((c) => {
+    const slug = String(c).toLowerCase();
+    if (!slug) return;
+
+    const kickKey = `kick:${slug}`;
+    const enabled = notificationSettings?.[kickKey] === true;
+
+    const row = document.createElement('div');
+    row.style.cssText =
+      'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--border-light);';
+
+    const left = document.createElement('div');
+    left.style.cssText = 'font-size:13px;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+    left.textContent = slug;
+
+    const label = document.createElement('label');
+    label.className = 'toggle-switch';
+    label.style.flexShrink = '0';
+
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = enabled;
+    input.setAttribute('data-kick-slug', slug);
+
+    const slider = document.createElement('span');
+    slider.className = 'toggle-slider';
+
+    label.appendChild(input);
+    label.appendChild(slider);
+
+    row.appendChild(left);
+    row.appendChild(label);
+    container.appendChild(row);
+  });
+}
+
+function loadKickChannels() {
+  chrome.runtime.sendMessage({ type: 'kick:channels:list' }, (response) => {
+    if (chrome.runtime.lastError) {
+      debugLog('Error loading kick channels:', chrome.runtime.lastError.message);
+      return;
+    }
+    const channels = response?.channels || [];
+    renderKickChips(channels);
+
+    chrome.runtime.sendMessage({ type: 'notification:get' }, (notificationResponse) => {
+      if (chrome.runtime.lastError) {
+        debugLog('Error loading notification settings:', chrome.runtime.lastError.message);
+        return;
+      }
+      const notificationSettings = notificationResponse?.settings || {};
+      renderKickNotificationToggles(channels, notificationSettings);
+    });
+  });
+}
+
+function loadChannels() {
+  chrome.runtime.sendMessage({ type: 'streams:list' }, (response) => {
+    if (chrome.runtime.lastError) {
+      debugLog('Error loading channels:', chrome.runtime.lastError.message);
+      return;
+    }
+    if (response?.payload) {
+      const channels = response.payload
+        .filter((item) => !item?.platform || item.platform === 'twitch')
+        .map((s) => s.username)
+        .filter(Boolean);
+      renderChips(channels);
+    }
+  });
+}
+
+function loadSettings() {
+  chrome.runtime.sendMessage({ type: 'settings:get' }, (res) => {
+    if (chrome.runtime.lastError) {
+      debugLog('Error loading settings:', chrome.runtime.lastError.message);
+      return;
+    }
+    const s = res?.settings || {};
+    
+    const muteNotificationsEl = document.getElementById('muteNotifications');
+    const hidePreviewsEl = document.getElementById('hidePreviews');
+    const pollMinutesEl = document.getElementById('pollMinutes');
+    const autoFollowEl = document.getElementById('autoFollow');
+    const translationEnabledEl = document.getElementById('translationEnabled');
+    const translationProviderEl = document.getElementById('translationProvider');
+    const targetLanguageEl = document.getElementById('targetLanguage');
+    const customPrefixEl = document.getElementById('customPrefix');
+    const useKDisplayEl = document.getElementById('useKDisplay');
+    const autoBonusEnabledEl = document.getElementById('autoBonusEnabled');
+    const chattersCountEnabledEl = document.getElementById('chattersCountEnabled');
+    const sharedChatSourceEnabledEl = document.getElementById('sharedChatSourceEnabled');
+    
+    if (muteNotificationsEl) muteNotificationsEl.checked = !!s.muteNotifications;
+    if (hidePreviewsEl) hidePreviewsEl.checked = !!s.hidePreviews;
+    if (pollMinutesEl) pollMinutesEl.value = Number(s.pollMinutes || 1);
+    if (autoFollowEl) autoFollowEl.checked = !!s.autoFollow;
+    
+    if (translationEnabledEl) {
+      translationEnabledEl.checked = !!s.translationEnabled;
+    }
+    if (translationProviderEl) {
+      translationProviderEl.value = s.translationProvider || 'microsoft';
+    }
+    if (targetLanguageEl) {
+      targetLanguageEl.value = s.targetLanguage || 'en';
+    }
+    if (customPrefixEl) {
+      customPrefixEl.value = s.customPrefix || '';
+    }
+    if (useKDisplayEl) {
+      useKDisplayEl.checked = s.useKDisplay === true;
+    }
+    if (autoBonusEnabledEl) {
+      autoBonusEnabledEl.checked = s.autoBonusEnabled !== false;
+    }
+    if (chattersCountEnabledEl) {
+      const chattersDefault = (s.chattersCountEnabled !== false);
+      chattersCountEnabledEl.checked = chattersDefault;
+      addListenerOnce(chattersCountEnabledEl, 'change', saveSettings, 'chatters');
+    }
+    if (sharedChatSourceEnabledEl) {
+      sharedChatSourceEnabledEl.checked = s.sharedChatSourceEnabled === true;
+      addListenerOnce(sharedChatSourceEnabledEl, 'change', saveSharedChatSourceSetting, 'sharedChat');
+    }
+    sharedChatSourceEnabledState = s.sharedChatSourceEnabled === true;
+    
+    viewerCountSettings.useKDisplay = s.useKDisplay === true;
+    
+    pollInterval = Number(s.pollMinutes || 1) * 60;
+    
+    updateManualChannelVisibility(!!s.autoFollow);
+  });
+  
+  
+  chrome.storage.local.get(['chatTranslationSettings'], (result) => {
+    const translationSettings = result.chatTranslationSettings || {};
+    const translationEnabledEl = document.getElementById('translationEnabled');
+    const translationProviderEl = document.getElementById('translationProvider');
+    const targetLanguageEl = document.getElementById('targetLanguage');
+    const customPrefixEl = document.getElementById('customPrefix');
+    
+    if (translationEnabledEl) {
+      translationEnabledEl.checked = translationSettings.enabled !== false;
+    }
+    if (translationProviderEl) {
+      translationProviderEl.value = translationSettings.provider || 'microsoft';
+    }
+    if (targetLanguageEl) {
+      targetLanguageEl.value = translationSettings.language || 'zh-tw';
+    }
+    if (customPrefixEl) {
+      customPrefixEl.value = translationSettings.customPrefix || '';
+    }
+    
+    chatTranslationSettings.enabled = translationSettings.enabled !== false;
+    chatTranslationSettings.provider = translationSettings.provider || 'microsoft';
+    chatTranslationSettings.language = translationSettings.language || 'zh-tw';
+    chatTranslationSettings.customPrefix = translationSettings.customPrefix || '';
+    
+    chrome.runtime.sendMessage({
+      type: 'updateTranslationSettings',
+      settings: chatTranslationSettings
+    });
+  });
+}
+
+function updateAllGlobalSettings() {
+  const useKDisplayEl = document.getElementById('useKDisplay');
+  if (useKDisplayEl) {
+    viewerCountSettings.useKDisplay = useKDisplayEl.checked;
+  }
+  
+  const translationEnabledEl = document.getElementById('translationEnabled');
+  if (translationEnabledEl) {
+    chatTranslationSettings.enabled = translationEnabledEl.checked;
+  }
+  
+  const translationProviderEl = document.getElementById('translationProvider');
+  if (translationProviderEl) {
+    chatTranslationSettings.provider = translationProviderEl.value;
+  }
+  
+  const targetLanguageEl = document.getElementById('targetLanguage');
+  if (targetLanguageEl) {
+    chatTranslationSettings.language = targetLanguageEl.value;
+  }
+  
+  const customPrefixEl = document.getElementById('customPrefix');
+  if (customPrefixEl) {
+    chatTranslationSettings.customPrefix = customPrefixEl.value;
+  }
+  
+  chrome.runtime.sendMessage({
+    type: 'updateTranslationSettings',
+    settings: chatTranslationSettings
+  });
+}
+
+function updateManualChannelVisibility(autoFollowEnabled) {
+  const manualSection = document.getElementById('manualChannelSection');
+  const notificationSection = document.getElementById('notificationSettingsSection');
+  const deleteAllBtn = document.getElementById('deleteAllChannels');
+  const body = document.body;
+  
+  chrome.runtime.sendMessage({ type: 'auth:check' }, (response) => {
+    if (chrome.runtime.lastError) {
+      debugLog('Error checking auth status in updateManualChannelVisibility:', chrome.runtime.lastError.message);
+      return;
+    }
+    
+    const isAuthorized = response?.authorized || false;
+    
+    if (!isAuthorized) {
+      manualSection.style.display = 'none';
+      notificationSection.style.display = 'none';
+      return;
+    }
+    
+    if (autoFollowEnabled) {
+      manualSection.style.display = 'none';
+      notificationSection.style.display = 'block';
+      body.classList.add('auto-follow-mode');
+    } else {
+      manualSection.style.display = 'block';
+      notificationSection.style.display = 'block';
+      body.classList.remove('auto-follow-mode');
+      if (deleteAllBtn) {
+        deleteAllBtn.style.display = 'block';
+      }
+    }
+  });
+}
+
+function loadNotificationSettings() {
+}
+
+
+function updateAuthHintText(authInfo = {}) {
+  const authHelpBox = document.getElementById('authorizeHelpBox');
+  const authHelpText = document.getElementById('authorizeHelpText');
+  if (!authHelpText) return;
+
+  const isBlocked = !!authInfo?.needsManualLogin;
+  const key = isBlocked ? 'authNeedsManualReloginHelp' : 'authorizeHelp';
+  authHelpText.textContent = chrome.i18n.getMessage(key) || '';
+  if (authHelpBox) {
+    authHelpBox.classList.toggle('auth-help-warning', isBlocked);
+  }
+}
+
+function updateAuthStatus(isAuthorized, authInfo = null) {
+  const authSection = document.getElementById('authSection');
+  const authPending = document.getElementById('authPending');
+  const manualChannelSection = document.getElementById('manualChannelSection');
+  const autoTrackingSection = document.getElementById('autoTrackingSection');
+  const notificationSettingsSection = document.getElementById('notificationSettingsSection');
+  const translationSection = document.getElementById('translationSection');
+  const backupSection = document.getElementById('backupSection');
+  const autoFollowCheckbox = document.getElementById('autoFollow');
+  const settingsStatusBar = document.getElementById('settingsStatusBar');
+  
+  if (isAuthorized) {
+    document.body.classList.remove('unauthorized');
+    authSection.classList.add('hidden');
+    autoTrackingSection.style.display = 'block';
+    notificationSettingsSection.style.display = 'block';
+    if (translationSection) translationSection.style.display = 'block';
+    if (backupSection) backupSection.style.display = 'block';
+    if (settingsStatusBar) settingsStatusBar.style.display = 'flex';
+    chrome.runtime.sendMessage({ type: 'settings:get' }, (res) => {
+      const s = res?.settings || {};
+      const autoFollowEnabled = !!s.autoFollow;
+      if (autoFollowCheckbox) autoFollowCheckbox.checked = autoFollowEnabled;
+      if (autoFollowEnabled) {
+        manualChannelSection.style.display = 'none';
+        document.body.classList.add('auto-follow-mode');
+      } else {
+        manualChannelSection.style.display = 'block';
+        document.body.classList.remove('auto-follow-mode');
+      }
+    });
+  } else {
+    document.body.classList.add('unauthorized');
+    authSection.classList.remove('hidden');
+    authPending.classList.remove('hidden');
+    manualChannelSection.style.display = 'none';
+    autoTrackingSection.style.display = 'none';
+    notificationSettingsSection.style.display = 'block';
+    if (translationSection) translationSection.style.display = 'block';
+    if (backupSection) backupSection.style.display = 'none';
+    if (settingsStatusBar) settingsStatusBar.style.display = 'flex';
+    updateAuthHintText(authInfo || {});
+  }
+}
+
+function checkAuthStatus() {
+  chrome.runtime.sendMessage({ type: 'auth:check' }, (response) => {
+    if (chrome.runtime.lastError) {
+      debugLog('Error checking auth status:', chrome.runtime.lastError.message);
+      return;
+    }
+    updateAuthStatus(response?.authorized || false, response || {});
+  });
+}
+
+function toggleOfflineSection(event) {
+  const header = event.currentTarget;
+  const content = header.nextElementSibling;
+  const toggle = header.querySelector('.offline-toggle');
+  
+  if (content.classList.contains('collapsed')) {
+    content.classList.remove('collapsed');
+    toggle.textContent = '▲';
+  } else {
+    content.classList.add('collapsed');
+    toggle.textContent = '▼';
+  }
+}
+
+function saveSettings() {
+  const muteNotificationsEl = document.getElementById('muteNotifications');
+  const hidePreviewsEl = document.getElementById('hidePreviews');
+  const pollMinutesEl = document.getElementById('pollMinutes');
+  const autoFollowEl = document.getElementById('autoFollow');
+  const translationEnabledEl = document.getElementById('translationEnabled');
+  const translationProviderEl = document.getElementById('translationProvider');
+  const targetLanguageEl = document.getElementById('targetLanguage');
+  const customPrefixEl = document.getElementById('customPrefix');
+  const useKDisplayEl = document.getElementById('useKDisplay');
+  const autoBonusEnabledEl = document.getElementById('autoBonusEnabled');
+  const chattersCountEnabledEl = document.getElementById('chattersCountEnabled');
+  const sharedChatSourceEnabledEl = document.getElementById('sharedChatSourceEnabled');
+  
+  const settings = {
+    muteNotifications: muteNotificationsEl ? muteNotificationsEl.checked : false,
+    hidePreviews: hidePreviewsEl ? hidePreviewsEl.checked : false,
+    pollMinutes: pollMinutesEl ? Math.min(1440, Math.max(1, Math.round(Number(pollMinutesEl.value) || 1))) : 1,
+    autoFollow: autoFollowEl ? autoFollowEl.checked : false,
+    // Some UI sections may not be present in the current tab/accordion state.
+    // In that case, preserve the last-known translation settings instead of overwriting.
+    translationEnabled: translationEnabledEl ? translationEnabledEl.checked : chatTranslationSettings.enabled === true,
+    translationProvider: translationProviderEl ? translationProviderEl.value : (chatTranslationSettings.provider || 'microsoft'),
+    targetLanguage: targetLanguageEl ? targetLanguageEl.value : (chatTranslationSettings.language || 'en'),
+    customPrefix: customPrefixEl ? customPrefixEl.value : (chatTranslationSettings.customPrefix || ''),
+    useKDisplay: useKDisplayEl ? useKDisplayEl.checked : false,
+    autoBonusEnabled: autoBonusEnabledEl ? autoBonusEnabledEl.checked : true,
+    chattersCountEnabled: chattersCountEnabledEl ? chattersCountEnabledEl.checked : false,
+    sharedChatSourceEnabled: sharedChatSourceEnabledEl
+      ? sharedChatSourceEnabledEl.checked
+      : sharedChatSourceEnabledState === true
+  };
+  
+  viewerCountSettings.useKDisplay = settings.useKDisplay;
+  chatTranslationSettings.enabled = settings.translationEnabled;
+  chatTranslationSettings.provider = settings.translationProvider;
+  chatTranslationSettings.language = settings.targetLanguage;
+  chatTranslationSettings.customPrefix = settings.customPrefix;
+  
+  pollInterval = settings.pollMinutes * 60;
+  
+  updateManualChannelVisibility(settings.autoFollow);
+  
+  chrome.runtime.sendMessage({ type: 'settings:save', settings }, (response) => {
+    if (chrome.runtime.lastError) {
+      debugLog('Error saving settings:', chrome.runtime.lastError.message);
+      return;
+    }
+    if (response?.ok) {
+      sharedChatSourceEnabledState = settings.sharedChatSourceEnabled === true;
+      debugLog(chrome.i18n.getMessage('settingsAutoSaved'));
+      
+      
+      let formattedCustomPrefix = settings.customPrefix;
+      if (formattedCustomPrefix && formattedCustomPrefix.trim()) {
+        
+        const cleanPrefix = formattedCustomPrefix.replace(/[\[\]]/g, '').trim();
+        if (cleanPrefix) {
+          formattedCustomPrefix = `[${cleanPrefix}]`;
+        }
+      }
+      
+      chrome.storage.local.set({
+        chatTranslationSettings: {
+          enabled: settings.translationEnabled,
+          provider: settings.translationProvider,
+          language: settings.targetLanguage,
+          customPrefix: formattedCustomPrefix
+        }
+      });
+      
+      chrome.runtime.sendMessage({
+        type: 'updateTranslationSettings',
+        settings: chatTranslationSettings
+      });
+      chrome.runtime.sendMessage({
+        type: 'updateSharedChatSourceSettings',
+        settings: {
+          enabled: settings.sharedChatSourceEnabled === true
+        }
+      });
+      
+      if (settings.autoFollow) {
+        debugLog('Auto-follow enabled, triggering immediate fetch...');
+        chrome.runtime.sendMessage({ type: 'test:autoFollow' }, (fetchResponse) => {
+          if (chrome.runtime.lastError) {
+            debugLog('Error triggering auto-follow after settings save:', chrome.runtime.lastError.message);
+          } else if (fetchResponse?.ok) {
+            debugLog('Auto-follow triggered successfully after settings save');
+            loadChannels();
+            
+            const currentTab = document.querySelector('.tab-btn.active');
+            if (currentTab && currentTab.id === 'channelsTab') {
+              renderChannelsList();
+            }
+          } else {
+            debugLog('Auto-follow failed after settings save:', fetchResponse?.error);
+          }
+        });
+      } else {
+        chrome.runtime.sendMessage({ type: 'streams:list' }, async (res2) => {
+          if (!chrome.runtime.lastError && res2?.payload) {
+            const settingsRes = await new Promise((resolve) => {
+              chrome.runtime.sendMessage({ type: 'settings:get' }, (res) => {
+                resolve(res);
+              });
+            });
+            await renderStreamList(res2.payload, settingsRes?.settings || {});
+          }
+        });
+      }
+    }
+  });
+}
+
+function saveSharedChatSourceSetting() {
+  const sharedChatSourceEnabledEl = document.getElementById('sharedChatSourceEnabled');
+  const enabled = sharedChatSourceEnabledEl ? sharedChatSourceEnabledEl.checked === true : false;
+  sharedChatSourceEnabledState = enabled;
+
+  chrome.runtime.sendMessage({ type: 'settings:get' }, (res) => {
+    if (chrome.runtime.lastError) {
+      debugLog('Error loading settings for shared chat source:', chrome.runtime.lastError.message);
+      return;
+    }
+
+    const nextSettings = {
+      ...(res?.settings || {}),
+      sharedChatSourceEnabled: enabled
+    };
+
+    chrome.runtime.sendMessage({ type: 'settings:save', settings: nextSettings }, (saveRes) => {
+      if (chrome.runtime.lastError) {
+        debugLog('Error saving shared chat source setting:', chrome.runtime.lastError.message);
+        return;
+      }
+      if (!saveRes?.ok) {
+        debugLog('Failed to save shared chat source setting:', saveRes?.error);
+      }
+    });
+  });
+
+  chrome.runtime.sendMessage({
+    type: 'updateSharedChatSourceSettings',
+    settings: { enabled }
+  });
+}
+
+function showStatus() {}
+
+function getPreviewUrl(username, width = 320, height = 180) {
+  const login = String(username || '').toLowerCase();
+  return `https://static-cdn.jtvnw.net/previews-ttv/live_user_${login}-${width}x${height}.jpg`;
+}
+
+function formatTwitchThumbnailUrl(template, width, height) {
+  if (!template) return '';
+  return String(template)
+    .replace(/%\{width\}/g, String(width))
+    .replace(/%\{height\}/g, String(height))
+    .replace(/\{width\}/g, String(width))
+    .replace(/\{height\}/g, String(height));
+}
+
+function isVodFromToday(vod) {
+  if (!vod?.created_at) return false;
+  const created = new Date(vod.created_at);
+  if (Number.isNaN(created.getTime())) return false;
+  return created.toDateString() === new Date().toDateString();
+}
+
+function getVodChannelLogin(vod, channelLogin) {
+  return String(channelLogin || vod?.user_login || vod?.user_name || '').toLowerCase();
+}
+
+function getVodThumbnailCandidates(vod, channelLogin, width = 320, height = 180) {
+  const login = getVodChannelLogin(vod, channelLogin);
+  const candidates = [];
+
+  if (login && isVodFromToday(vod)) {
+    const created = vod?.created_at ? new Date(vod.created_at) : null;
+    const ts = created && !Number.isNaN(created.getTime())
+      ? Math.floor(created.getTime() / 1000)
+      : Math.floor(Date.now() / 1000);
+    candidates.push(`${getPreviewUrl(login, width, height)}?t=${ts}`);
+    candidates.push(`${getPreviewUrl(login, width, height)}?t=${Date.now()}`);
+  }
+
+  const apiThumb = formatTwitchThumbnailUrl(vod?.thumbnail_url, width, height);
+  if (apiThumb) candidates.push(apiThumb);
+
+  if (login) {
+    candidates.push(getPreviewUrl(login, width, height));
+  }
+
+  if (vod?.id) {
+    const vodId = String(vod.id).replace(/^v/, '');
+    candidates.push(`https://static-cdn.jtvnw.net/previews-ttv/vod_${vodId}-${width}x${height}.jpg`);
+  }
+
+  return [...new Set(candidates.filter(Boolean))];
+}
+
+function applyImageFallback(img, candidates) {
+  if (!img || !candidates.length) {
+    if (img) img.style.display = 'none';
+    return;
+  }
+
+  let index = 0;
+  const onError = () => {
+    index += 1;
+    if (index < candidates.length) {
+      img.src = candidates[index];
+    } else {
+      img.removeEventListener('error', onError);
+      img.style.display = 'none';
+    }
+  };
+
+  img.addEventListener('error', onError);
+  img.style.display = '';
+  img.src = candidates[0];
+}
+
+function applyVodThumbnail(img, vod, channelLogin, width = 320, height = 180) {
+  applyImageFallback(img, getVodThumbnailCandidates(vod, channelLogin, width, height));
+}
+
+function createVodItemElement(vod, channelLogin) {
+  const vodItem = document.createElement('div');
+  vodItem.className = 'vod-item';
+
+  const duration = formatDuration(vod.duration);
+  const date = formatDate(vod.created_at);
+  const isSubOnly = !!(
+    vod &&
+    (vod.isSubscriberOnly === true ||
+      (typeof vod.viewable === 'string' && vod.viewable.toLowerCase() !== 'public'))
+  );
+
+  const thumbnailDiv = document.createElement('div');
+  thumbnailDiv.className = 'vod-thumbnail';
+  const img = document.createElement('img');
+  img.alt = vod.title || '';
+  applyVodThumbnail(img, vod, channelLogin, 320, 180);
+  thumbnailDiv.appendChild(img);
+
+  const contentDiv = document.createElement('div');
+  contentDiv.className = 'vod-content';
+
+  const titleDiv = document.createElement('div');
+  titleDiv.className = 'vod-title';
+  titleDiv.style.cssText = 'display:flex;align-items:center;gap:8px;min-width:0;';
+
+  const titleSpan = document.createElement('span');
+  titleSpan.className = 'stream-title';
+  titleSpan.setAttribute(
+    'data-full',
+    (vod.title || '').replace(/\\/g, '\\').replace(/\n/g, ' ').replace(/"/g, '&quot;')
+  );
+  titleSpan.style.cssText =
+    'flex:1;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;line-height:1.4;min-height: calc(1.4em * 2);';
+  titleSpan.textContent = vod.title || '';
+  titleDiv.appendChild(titleSpan);
+
+  const metaDiv = document.createElement('div');
+  metaDiv.className = 'vod-meta';
+  metaDiv.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;';
+
+  if (isSubOnly) {
+    const badge = document.createElement('span');
+    badge.className = 'vod-badge';
+    badge.style.cssText =
+      'padding:2px 6px;border-radius:6px;background:#ef4444;color:#ffffff;border:1px solid #ef4444;font-size:10px;';
+    badge.textContent = chrome.i18n.getMessage('subscriberOnly') || 'Subscriber-only';
+    metaDiv.appendChild(badge);
+  }
+
+  const durationDiv = document.createElement('div');
+  durationDiv.className = 'vod-duration';
+  durationDiv.textContent = duration;
+  metaDiv.appendChild(durationDiv);
+
+  const dateDiv = document.createElement('div');
+  dateDiv.className = 'vod-date';
+  dateDiv.textContent = date;
+  metaDiv.appendChild(dateDiv);
+
+  contentDiv.appendChild(titleDiv);
+  contentDiv.appendChild(metaDiv);
+  vodItem.appendChild(thumbnailDiv);
+  vodItem.appendChild(contentDiv);
+
+  const hoverCandidates = getVodThumbnailCandidates(vod, channelLogin, 640, 360);
+  let previewEl = null;
+  const showPreview = (e) => {
+    if (previewEl) return;
+    previewEl = document.createElement('div');
+    previewEl.style.cssText = [
+      'position: fixed',
+      'z-index: 10001',
+      'pointer-events: none',
+      'border-radius: 8px',
+      'overflow: hidden',
+      'box-shadow: 0 8px 24px rgba(0,0,0,0.35)',
+      'border: none',
+      'background: var(--bg-secondary)'
+    ].join(';');
+    const previewImg = document.createElement('img');
+    previewImg.style.cssText = 'display:block;width:320px;height:180px;object-fit:cover;';
+    applyImageFallback(previewImg, hoverCandidates.length ? hoverCandidates : [getPreviewUrl(channelLogin, 640, 360)]);
+    previewEl.appendChild(previewImg);
+    document.body.appendChild(previewEl);
+    positionPreview(e);
+  };
+  const positionPreview = (e) => {
+    if (!previewEl) return;
+    const padding = 12;
+    let x = e.clientX + padding;
+    let y = e.clientY + padding;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const rect = previewEl.getBoundingClientRect();
+    if (x + rect.width > vw - 4) x = Math.max(4, vw - rect.width - 4);
+    if (y + rect.height > vh - 4) y = Math.max(4, vh - rect.height - 4);
+    previewEl.style.left = `${x}px`;
+    previewEl.style.top = `${y}px`;
+  };
+  const hidePreview = () => {
+    if (previewEl) {
+      previewEl.remove();
+      previewEl = null;
+    }
+  };
+
+  thumbnailDiv.addEventListener('mouseover', showPreview);
+  thumbnailDiv.addEventListener('mousemove', positionPreview);
+  thumbnailDiv.addEventListener('mouseout', hidePreview);
+
+  vodItem.addEventListener('click', () => {
+    chrome.tabs.create({ url: vod.url });
+  });
+
+  return vodItem;
+}
+
+async function renderStreamList(streams, settings) {
+  const streamList = document.getElementById('streamList');
+  const emptyState = document.getElementById('empty');
+  const loadingState = document.getElementById('loading');
+  const errorState = document.getElementById('error');
+  const statusBar = document.getElementById('status');
+  const errorMessageEl = document.getElementById('errorMessage');
+
+  if (!settings || Object.keys(settings).length === 0) {
+    const settingsRes = await new Promise((resolve) => {
+      chrome.runtime.sendMessage({ type: 'settings:get' }, (res) => {
+        resolve(res);
+      });
+    });
+    settings = settingsRes?.settings || {};
+  }
+
+  loadingState.classList.add('hidden');
+  errorState.classList.add('hidden');
+  errorMessageEl.textContent = '';
+  
+  let liveStreams = (streams || []).filter(stream => stream.channel);
+  liveStreams = dedupeStreamsPreferTwitch(liveStreams);
+  
+  if (liveStreams.length === 0) {
+    emptyState.classList.remove('hidden');
+    const noStreamsText = chrome.i18n.getMessage('noStreams');
+    statusBar.textContent = noStreamsText;
+    
+    const settingsStatus = document.getElementById('settingsStatus');
+    if (settingsStatus) {
+      settingsStatus.textContent = noStreamsText;
+      settingsStatus.className = 'status success';
+    }
+
+    streamList.querySelectorAll('.stream-item, .offline-section').forEach((el) => el.remove());
+    setupStreamTitleTooltips();
+    return;
+  }
+
+  emptyState.classList.add('hidden');
+  
+  const plural = liveStreams.length === 1 ? '' : 's';
+  const statusText = chrome.i18n.getMessage('streamsLive', [liveStreams.length, plural]);
+  statusBar.textContent = statusText;
+  
+  const settingsStatus = document.getElementById('settingsStatus');
+  if (settingsStatus) {
+    settingsStatus.textContent = statusText;
+    settingsStatus.className = 'status success';
+  }
+  
+  const lastUpdate = document.getElementById('lastUpdate');
+  const settingsLastUpdate = document.getElementById('settingsLastUpdate');
+  const channelsLastUpdate = document.getElementById('channelsLastUpdate');
+  const timeText = new Date().toLocaleTimeString(navigator.language, { 
+    hour12: true, 
+    hour: '2-digit', 
+    minute: '2-digit', 
+    second: '2-digit' 
+  });
+  
+  if (lastUpdate) {
+    lastUpdate.textContent = timeText;
+  }
+  
+  if (settingsLastUpdate) {
+    settingsLastUpdate.textContent = timeText;
+  }
+  
+  if (channelsLastUpdate) {
+    channelsLastUpdate.textContent = timeText;
+  }
+  
+
+  const sortedLiveStreams = liveStreams.sort((a, b) => (b.viewers || 0) - (a.viewers || 0));
+
+  await new Promise((resolve) => {
+    chrome.storage.local.get(['tsn_favorites'], async (obj) => {
+      const favMap = obj?.tsn_favorites || {};
+      const isFav = (login) => !!favMap[String(login || '').toLowerCase()];
+      const favLive = sortedLiveStreams.filter(s => isFav(s.username || s.channel?.display_name || ''));
+      const otherLive = sortedLiveStreams.filter(s => !isFav(s.username || s.channel?.display_name || ''));
+
+      const allLiveStreams = [...favLive, ...otherLive];
+      const existingItems = Array.from(streamList.querySelectorAll('li:not(.fav-separator)'));
+      
+      await updateLiveStreamItems(streamList, existingItems, allLiveStreams, settings);
+      
+      if (favLive.length > 0 && otherLive.length > 0) {
+        const existingSep = streamList.querySelector('.fav-separator');
+        if (!existingSep) {
+        const sep = document.createElement('li');
+        sep.className = 'fav-separator';
+        sep.style.cssText = 'height:8px';
+          const firstOtherItem = streamList.querySelector(`[data-username="${getStreamItemKey(otherLive[0])}"]`);
+          if (firstOtherItem) {
+            streamList.insertBefore(sep, firstOtherItem);
+          } else {
+        streamList.appendChild(sep);
+      }
+        }
+      } else {
+        const existingSep = streamList.querySelector('.fav-separator');
+        if (existingSep) {
+          existingSep.remove();
+        }
+      }
+
+      const existingOfflineSection = streamList.querySelector('.offline-section');
+      if (existingOfflineSection) existingOfflineSection.remove();
+      setupStreamTitleTooltips();
+      updateAudioBar(currentAudioState);
+      resolve();
+    });
+  });
+}
+
+function isTextOverflowing(element) {
+  if (!element) return false;
+  
+  
+  return element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth;
+}
+
+function shouldShowTooltip(element, context = '') {
+  if (!element) return false;
+  
+  
+  if (element.classList.contains('follow-age') && context === 'channels') {
+    return true;
+  }
+  
+  
+  if (element.classList.contains('stream-title') && context === 'streams') {
+    return isTextOverflowing(element);
+  }
+  
+  
+  return isTextOverflowing(element);
+}
+
+
+let __globalUnifiedTooltipEl = null;
+function ensureGlobalUnifiedTooltip() {
+  if (__globalUnifiedTooltipEl) return __globalUnifiedTooltipEl;
+  const el = document.createElement('div');
+  el.style.cssText = [
+    'position: fixed',
+    'z-index: 9999',
+    'pointer-events: none',
+    'max-width: 320px',
+    'max-height: 260px',
+    'overflow: auto',
+    'padding: 8px 10px',
+    'border-radius: 8px',
+    'border: 1px solid var(--border-light)',
+    'background: var(--bg-secondary)',
+    'color: var(--text-primary)',
+    'box-shadow: var(--shadow-medium)',
+    'line-height: 1.5',
+    'white-space: pre-wrap',
+    'display: none'
+  ].join(';');
+  document.body.appendChild(el);
+  __globalUnifiedTooltipEl = el;
+  return el;
+}
+function showUnifiedTooltip(ev, text) {
+  const tip = ensureGlobalUnifiedTooltip();
+  tip.textContent = text || '';
+  tip.style.display = text ? 'block' : 'none';
+  moveUnifiedTooltip(ev);
+}
+function moveUnifiedTooltip(ev) {
+  if (!__globalUnifiedTooltipEl || __globalUnifiedTooltipEl.style.display === 'none') return;
+  const padding = 12;
+  let x = ev.clientX + padding;
+  let y = ev.clientY + padding;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const rect = __globalUnifiedTooltipEl.getBoundingClientRect();
+  if (x + rect.width > vw - 4) x = Math.max(4, vw - rect.width - 4);
+  if (y + rect.height > vh - 4) y = Math.max(4, vh - rect.height - 4);
+  __globalUnifiedTooltipEl.style.left = `${x}px`;
+  __globalUnifiedTooltipEl.style.top = `${y}px`;
+}
+function hideUnifiedTooltip() {
+  if (__globalUnifiedTooltipEl) __globalUnifiedTooltipEl.style.display = 'none';
+}
+
+['scroll','wheel','touchstart','touchmove','blur','keydown','resize'].forEach(evt => {
+  window.addEventListener(evt, () => hideUnifiedTooltip(), { passive: true });
+});
+
+
+async function translateText(text, targetLanguage, provider = 'microsoft') {
+  if (!text || !targetLanguage) return text;
+  
+  try {
+    
+    if (provider === 'google') {
+      const response = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${targetLanguage}&dt=t&q=${encodeURIComponent(text)}`);
+      const data = await response.json();
+      return data[0]?.[0]?.[0] || text;
+    }
+    
+    
+    return text;
+  } catch (error) {
+    console.error('Translation error:', error);
+    return text;
+  }
+}
+
+
+function getStreamTitle(stream) {
+  return stream.channel?.status || '';
+}
+
+function setupStreamTitleTooltips() {
+  let unifiedTooltipEl = null;
+  const ensureUnifiedTooltip = () => {
+    if (unifiedTooltipEl) return unifiedTooltipEl;
+    const el = document.createElement('div');
+    el.style.cssText = [
+      'position: fixed',
+      'z-index: 9999',
+      'max-width: 320px',
+      'max-height: 260px',
+      'overflow: auto',
+      'padding: 8px 10px',
+      'border-radius: 8px',
+      'border: 1px solid var(--border-light)',
+      'background: var(--bg-secondary)',
+      'color: var(--text-primary)',
+      'box-shadow: var(--shadow-medium)',
+      'line-height: 1.5',
+      'white-space: pre-wrap',
+      'display: none'
+    ].join(';');
+    document.body.appendChild(el);
+    unifiedTooltipEl = el;
+    return el;
+  };
+
+  const positionUnifiedTooltip = (ev) => {
+    if (!unifiedTooltipEl || unifiedTooltipEl.style.display === 'none') return;
+    const padding = 12;
+    let x = ev.clientX + padding;
+    let y = ev.clientY + padding;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const rect = unifiedTooltipEl.getBoundingClientRect();
+    if (x + rect.width > vw - 4) x = Math.max(4, vw - rect.width - 4);
+    if (y + rect.height > vh - 4) y = Math.max(4, vh - rect.height - 4);
+    unifiedTooltipEl.style.left = `${x}px`;
+    unifiedTooltipEl.style.top = `${y}px`;
+  };
+
+  const hoverSelector = '.stream-title';
+  const streamList = document.getElementById('streamList');
+
+  if (streamList) {
+    addListenerOnce(streamList, 'mouseover', (e) => {
+      const target = e.target.closest(hoverSelector);
+      if (!target) return;
+      
+      
+      if (!shouldShowTooltip(target, 'streams')) return;
+      
+      const content = target.getAttribute('data-full') || target.textContent || '';
+      if (content.length === 0) return;
+      const tip = ensureUnifiedTooltip();
+      tip.textContent = content;
+      tip.style.display = 'block';
+      positionUnifiedTooltip(e);
+    });
+
+    addListenerOnce(streamList, 'mousemove', (e) => {
+      if (unifiedTooltipEl && unifiedTooltipEl.style.display === 'block') {
+        positionUnifiedTooltip(e);
+      }
+    });
+
+    addListenerOnce(streamList, 'mouseout', (e) => {
+      const leavingHover = e.target.closest('.stream-title') && !e.relatedTarget?.closest?.('.stream-title');
+      if (leavingHover && unifiedTooltipEl) {
+        unifiedTooltipEl.style.display = 'none';
+      }
+    });
+  }
+}
+
+async function updateLiveStreamItems(streamList, existingItems, liveStreams, settings) {
+  if (!liveStreams || !Array.isArray(liveStreams)) {
+    return;
+  }
+  
+  const itemMap = new Map();
+  existingItems.forEach(item => {
+    const streamKey = item.getAttribute('data-username');
+    if (streamKey) {
+      itemMap.set(streamKey, item);
+    }
+  });
+  
+  const currentStreamKeys = new Set();
+  
+  for (const [index, stream] of liveStreams.entries()) {
+    const streamKey = getStreamItemKey(stream);
+    currentStreamKeys.add(streamKey);
+    let item = itemMap.get(streamKey);
+    
+    if (item) {
+      updateStreamItemContent(item, stream, settings);
+    } else {
+      item = await createStreamItem(stream, settings);
+      item.setAttribute('data-username', streamKey);
+      
+      const insertIndex = Math.min(index, streamList.children.length);
+      const insertBefore = streamList.children[insertIndex];
+      if (insertBefore) {
+        streamList.insertBefore(item, insertBefore);
+      } else {
+        streamList.appendChild(item);
+      }
+    }
+  }
+  
+  existingItems.forEach(item => {
+    const streamKey = item.getAttribute('data-username');
+    if (streamKey && !currentStreamKeys.has(streamKey)) {
+      item.remove();
+    }
+  });
+}
+
+function updateStreamItemContent(item, stream, settings) {
+  const isKick = stream.platform === 'kick';
+
+  const img = item.querySelector('.stream-thumbnail img');
+  if (img) {
+    if (!isKick) {
+      const newUrl = getPreviewUrl(stream.username, 640, 360) + `?t=${Date.now()}`;
+      if (!(img.dataset.pendingSrc === newUrl || img.src === newUrl)) {
+        img.dataset.pendingSrc = newUrl;
+        const preloader = new Image();
+        preloader.onload = () => {
+          if (img.dataset.pendingSrc === newUrl) {
+            img.src = newUrl;
+            img.style.opacity = '0.999';
+            requestAnimationFrame(() => { img.style.opacity = ''; });
+            delete img.dataset.pendingSrc;
+          }
+        };
+        preloader.src = newUrl;
+      }
+    } else {
+      const kickThumbnailUrl =
+        stream?.channel?.thumbnail_url ||
+        stream?.channel?.thumbnailUrl ||
+        stream?.channel?.preview_url ||
+        stream?.channel?.previewUrl ||
+        stream?.channel?.image_url ||
+        stream?.channel?.imageUrl ||
+        null;
+      if (kickThumbnailUrl && img.src !== kickThumbnailUrl) {
+        img.src = kickThumbnailUrl;
+      }
+    }
+  }
+  
+  const title = item.querySelector('.stream-title');
+  if (title) {
+    title.textContent = stream.channel.status;
+    title.setAttribute('data-full', (stream.channel.status || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;'));
+  }
+  
+  const gameName = item.querySelector('.game-name');
+  if (gameName) {
+    if (stream.game) {
+      gameName.textContent = stream.game;
+      gameName.style.display = '';
+    } else {
+      gameName.style.display = 'none';
+    }
+  }
+  
+  const avatar = item.querySelector('.streamer-avatar');
+  if (avatar && stream.channel.profile_image_url) {
+    avatar.src = stream.channel.profile_image_url;
+    avatar.alt = stream.channel.display_name;
+  }
+  
+  const viewerCount = item.querySelector('.viewer-count');
+  if (viewerCount) {
+    viewerCount.textContent = formatViewerCount(stream.viewers || 0);
+  }
+  
+  const timeBadge = item.querySelector('.live-time-badge');
+  if (timeBadge) {
+    if (isKick) {
+      // Kick 不顯示直播時間
+      timeBadge.remove();
+      delete item.dataset.startTime;
+    } else if (stream.created_at) {
+      const newTime = formatStreamTime(stream.created_at);
+      if (timeBadge.textContent !== newTime) {
+        timeBadge.textContent = newTime;
+        item.dataset.startTime = stream.created_at;
+      }
+    }
+  }
+  
+  const durationLabel = item.querySelector('.duration-label');
+  if (!isKick && durationLabel && stream.created_at) {
+    const newDurationLabel = chrome.i18n.getMessage('liveStreamDuration', [formatStreamTime(stream.created_at)]);
+    if (durationLabel.textContent !== newDurationLabel) {
+      durationLabel.textContent = newDurationLabel;
+    }
+  }
+}
+
+async function createStreamItem(stream, settings) {
+    const item = document.createElement('li');
+    item.className = 'stream-item fade-in';
+    const streamKey = getStreamItemKey(stream);
+    item.setAttribute('data-username', streamKey);
+    item.dataset.platform = stream?.platform || 'twitch';
+    const isKick = stream.platform === 'kick';
+  
+    // Kick 不需要直播時間（不渲染 live-time-badge，也不設定 startTime 給時間更新器）
+    if (!isKick && stream.created_at) {
+      item.dataset.startTime = stream.created_at;
+    }
+  
+  item.addEventListener('click', () => {
+      if (!isKick) {
+        stopBackgroundAudioIfMatching(stream.username);
+      }
+      const url = isKick ? `https://kick.com/${stream.username}` : `https://www.twitch.tv/${stream.username}`;
+      chrome.tabs.create({ url });
+    });
+    
+  let removeBtn = null;
+  if (!settings?.autoFollow) {
+    removeBtn = document.createElement('button');
+    removeBtn.className = 'remove-btn';
+    removeBtn.textContent = '×';
+    removeBtn.setAttribute('aria-label', chrome.i18n.getMessage('remove'));
+    removeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const confirmMessage = chrome.i18n.getMessage('confirmDeleteChannel', [stream.username]);
+      showConfirmDialog(confirmMessage, () => {
+      if (removeBtn.disabled) return;
+      removeBtn.disabled = true;
+      const removeMsg = isKick
+        ? { type: 'kick:channels:remove', slug: stream.username }
+        : { type: 'streams:remove', username: stream.username };
+      chrome.runtime.sendMessage(removeMsg, (response) => {
+        if (chrome.runtime.lastError) {
+          showStatus(`❌ ${chrome.runtime.lastError.message}`, 'error');
+          removeBtn.disabled = false;
+          return;
+        }
+        if (response?.ok) {
+          if (isKick) {
+            loadKickChannels();
+          } else {
+            renderChips(response.channels || []);
+          }
+          refresh();
+        } else {
+          const msg = response?.error || chrome.i18n.getMessage('deleteFailed') || 'Delete failed';
+          showStatus(`❌ ${msg}`, 'error');
+          removeBtn.disabled = false;
+        }
+      });
+      }, null, chrome.i18n.getMessage('confirmDelete'));
+    });
+
+    removeBtn.addEventListener('mouseenter', (e) => {
+      const tipText = chrome.i18n.getMessage('remove') || '移除';
+      showUnifiedTooltip(e, tipText);
+    });
+    removeBtn.addEventListener('mousemove', (e) => {
+      moveUnifiedTooltip(e);
+    });
+    removeBtn.addEventListener('mouseleave', () => {
+      hideUnifiedTooltip();
+    });
+  }
+    
+  const kickThumbnailUrl =
+    stream?.channel?.thumbnail_url ||
+    stream?.channel?.thumbnailUrl ||
+    stream?.channel?.preview_url ||
+    stream?.channel?.previewUrl ||
+    stream?.channel?.image_url ||
+    stream?.channel?.imageUrl ||
+    null;
+
+  const thumbnailHtml = settings.hidePreviews ? '' : (isKick
+    ? (kickThumbnailUrl
+      ? `
+          <div class=\"stream-thumbnail\" style=\"position: relative;\">
+            <img src=\"${escapeHtml(safeHttpsUrl(kickThumbnailUrl))}\" alt=\"${escapeHtml(stream.username)} stream\" loading=\"lazy\" decoding=\"async\" />
+          </div>
+        `
+      : `
+          <div class=\"stream-thumbnail\" style=\"position: relative;background: var(--bg-tertiary);\"></div>
+        `
+      )
+    : (() => {
+        const thumbnailUrl = getPreviewUrl(stream.username, 320, 180) + `?t=${Math.floor(Date.now() / 300000)}`;
+        return `
+          <div class=\"stream-thumbnail\" style=\"position: relative;\">
+            <img src=\"${escapeHtml(thumbnailUrl)}\" alt=\"${escapeHtml(stream.username)} stream\" loading=\"lazy\" decoding=\"async\" />
+            <span class=\"live-time-badge\">${formatStreamTime(stream.created_at)}</span>
+          </div>
+        `;
+      })()
+  );
+
+  
+  const displayTitle = stream.channel.status;
+  const originalTitle = stream.channel.status;
+
+  const streamContentHtml = `
+        <div class="stream-content">
+          ${thumbnailHtml}
+          <div class="stream-info">
+            <div class=\"stream-header\" style=\"display: flex; align-items: center; gap: 6px; margin-bottom: 4px; min-width: 0;\">
+              ${safeHttpsUrl(stream.channel.profile_image_url) ? `<img src=\"${escapeHtml(safeHttpsUrl(stream.channel.profile_image_url))}\" alt=\"${escapeHtml(stream.channel.display_name)}\" loading=\"lazy\" decoding=\"async\" class=\"streamer-avatar\" style=\"width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex-shrink: 0;\">` : ''}
+              <span class=\"streamer-name\">${escapeHtml(stream.channel.display_name)}</span>
+          </div>
+            <div class="stream-title" data-full="${escapeHtml(originalTitle)}" data-translated="${escapeHtml(displayTitle)}">${escapeHtml(displayTitle)}</div>
+            
+          <div class="stream-stats">
+              <div class="viewer-section" style="gap:8px;">
+              <div class="viewer-icon">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+                  <path fill-rule="evenodd" d="M5 7a5 5 0 1 1 6.192 4.857A2 2 0 0 0 13 13h1a3 3 0 0 1 3 3v2h-2v-2a1 1 0 0 0-1-1h-1a3.99 3.99 0 0 1-3-1.354A3.99 3.99 0 0 1 7 15H6a1 1 0 0 0-1 1v2H3v-2a3 3 0 0 1 3-3h1a2 2 0 0 0 1.808-1.143A5.002 5.002 0 0 1 5 7zm5 3a3 3 0 1 1 0-6 3 3 0 0 1 0 6z" clip-rule="evenodd"></path>
+                </svg>
+              </div>
+              <strong class="viewer-count">${formatViewerCount(stream.viewers || 0)}</strong>
+              <p class="viewer-label">${chrome.i18n.getMessage('viewerCount')}: ${formatViewerCount(stream.viewers || 0)}</p>
+                ${stream.game ? `<span class="game-name ${settings.hidePreviews ? 'game-name-full' : ''}">${escapeHtml(stream.game)}</span>` : ''}
+            </div>
+              <div class="duration-section" style="display:none"></div>
+            </div>
+          </div>
+        </div>
+      `;
+  
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(streamContentHtml, 'text/html');
+    const tempDiv = doc.body;
+    while (tempDiv.firstChild) {
+      item.appendChild(tempDiv.firstChild);
+    }
+    try {
+      chrome.storage.local.get(['tsn_favorites'], (obj) => {
+        const fav = obj?.tsn_favorites || {};
+        const id = String((stream.username || stream.channel?.display_name) || '').toLowerCase();
+        const btn = document.createElement('button');
+        btn.className = 'btn-fav';
+        btn.setAttribute('data-channel-id', id);
+        btn.setAttribute('aria-label', chrome.i18n.getMessage('favoriteShort') || '我的最愛');
+        btn.innerHTML = '<svg class="fav-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/></svg>';
+        const icon = btn.querySelector('.fav-icon');
+        if (fav[id]) { btn.style.background = 'rgba(239, 68, 68, 0.9)'; icon.style.color = '#ffffff'; }
+        item.appendChild(btn);
+        {
+          btn.addEventListener('mouseover', (e) => {
+            const b = e.target.closest && e.target.closest('.btn-fav');
+            if (b && b === btn) {
+              const tipText = fav[id] ? (chrome.i18n.getMessage('remove') || '移除') + ' ' + (chrome.i18n.getMessage('favoriteShort') || '我的最愛') : (chrome.i18n.getMessage('add') || '新增') + ' ' + (chrome.i18n.getMessage('favoriteShort') || '我的最愛');
+              showUnifiedTooltip(e, tipText);
+            }
+          });
+          btn.addEventListener('mousemove', (e) => {
+            const b = e.target.closest && e.target.closest('.btn-fav');
+            if (b && b === btn) moveUnifiedTooltip(e);
+          });
+          btn.addEventListener('mouseout', (e) => {
+            const wasFav = e.target.closest && e.target.closest('.btn-fav');
+            const stillOnFav = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.btn-fav');
+            if (wasFav && !stillOnFav) {
+              hideUnifiedTooltip();
+              btn.style.opacity = '';
+              btn.style.visibility = '';
+            }
+          });
+        }
+        btn.addEventListener('mouseenter', (e) => {
+          const tipText = fav[id] ? (chrome.i18n.getMessage('remove') || '移除') + ' ' + (chrome.i18n.getMessage('favoriteShort') || '我的最愛') : (chrome.i18n.getMessage('add') || '新增') + ' ' + (chrome.i18n.getMessage('favoriteShort') || '我的最愛');
+          showUnifiedTooltip(e, tipText);
+        });
+        btn.addEventListener('mouseleave', () => {
+          hideUnifiedTooltip();
+          btn.style.opacity = '';
+          btn.style.visibility = '';
+        });
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          btn.style.transform = 'scale(0.95)';
+          setTimeout(() => { btn.style.transform = 'scale(1)'; }, 100);
+          chrome.storage.local.get(['tsn_favorites'], (o2) => {
+            const fav2 = o2?.tsn_favorites || {};
+            fav2[id] = fav2[id] ? false : true;
+            if (!fav2[id]) delete fav2[id];
+            chrome.storage.local.set({ tsn_favorites: fav2 }, () => {
+              const ic = btn.querySelector('.fav-icon');
+              if (ic) {
+                if (fav2[id]) { btn.style.background = 'rgba(239, 68, 68, 0.9)'; ic.style.color = '#ffffff'; }
+                else { btn.style.background = 'rgba(0,0,0,0.6)'; ic.style.color = '#ffffff'; }
+              }
+              hideUnifiedTooltip();
+              refresh();
+            });
+          });
+        });
+      });
+    } catch (_) {}
+    attachAudioPlayButton(item, stream);
+    if (removeBtn) {
+      item.appendChild(removeBtn);
+    }
+  return item;
+}
+
+function showLoading() {
+  document.getElementById('loading').classList.remove('hidden');
+  document.getElementById('empty').classList.add('hidden');
+  document.getElementById('error').classList.add('hidden');
+  const streamList = document.getElementById('streamList');
+  while (streamList.firstChild) {
+    streamList.removeChild(streamList.firstChild);
+  }
+}
+
+function refresh() {
+  showLoading();
+  chrome.runtime.sendMessage({ type: 'streams:list' }, (response) => {
+    if (chrome.runtime.lastError) {
+      debugLog('Error refreshing streams:', chrome.runtime.lastError.message);
+      document.getElementById('loading').classList.add('hidden');
+      document.getElementById('error').classList.remove('hidden');
+      document.getElementById('errorMessage').textContent = chrome.i18n.getMessage('unableToLoadStreamData');
+      return;
+    }
+    if (response?.payload) {
+      chrome.runtime.sendMessage({ type: 'settings:get' }, async (settingsRes) => {
+        if (chrome.runtime.lastError) {
+          debugLog('Error loading settings for refresh:', chrome.runtime.lastError.message);
+          await renderStreamList(response.payload, {});
+          return;
+        }
+        updateAllGlobalSettings();
+        await renderStreamList(response.payload, settingsRes?.settings || {});
+        document.getElementById('lastUpdate').textContent = new Date().toLocaleTimeString(navigator.language);
+      });
+    } else {
+      document.getElementById('loading').classList.add('hidden');
+      document.getElementById('error').classList.remove('hidden');
+      document.getElementById('errorMessage').textContent = chrome.i18n.getMessage('unableToLoadStreamData');
+    }
+  });
+}
+
+function filterStreams(searchTerm) {
+  const streamItems = document.querySelectorAll('#streamList li');
+  const searchLower = searchTerm.toLowerCase();
+  
+  streamItems.forEach(item => {
+    const streamerName = item.querySelector('.streamer-name')?.textContent.toLowerCase() || '';
+    const title = item.querySelector('.stream-title')?.textContent.toLowerCase() || '';
+    
+    if (streamerName.includes(searchLower) || title.includes(searchLower)) {
+      item.style.display = 'block';
+    } else {
+      item.style.display = 'none';
+    }
+  });
+}
+
+function filterChannels(searchTerm) {
+  const channelItems = document.querySelectorAll('.channel-item');
+  const searchLower = searchTerm.toLowerCase();
+  
+  channelItems.forEach(item => {
+    const channelName = item.querySelector('.channel-name')?.textContent.toLowerCase() || '';
+    
+    if (channelName.includes(searchLower)) {
+      item.style.display = 'flex';
+    } else {
+      item.style.display = 'none';
+    }
+  });
+}
+
+function showChannelsLoading() {
+  const channelsLoading = document.getElementById('channelsLoading');
+  const channelsEmpty = document.getElementById('channelsEmpty');
+  const channelsError = document.getElementById('channelsError');
+  const channelsList = document.getElementById('channelsList');
+  
+  if (channelsLoading) channelsLoading.classList.remove('hidden');
+  if (channelsEmpty) channelsEmpty.classList.add('hidden');
+  if (channelsError) channelsError.classList.add('hidden');
+  
+  while (channelsList.firstChild) {
+    channelsList.removeChild(channelsList.firstChild);
+  }
+}
+
+function showChannelsEmpty() {
+  const channelsLoading = document.getElementById('channelsLoading');
+  const channelsEmpty = document.getElementById('channelsEmpty');
+  const channelsError = document.getElementById('channelsError');
+  const channelsList = document.getElementById('channelsList');
+  
+  if (channelsLoading) channelsLoading.classList.add('hidden');
+  if (channelsEmpty) channelsEmpty.classList.remove('hidden');
+  if (channelsError) channelsError.classList.add('hidden');
+  
+  while (channelsList.firstChild) {
+    channelsList.removeChild(channelsList.firstChild);
+  }
+}
+
+function showChannelsError(message) {
+  const channelsLoading = document.getElementById('channelsLoading');
+  const channelsEmpty = document.getElementById('channelsEmpty');
+  const channelsError = document.getElementById('channelsError');
+  const channelsErrorMessage = document.getElementById('channelsErrorMessage');
+  const channelsList = document.getElementById('channelsList');
+  
+  if (channelsLoading) channelsLoading.classList.add('hidden');
+  if (channelsEmpty) channelsEmpty.classList.add('hidden');
+  if (channelsError) channelsError.classList.remove('hidden');
+  
+  if (channelsErrorMessage && message) {
+    channelsErrorMessage.textContent = message;
+  }
+  
+  while (channelsList.firstChild) {
+    channelsList.removeChild(channelsList.firstChild);
+  }
+}
+
+function renderChannelsList() {
+  showChannelsLoading();
+  
+  chrome.runtime.sendMessage({ type: 'streams:list' }, (response) => {
+    if (chrome.runtime.lastError) {
+      debugLog('Error loading channels for management:', chrome.runtime.lastError.message);
+      showChannelsError(chrome.runtime.lastError.message);
+      return;
+    }
+    
+    const channelsList = document.getElementById('channelsList');
+    const channelsStatus = document.getElementById('channelsStatus');
+    const channelsLastUpdate = document.getElementById('channelsLastUpdate');
+    
+    const twitchPayload = (response?.payload || []).filter((item) => !item?.platform || item.platform === 'twitch');
+
+    if (!twitchPayload || twitchPayload.length === 0) {
+      showChannelsEmpty();
+      
+      if (channelsStatus) {
+        channelsStatus.textContent = chrome.i18n.getMessage('noChannels');
+      }
+      if (channelsLastUpdate) {
+        channelsLastUpdate.textContent = new Date().toLocaleTimeString(navigator.language, { 
+          hour12: true, 
+          hour: '2-digit', 
+          minute: '2-digit', 
+          second: '2-digit' 
+        });
+      }
+      return;
+    }
+    
+    if (channelsStatus) {
+      const totalChannels = twitchPayload.length;
+      channelsStatus.textContent = chrome.i18n.getMessage('trackedChannelsCount', [totalChannels]);
+    }
+    if (channelsLastUpdate) {
+      channelsLastUpdate.textContent = new Date().toLocaleTimeString(navigator.language, { 
+        hour12: true, 
+        hour: '2-digit', 
+        minute: '2-digit', 
+        second: '2-digit' 
+      });
+    }
+    
+  chrome.runtime.sendMessage({ type: 'notification:get' }, (notificationResponse) => {
+      if (chrome.runtime.lastError) {
+        debugLog('Error loading notification settings:', chrome.runtime.lastError.message);
+        return;
+      }
+      
+      const notificationSettings = notificationResponse?.settings || {};
+      
+      chrome.storage.local.get(['tsn_user_desc_cache'], (cacheObj) => {
+        const cache = cacheObj?.tsn_user_desc_cache || {};
+        const allLogins = twitchPayload.map(c => String(c.username).toLowerCase()).filter(Boolean);
+        const userMap = {};
+        const missing = [];
+        const nowTs = Date.now();
+        const maxAge = 7 * 24 * 60 * 60 * 1000;
+        allLogins.forEach(login => {
+          const entry = cache[login];
+          if (entry && entry.desc !== undefined && (nowTs - (entry.ts || 0) < maxAge)) {
+            userMap[login] = { 
+              description: entry.desc,
+              profile_image_url: entry.profile_image_url || ''
+            };
+          } else {
+            missing.push(login);
+          }
+        });
+
+        const renderWith = (map, forceFullReplace = false) => {
+          chrome.storage.local.get(['tsn_favorites'], (favObj) => {
+            const fav = favObj?.tsn_favorites || {};
+            const isFav = (login) => !!fav[String(login || '').toLowerCase()];
+            
+            const favChannels = twitchPayload.filter(channel => isFav(channel.username));
+            const otherChannels = twitchPayload.filter(channel => !isFav(channel.username));
+            
+            const createChannelHTML = (channel) => {
+        const isNotificationEnabled = notificationSettings[channel.username] === true;
+        const login = channel.username;
+        const loginKey = String(login || '').toLowerCase();
+        const displayName = channel.displayName || login;
+          const uinfo = map[loginKey] || {};
+          const description = uinfo.description || '';
+        const followedAtRaw = channel.followedAt || null;
+        let followDisplay = chrome.i18n.getMessage('unknown') || 'Unknown';
+        let followTitle = '';
+        if (followedAtRaw) {
+          const followedDate = new Date(followedAtRaw);
+          const now = new Date();
+          const diffMs = now - followedDate;
+          const msPerDay = 24 * 60 * 60 * 1000;
+          const totalDays = Math.max(0, Math.floor(diffMs / msPerDay));
+          const years = Math.floor(totalDays / 365);
+          const days = totalDays % 365;
+          if (years > 0) {
+            followDisplay = days > 0
+              ? chrome.i18n.getMessage('followAgeYearsDays', [years, days])
+              : chrome.i18n.getMessage('followAgeYearsOnly', [years]);
+          } else if (totalDays > 0) {
+            followDisplay = chrome.i18n.getMessage('followAgeDaysOnly', [totalDays]);
+          } else {
+            const hours = Math.floor(diffMs / (1000 * 60 * 60));
+            const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+            const msg = chrome.i18n.getMessage('followAgeHoursMinutes', [hours, minutes]);
+            if (msg) {
+              followDisplay = msg;
+            } else {
+              followDisplay = `${chrome.i18n.getMessage('followingFor') || 'Following for'} ${hours}${chrome.i18n.getMessage('hours')}${minutes}${chrome.i18n.getMessage('minutes')}`;
+            }
+          }
+          followTitle = followedDate.toLocaleString(navigator.language);
+        }
+        
+          const nameLine = (displayName && displayName.toLowerCase() !== String(login).toLowerCase())
+            ? `${displayName} (${login})`
+            : login;
+
+              return `
+              <div class="channel-item fade-in" data-channel-id="${escapeHtml(login)}" style="position: relative;">
+            <div class="channel-header" style="position: relative; padding-right: 24px;">
+              <div class="channel-name" style="display: flex; align-items: center; gap: 8px;">
+                ${safeHttpsUrl(uinfo.profile_image_url) ? `<img src="${escapeHtml(safeHttpsUrl(uinfo.profile_image_url))}" alt="${escapeHtml(displayName)}" loading="lazy" decoding="async" class="channel-avatar" style="width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex-shrink: 0; border: 1px solid var(--border-light);">` : ''}
+                <span>${escapeHtml(nameLine)}</span>
+                    <button class="btn-fav" data-channel-id="${escapeHtml(login)}" style="position:absolute; right:4px; top:50%; transform: translateY(-50%); width:24px; height:24px; padding:0; background:rgba(0,0,0,0.6); border:none; border-radius:6px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; opacity:0; visibility:hidden; transition:all 0.2s ease; backdrop-filter:blur(8px);">
+                      <svg class="fav-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transition:all 0.2s ease;">
+                    <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"></path>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div class="channel-details">
+              ${description ? `<div class="channel-desc" data-full="${escapeHtml(description)}">${escapeHtml(description)}</div>` : ''}
+              <span class="follow-age" data-full="${escapeHtml(followTitle)}">${escapeHtml(followDisplay)}</span>
+            </div>
+			
+            <div class="channel-footer">
+            <div class="channel-notification">
+              <span class="notification-label">${chrome.i18n.getMessage('enableNotifications')}</span>
+              <label class="toggle-switch">
+                <input type="checkbox" ${isNotificationEnabled ? 'checked' : ''} 
+                       data-channel-id="${escapeHtml(login)}">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+              <hr class="channel-hr"><div class="channel-actions">
+                <button class="btn-go-channel" data-channel-id="${escapeHtml(login)}" data-channel-name="${escapeHtml(displayName)}" title="${chrome.i18n.getMessage('goToChannel') || 'Go to channel'}">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 12h13"></path><path d="m11 18 6-6-6-6"></path>
+                  </svg>
+                  ${chrome.i18n.getMessage('goToChannel') || 'Go to channel'}
+                </button>
+                <button class="btn-vod" data-channel-id="${escapeHtml(login)}" data-channel-name="${escapeHtml(displayName)}" title="${chrome.i18n.getMessage('viewVods') || 'View VODs'}">
+                <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                  <line x1="8" y1="21" x2="16" y2="21"></line>
+                  <line x1="12" y1="17" x2="12" y2="21"></line>
+                </svg>
+                  ${chrome.i18n.getMessage('vodsShort') || 'VODs'}
+              </button>
+              </div>
+            </div>
+          </div>
+          `;
+            };
+            
+            let html = '';
+            
+            favChannels.forEach(channel => {
+              html += createChannelHTML(channel);
+            });
+            
+            if (favChannels.length > 0 && otherChannels.length > 0) {
+              html += '<div style="grid-column:1 / -1; height:8px;"></div>';
+            }
+            
+            otherChannels.forEach(channel => {
+              html += createChannelHTML(channel);
+            });
+            
+            const existingItems = Array.from(channelsList.querySelectorAll('.channel-item'));
+            const existingChannelIds = new Set(existingItems.map(item => item.getAttribute('data-channel-id')));
+            const newChannelIds = new Set([...favChannels, ...otherChannels].map(c => c.username));
+            const channelSetUnchanged =
+              existingChannelIds.size > 0 &&
+              existingChannelIds.size === newChannelIds.size &&
+              [...existingChannelIds].every((id) => newChannelIds.has(id)) &&
+              [...newChannelIds].every((id) => existingChannelIds.has(id));
+
+            if (forceFullReplace || !channelSetUnchanged) {
+              const parser = new DOMParser();
+              const doc = parser.parseFromString(html, 'text/html');
+              const tempDiv = doc.body;
+              while (channelsList.firstChild) {
+                channelsList.removeChild(channelsList.firstChild);
+              }
+              while (tempDiv.firstChild) {
+                channelsList.appendChild(tempDiv.firstChild);
+              }
+            }
+            
+            const channelsLoading = document.getElementById('channelsLoading');
+            const channelsEmpty = document.getElementById('channelsEmpty');
+            const channelsError = document.getElementById('channelsError');
+            
+            if (channelsLoading) channelsLoading.classList.add('hidden');
+            if (channelsEmpty) channelsEmpty.classList.add('hidden');
+            if (channelsError) channelsError.classList.add('hidden');
+            
+            const items = Array.from(channelsList.querySelectorAll('.channel-item'));
+            items.forEach(it => {
+              const btn = it.querySelector('.btn-fav');
+              const icon = it.querySelector('.btn-fav .fav-icon');
+              const id = String(it.getAttribute('data-channel-id') || '').toLowerCase();
+              if (btn && icon) {
+                if (fav[id]) { 
+                  btn.style.background = 'rgba(239, 68, 68, 0.9)';
+                  icon.style.fill = '#ffffff';
+                  icon.style.stroke = '#ffffff';
+                } else { 
+                  btn.style.background = 'rgba(0,0,0,0.6)';
+                  icon.style.fill = 'none';
+                  icon.style.stroke = '#ffffff';
+                }
+              }
+            });
+          });
+      };
+
+        renderWith(userMap);
+
+        if (missing.length > 0) {
+          chrome.runtime.sendMessage({ type: 'users:getInfoBatch', logins: missing }, (usersRes) => {
+            if (chrome.runtime.lastError) {
+              debugLog('users:getInfoBatch failed:', chrome.runtime.lastError.message);
+              return;
+            }
+            const fetched = usersRes?.users || {};
+            const nextCache = { ...cache };
+            Object.keys(fetched).forEach((login) => {
+              nextCache[login] = {
+                desc: fetched[login].description || '',
+                profile_image_url: fetched[login].profile_image_url || '',
+                ts: Date.now()
+              };
+              userMap[login] = {
+                description: fetched[login].description || '',
+                profile_image_url: fetched[login].profile_image_url || ''
+              };
+            });
+            chrome.storage.local.set({ tsn_user_desc_cache: nextCache });
+            renderWith(userMap, true);
+          });
+        }
+      });
+      
+      addListenerOnce(channelsList, 'change', (e) => {
+        if (e.target.type === 'checkbox' && e.target.hasAttribute('data-channel-id')) {
+          const channelId = e.target.getAttribute('data-channel-id');
+          const enabled = e.target.checked;
+          
+          chrome.runtime.sendMessage({ type: 'notification:get' }, (getRes) => {
+          const freshSettings = { ...(getRes?.settings || notificationSettings), [channelId]: enabled };
+          chrome.runtime.sendMessage({
+            type: 'notification:save',
+            settings: freshSettings
+          }, (response) => {
+            if (chrome.runtime.lastError) {
+              debugLog('Error saving notification settings:', chrome.runtime.lastError.message);
+              return;
+            }
+            if (response?.ok) {
+              debugLog(`Notification for ${channelId} ${enabled ? 'enabled' : 'disabled'}`);
+              
+              if (enabled) {
+                chrome.runtime.sendMessage({ 
+                  type: 'notification:checkChannel', 
+                  channelId: channelId 
+                }, (checkResponse) => {
+                  if (chrome.runtime.lastError) {
+                    debugLog('Error checking channel status:', chrome.runtime.lastError.message);
+                    return;
+                  }
+                  if (checkResponse?.isLive) {
+                    debugLog(`Channel ${channelId} is currently live, immediate notification sent`);
+                  } else if (checkResponse?.muted) {
+                    debugLog(`Channel ${channelId} notification skipped due to global mute setting`);
+                  } else {
+                    debugLog(`Channel ${channelId} is not currently live, will notify when they go live`);
+                  }
+                });
+              }
+            }
+          });
+          });
+        }
+      });
+    });
+  });
+
+  function reorderFavoritesInChannels() {
+    chrome.storage.local.get(['tsn_favorites'], (obj) => {
+      const fav = obj?.tsn_favorites || {};
+      const list = document.getElementById('channelsList');
+      if (!list) return;
+      const items = Array.from(list.querySelectorAll('.channel-item'));
+      const favItems = items.filter(it => fav[String(it.getAttribute('data-channel-id') || '').toLowerCase()]);
+      const otherItems = items.filter(it => !fav[String(it.getAttribute('data-channel-id') || '').toLowerCase()]);
+      if (favItems.length === 0) return;
+      while (list.firstChild) list.removeChild(list.firstChild);
+      favItems.forEach(it => list.appendChild(it));
+      if (otherItems.length > 0) {
+        const sep = document.createElement('div');
+        sep.style.cssText = 'grid-column:1 / -1; height:8px;';
+        list.appendChild(sep);
+      }
+      otherItems.forEach(it => list.appendChild(it));
+      items.forEach(it => {
+        const btn = it.querySelector('.btn-fav .fav-icon');
+        const id = String(it.getAttribute('data-channel-id') || '').toLowerCase();
+        if (btn) {
+          if (fav[id]) { btn.style.fill = '#ef4444'; btn.style.stroke = '#ef4444'; }
+          else { btn.style.fill = 'none'; btn.style.stroke = '#ffffff'; }
+        }
+      });
+    });
+  }
+
+  const channelsListEl = document.getElementById('channelsList');
+  if (channelsListEl) {
+    addListenerOnce(channelsListEl, 'mouseover', (e) => {
+      const btn = e.target.closest && e.target.closest('.btn-fav');
+      if (btn) {
+        const icon = btn.querySelector('.fav-icon');
+        const id = String(btn.getAttribute('data-channel-id') || '').toLowerCase();
+        chrome.storage.local.get(['tsn_favorites'], (obj) => {
+          const fav = obj?.tsn_favorites || {};
+          if (icon) {
+            if (fav[id]) {
+              btn.style.transform = 'translateY(-50%) scale(1.1)';
+              btn.style.background = 'rgba(239, 68, 68, 1)';
+            } else {
+              btn.style.background = 'rgba(239, 68, 68, 0.8)';
+              btn.style.transform = 'translateY(-50%) scale(1.05)';
+              icon.style.stroke = '#ffffff';
+            }
+          }
+          const tipText = fav[id] ? (chrome.i18n.getMessage('remove') || '移除') + ' ' + (chrome.i18n.getMessage('favoriteShort') || '我的最愛') : (chrome.i18n.getMessage('add') || '新增') + ' ' + (chrome.i18n.getMessage('favoriteShort') || '我的最愛');
+          showUnifiedTooltip(e, tipText);
+        });
+      }
+    });
+    addListenerOnce(channelsListEl, 'mousemove', (e) => {
+      const btn = e.target.closest && e.target.closest('.btn-fav');
+      if (btn) moveUnifiedTooltip(e);
+    });
+    addListenerOnce(channelsListEl, 'mouseout', (e) => {
+      const btn = e.target.closest && e.target.closest('.btn-fav');
+      const stillOnFav = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.btn-fav');
+      if (btn && !stillOnFav) {
+        const icon = btn.querySelector('.fav-icon');
+        const id = String(btn.getAttribute('data-channel-id') || '').toLowerCase();
+        chrome.storage.local.get(['tsn_favorites'], (obj) => {
+          const fav = obj?.tsn_favorites || {};
+          if (icon) {
+            if (fav[id]) {
+              btn.style.background = 'rgba(239, 68, 68, 0.9)';
+              icon.style.fill = '#ffffff';
+              icon.style.stroke = '#ffffff';
+            } else {
+              btn.style.background = 'rgba(0,0,0,0.6)';
+              icon.style.fill = 'none';
+              icon.style.stroke = '#ffffff';
+            }
+            btn.style.transform = 'translateY(-50%) scale(1)';
+          }
+          hideUnifiedTooltip();
+        });
+      }
+    });
+  }
+
+  let unifiedTooltipEl = null;
+  const ensureUnifiedTooltip = () => {
+    if (unifiedTooltipEl) return unifiedTooltipEl;
+    const el = document.createElement('div');
+    el.style.cssText = [
+      'position: fixed',
+      'z-index: 9999',
+      'max-width: 320px',
+      'max-height: 260px',
+      'overflow: auto',
+      'padding: 8px 10px',
+      'border-radius: 8px',
+      'border: 1px solid var(--border-light)',
+      'background: var(--bg-secondary)',
+      'color: var(--text-primary)',
+      'box-shadow: var(--shadow-medium)',
+      'line-height: 1.5',
+      'white-space: pre-wrap',
+      'display: none'
+    ].join(';');
+    document.body.appendChild(el);
+    unifiedTooltipEl = el;
+    return el;
+  };
+
+  const positionUnifiedTooltip = (ev) => {
+    if (!unifiedTooltipEl || unifiedTooltipEl.style.display === 'none') return;
+    const padding = 12;
+    let x = ev.clientX + padding;
+    let y = ev.clientY + padding;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const rect = unifiedTooltipEl.getBoundingClientRect();
+    if (x + rect.width > vw - 4) x = Math.max(4, vw - rect.width - 4);
+    if (y + rect.height > vh - 4) y = Math.max(4, vh - rect.height - 4);
+    unifiedTooltipEl.style.left = `${x}px`;
+    unifiedTooltipEl.style.top = `${y}px`;
+  };
+
+  const hoverSelector = '.channel-desc, .follow-age, .stream-title';
+
+  addListenerOnce(channelsList, 'mouseover', (e) => {
+    const target = e.target.closest(hoverSelector);
+    if (!target) return;
+    
+    
+    if (!shouldShowTooltip(target, 'channels')) return;
+    
+    const content = target.getAttribute('data-full') || target.textContent || '';
+    const tip = ensureUnifiedTooltip();
+    tip.textContent = content;
+    tip.style.display = 'block';
+    positionUnifiedTooltip(e);
+  });
+
+  addListenerOnce(channelsList, 'mousemove', (e) => {
+    if (unifiedTooltipEl && unifiedTooltipEl.style.display === 'block') {
+      positionUnifiedTooltip(e);
+    }
+  });
+
+  addListenerOnce(channelsList, 'mouseout', (e) => {
+    const leavingHover = (e.target.closest('.channel-desc') || e.target.closest('.follow-age')) && !(e.relatedTarget?.closest?.('.channel-desc') || e.relatedTarget?.closest?.('.follow-age'));
+    if (leavingHover && unifiedTooltipEl) {
+      unifiedTooltipEl.style.display = 'none';
+    }
+  });
+  
+      addListenerOnce(channelsList, 'mouseover', (e) => {
+        const item = e.target.closest('.channel-item');
+        if (item) {
+          const btn = item.querySelector('.btn-fav');
+          if (btn) { 
+            btn.style.opacity = '1'; 
+            btn.style.visibility = 'visible'; 
+          }
+        }
+      });
+      addListenerOnce(channelsList, 'mouseout', (e) => {
+        const from = e.target.closest('.channel-item');
+        const to = e.relatedTarget?.closest?.('.channel-item');
+        if (from && from !== to) {
+          const btn = from.querySelector('.btn-fav');
+          if (btn) { 
+            btn.style.opacity = '0'; 
+            btn.style.visibility = 'hidden'; 
+          }
+        }
+      });
+      addListenerOnce(channelsList, 'click', (e) => {
+    if (e.target.closest('.btn-vod')) {
+      e.stopPropagation();
+      const button = e.target.closest('.btn-vod');
+      const channelId = button.getAttribute('data-channel-id');
+      const channelName = button.getAttribute('data-channel-name');
+      showVodModal(channelId, channelName);
+        } else if (e.target.closest('.btn-go-channel')) {
+      e.stopPropagation();
+      const button = e.target.closest('.btn-go-channel');
+      const channelId = button.getAttribute('data-channel-id');
+      const href = `https://www.twitch.tv/${channelId}`;
+        chrome.tabs.create({ url: href });
+        } else if (e.target.closest('.btn-fav')) {
+          e.stopPropagation();
+          const btn = e.target.closest('.btn-fav');
+          const id = String(btn.getAttribute('data-channel-id') || '').toLowerCase();
+          
+          btn.style.transform = 'translateY(-50%) scale(0.95)';
+          
+          setTimeout(() => {
+          chrome.storage.local.get(['tsn_favorites'], (obj) => {
+            const fav = obj?.tsn_favorites || {};
+            fav[id] = fav[id] ? false : true;
+            if (!fav[id]) delete fav[id];
+            chrome.storage.local.set({ tsn_favorites: fav }, () => {
+              const icon = btn.querySelector('.fav-icon');
+              if (icon) {
+                if (fav[id]) { 
+                  btn.style.background = 'rgba(239, 68, 68, 0.9)';
+                  icon.style.fill = '#ffffff';
+                  icon.style.stroke = '#ffffff';
+                } else { 
+                  btn.style.background = 'rgba(0,0,0,0.6)';
+                  icon.style.fill = 'none';
+                  icon.style.stroke = '#ffffff';
+                }
+              }
+              refresh();
+                
+                setTimeout(() => {
+                  btn.style.transform = 'translateY(-50%) scale(1)';
+                }, 100);
+            });
+          });
+          }, 100);
+    }
+  });
+}
+
+document.getElementById('streamsTab').addEventListener('click', () => switchTab('streams'));
+document.getElementById('channelsTab').addEventListener('click', () => {
+  switchTab('channels');
+  renderChannelsList();
+});
+
+document.getElementById('settingsTab').addEventListener('click', () => switchTab('settings'));
+
+document.getElementById('streamsSearch')?.addEventListener('input', (e) => {
+  filterStreams(e.target.value);
+});
+
+document.getElementById('channelsSearch')?.addEventListener('input', (e) => {
+  filterChannels(e.target.value);
+});
+
+document.getElementById('selectAllChannels')?.addEventListener('click', () => {
+  const checkboxes = document.querySelectorAll('.channel-item input[type="checkbox"]');
+  checkboxes.forEach(checkbox => {
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+});
+
+document.getElementById('deselectAllChannels')?.addEventListener('click', () => {
+  const checkboxes = document.querySelectorAll('.channel-item input[type="checkbox"]');
+  checkboxes.forEach(checkbox => {
+    checkbox.checked = false;
+    checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+});
+
+document.getElementById('addChannel').addEventListener('click', () => {
+  const input = document.getElementById('channelInput');
+  const value = input.value.trim();
+  if (!value) {
+    showStatus(chrome.i18n.getMessage('pleaseEnterChannelName'), 'error');
+    return;
+  }
+  
+  const newChannels = parseChannels(value);
+  chrome.runtime.sendMessage({ type: 'streams:add', usernames: newChannels }, (response) => {
+    if (chrome.runtime.lastError) {
+      debugLog('Error adding channels:', chrome.runtime.lastError.message);
+      showStatus(`❌ ${chrome.i18n.getMessage('addFailed', [chrome.runtime.lastError.message])}`, 'error');
+      return;
+    }
+    if (response?.ok) {
+      input.value = '';
+      renderChips(response.channels || []);
+      showStatus(chrome.i18n.getMessage('addedChannels', [newChannels.length]), 'success');
+      saveSettings();
+      
+      const currentTab = document.querySelector('.tab-btn.active');
+      if (currentTab && currentTab.id === 'channelsTab') {
+        renderChannelsList();
+      }
+    } else {
+      showStatus(chrome.i18n.getMessage('addChannelFailed'), 'error');
+    }
+  });
+});
+
+document.getElementById('addKickChannel')?.addEventListener('click', () => {
+  const input = document.getElementById('kickChannelInput');
+  const value = input?.value?.trim?.() || '';
+  if (!value) {
+    showStatus(chrome.i18n.getMessage('pleaseEnterChannelName'), 'error');
+    return;
+  }
+
+  const newSlugs = parseKickSlugs(value);
+  chrome.runtime.sendMessage({ type: 'kick:channels:add', slugs: newSlugs }, (response) => {
+    if (chrome.runtime.lastError) {
+      debugLog('Error adding kick channels:', chrome.runtime.lastError.message);
+      showStatus(`❌ ${chrome.runtime.lastError.message}`, 'error');
+      return;
+    }
+    if (response?.ok) {
+      if (input) input.value = '';
+      loadKickChannels();
+      showStatus(chrome.i18n.getMessage('addedChannels', [newSlugs.length]) || `已新增 ${newSlugs.length} 個 Kick 頻道`, 'success');
+      const currentTab = document.querySelector('.tab-btn.active');
+      if (currentTab && currentTab.id === 'streamsTab') {
+        refresh();
+      }
+    } else {
+      showStatus(chrome.i18n.getMessage('addChannelFailed') || 'Kick add failed', 'error');
+    }
+  });
+});
+
+        document.getElementById('authorizeBtn').addEventListener('click', () => {
+          const btn = document.getElementById('authorizeBtn');
+          btn.disabled = true;
+          while (btn.firstChild) {
+            btn.removeChild(btn.firstChild);
+          }
+          const authSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          authSvg.setAttribute('width', '12');
+          authSvg.setAttribute('height', '12');
+          authSvg.setAttribute('viewBox', '0 0 24 24');
+          authSvg.setAttribute('fill', 'none');
+          authSvg.setAttribute('stroke', 'currentColor');
+          authSvg.setAttribute('stroke-width', '2');
+          authSvg.setAttribute('stroke-linecap', 'round');
+          authSvg.setAttribute('stroke-linejoin', 'round');
+          authSvg.style.cssText = 'margin-right: 4px; animation: spin 1s linear infinite;';
+          
+          const authPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          authPath.setAttribute('d', 'M21 12a9 9 0 11-6.219-8.56');
+          authSvg.appendChild(authPath);
+          btn.appendChild(authSvg);
+          btn.appendChild(document.createTextNode(chrome.i18n.getMessage('authorizing')));
+          
+          chrome.runtime.sendMessage({ type: 'auth:start' }, (response) => {
+            btn.disabled = false;
+            btn.textContent = `🔑 ${chrome.i18n.getMessage('authorizeTwitchAccount')}`;
+            
+            if (chrome.runtime.lastError) {
+              debugLog('Error during authorization:', chrome.runtime.lastError.message);
+              showStatus(`❌ ${chrome.i18n.getMessage('authorizationFailed', [chrome.runtime.lastError.message])}`, 'error');
+              return;
+            }
+            if (response?.ok) {
+              showStatus(`✅ ${chrome.i18n.getMessage('authorizationSuccess')}`, 'success');
+              updateAuthStatus(true);
+              refresh();
+              promptEnableAutoFollow();
+            } else {
+              showStatus(`❌ ${chrome.i18n.getMessage('authorizationFailed', [response?.error || chrome.i18n.getMessage('unknown')])}`, 'error');
+            }
+          });
+        });
+
+        document.getElementById('headerAuthBtn').addEventListener('click', () => {
+          const btn = document.getElementById('headerAuthBtn');
+          btn.disabled = true;
+          while (btn.firstChild) {
+            btn.removeChild(btn.firstChild);
+          }
+          const authSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          authSvg.setAttribute('width', '12');
+          authSvg.setAttribute('height', '12');
+          authSvg.setAttribute('viewBox', '0 0 24 24');
+          authSvg.setAttribute('fill', 'none');
+          authSvg.setAttribute('stroke', 'currentColor');
+          authSvg.setAttribute('stroke-width', '2');
+          authSvg.setAttribute('stroke-linecap', 'round');
+          authSvg.setAttribute('stroke-linejoin', 'round');
+          authSvg.style.cssText = 'margin-right: 4px; animation: spin 1s linear infinite;';
+          
+          const authPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          authPath.setAttribute('d', 'M21 12a9 9 0 11-6.219-8.56');
+          authSvg.appendChild(authPath);
+          btn.appendChild(authSvg);
+          btn.appendChild(document.createTextNode(chrome.i18n.getMessage('authorizing')));
+          
+          chrome.runtime.sendMessage({ type: 'auth:start' }, (response) => {
+            btn.disabled = false;
+            btn.textContent = `🔑 ${chrome.i18n.getMessage('authorizeTwitchAccount')}`;
+            
+            if (chrome.runtime.lastError) {
+              debugLog('Error during authorization:', chrome.runtime.lastError.message);
+              showStatus(`❌ ${chrome.i18n.getMessage('authorizationFailed', [chrome.runtime.lastError.message])}`, 'error');
+              return;
+            }
+            if (response?.ok) {
+              showStatus(`✅ ${chrome.i18n.getMessage('authorizationSuccess')}`, 'success');
+              updateAuthStatus(true);
+              refresh();
+              loadUserProfile();
+              promptEnableAutoFollow();
+            } else {
+              showStatus(`❌ ${chrome.i18n.getMessage('authorizationFailed', [response?.error || chrome.i18n.getMessage('unknown')])}`, 'error');
+            }
+          });
+        });
+
+        document.getElementById('headerAuthBtn2').addEventListener('click', () => {
+          const btn = document.getElementById('headerAuthBtn2');
+          btn.disabled = true;
+          while (btn.firstChild) {
+            btn.removeChild(btn.firstChild);
+          }
+          const authSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          authSvg.setAttribute('width', '12');
+          authSvg.setAttribute('height', '12');
+          authSvg.setAttribute('viewBox', '0 0 24 24');
+          authSvg.setAttribute('fill', 'none');
+          authSvg.setAttribute('stroke', 'currentColor');
+          authSvg.setAttribute('stroke-width', '2');
+          authSvg.setAttribute('stroke-linecap', 'round');
+          authSvg.setAttribute('stroke-linejoin', 'round');
+          authSvg.style.cssText = 'margin-right: 4px; animation: spin 1s linear infinite;';
+          
+          const authPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          authPath.setAttribute('d', 'M21 12a9 9 0 11-6.219-8.56');
+          authSvg.appendChild(authPath);
+          btn.appendChild(authSvg);
+          btn.appendChild(document.createTextNode(chrome.i18n.getMessage('authorizing')));
+          
+          chrome.runtime.sendMessage({ type: 'auth:start' }, (response) => {
+            btn.disabled = false;
+            btn.textContent = `🔑 ${chrome.i18n.getMessage('authorizeTwitchAccount')}`;
+            
+            if (chrome.runtime.lastError) {
+              debugLog('Error during authorization:', chrome.runtime.lastError.message);
+              showStatus(`❌ ${chrome.i18n.getMessage('authorizationFailed', [chrome.runtime.lastError.message])}`, 'error');
+              return;
+            }
+            if (response?.ok) {
+              showStatus(`✅ ${chrome.i18n.getMessage('authorizationSuccess')}`, 'success');
+              updateAuthStatus(true);
+              refresh();
+              loadUserProfile();
+              promptEnableAutoFollow();
+            } else {
+              showStatus(`❌ ${chrome.i18n.getMessage('authorizationFailed', [response?.error || chrome.i18n.getMessage('unknown')])}`, 'error');
+            }
+          });
+        });
+
+        document.getElementById('testAutoFollow').addEventListener('click', () => {
+          const btn = document.getElementById('testAutoFollow');
+          btn.disabled = true;
+          while (btn.firstChild) {
+            btn.removeChild(btn.firstChild);
+          }
+          const fetchSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          fetchSvg.setAttribute('width', '12');
+          fetchSvg.setAttribute('height', '12');
+          fetchSvg.setAttribute('viewBox', '0 0 24 24');
+          fetchSvg.setAttribute('fill', 'none');
+          fetchSvg.setAttribute('stroke', 'currentColor');
+          fetchSvg.setAttribute('stroke-width', '2');
+          fetchSvg.setAttribute('stroke-linecap', 'round');
+          fetchSvg.setAttribute('stroke-linejoin', 'round');
+          fetchSvg.style.cssText = 'margin-right: 4px; animation: spin 1s linear infinite;';
+          
+          const fetchPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          fetchPath.setAttribute('d', 'M21 12a9 9 0 11-6.219-8.56');
+          fetchSvg.appendChild(fetchPath);
+          btn.appendChild(fetchSvg);
+          btn.appendChild(document.createTextNode(chrome.i18n.getMessage('fetching')));
+          
+          chrome.runtime.sendMessage({ type: 'test:autoFollow' }, (response) => {
+            btn.disabled = false;
+            btn.textContent = chrome.i18n.getMessage('manualTriggerAutoFetch');
+            
+            if (chrome.runtime.lastError) {
+              debugLog('Error triggering auto-follow:', chrome.runtime.lastError.message);
+              showStatus(`❌ ${chrome.i18n.getMessage('fetchFailed', [chrome.runtime.lastError.message])}`, 'error');
+              return;
+            }
+            if (response?.ok) {
+              let message = '';
+              if (response.newCount > 0 && response.removedCount > 0) {
+                message = `✅ ${chrome.i18n.getMessage('syncComplete', [response.newCount, response.removedCount])}`;
+              } else if (response.newCount > 0) {
+                message = `✅ ${chrome.i18n.getMessage('fetchSuccess', [response.newCount])}`;
+              } else if (response.removedCount > 0) {
+                message = `✅ ${chrome.i18n.getMessage('removedChannels', [response.removedCount])}`;
+              } else {
+                message = `✅ ${chrome.i18n.getMessage('fetchComplete', [response.count])}`;
+              }
+              showStatus(message, 'success');
+              loadChannels();
+              
+              const currentTab = document.querySelector('.tab-btn.active');
+              if (currentTab && currentTab.id === 'channelsTab') {
+                renderChannelsList();
+              }
+            } else {
+              showStatus(`❌ ${chrome.i18n.getMessage('fetchFailed', [response?.error || chrome.i18n.getMessage('unknown')])}`, 'error');
+            }
+          });
+        });
+
+
+
+
+
+function showChoiceDialog(title, message, confirmText, onConfirm, onCancel, cancelText = null) {
+  const overlay = document.createElement('div');
+  overlay.style.cssText = `
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.5);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 10000;
+  `;
+  const dialog = document.createElement('div');
+  dialog.style.cssText = `
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    padding: var(--spacing-lg);
+    max-width: 320px;
+    width: 90%;
+    box-shadow: var(--shadow-strong);
+  `;
+  const contentDiv = document.createElement('div');
+  contentDiv.style.cssText = 'margin-bottom: var(--spacing-md);';
+  
+  const titleDiv = document.createElement('div');
+  titleDiv.style.cssText = 'font-size: 16px; font-weight: 600; color: var(--text-primary); margin-bottom: var(--spacing-sm);';
+  titleDiv.textContent = title;
+  
+  const messageDiv = document.createElement('div');
+  messageDiv.style.cssText = 'font-size: 14px; color: var(--text-secondary); line-height: 1.5;';
+  if (message && typeof message === 'string' && message.indexOf('<br>') !== -1) {
+    const parts = message.split('<br>');
+    parts.forEach((part, index) => {
+      if (index > 0) {
+        messageDiv.appendChild(document.createElement('br'));
+      }
+      messageDiv.appendChild(document.createTextNode(part));
+    });
+  } else {
+    messageDiv.textContent = message;
+  }
+  
+  contentDiv.appendChild(titleDiv);
+  contentDiv.appendChild(messageDiv);
+  
+  const buttonDiv = document.createElement('div');
+  buttonDiv.style.cssText = 'display: flex; gap: var(--spacing-sm); justify-content: flex-end;';
+  
+  const cancelBtn = document.createElement('button');
+  cancelBtn.id = 'choiceCancel';
+  cancelBtn.style.cssText = 'padding: 8px 16px; background: var(--bg-tertiary); color: var(--text-secondary); border: 1px solid var(--border-light); border-radius: var(--radius-sm); cursor: pointer; font-size: 13px; font-weight: 500;';
+  cancelBtn.textContent = cancelText || chrome.i18n.getMessage('cancel') || 'Cancel';
+  
+  const okBtn = document.createElement('button');
+  okBtn.id = 'choiceOk';
+  okBtn.style.cssText = 'padding: 8px 16px; background: #7c3aed; color: white; border: 1px solid #7c3aed; border-radius: var(--radius-sm); cursor: pointer; font-size: 13px; font-weight: 600;';
+  okBtn.textContent = confirmText;
+  
+  buttonDiv.appendChild(cancelBtn);
+  buttonDiv.appendChild(okBtn);
+  
+  dialog.appendChild(contentDiv);
+  dialog.appendChild(buttonDiv);
+  overlay.appendChild(dialog);
+  document.body.appendChild(overlay);
+  const cancelBtnEl = dialog.querySelector('#choiceCancel');
+  const okBtnEl = dialog.querySelector('#choiceOk');
+  const cleanup = () => { document.body.removeChild(overlay); };
+  cancelBtnEl.addEventListener('click', () => { cleanup(); if (onCancel) onCancel(); });
+  okBtnEl.addEventListener('click', () => { cleanup(); if (onConfirm) onConfirm(); });
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) { cleanup(); } });
+}
+
+function enableAutoFollowSetting() {
+  const autoFollowEl = document.getElementById('autoFollow');
+  if (autoFollowEl) autoFollowEl.checked = true;
+  saveSettings();
+  try { chrome.storage.local.set({ autoFollowPromptCompleted: true }); } catch (_) {}
+}
+
+function promptEnableAutoFollow() {
+  const title = chrome.i18n.getMessage('autoFollowPromptTitle') || 'Enable Auto Tracking?';
+  const message = chrome.i18n.getMessage('autoFollowPromptMessage') || 'When enabled, it will automatically sync streamers you follow on your Twitch account';
+  const confirmText = chrome.i18n.getMessage('enableAction') || 'Enable';
+  showChoiceDialog(title, message, confirmText, enableAutoFollowSetting, () => {
+    try { chrome.storage.local.set({ autoFollowPromptCompleted: true }); } catch (_) {}
+  });
+}
+document.getElementById('channelInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    document.getElementById('addChannel').click();
+  }
+});
+
+document.getElementById('kickChannelInput')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    document.getElementById('addKickChannel')?.click();
+  }
+});
+
+function showConfirmDialog(message, onConfirm, onCancel, confirmText = null) {
+  const overlay = document.createElement('div');
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.style.cssText = `
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.5);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 10200;
+  `;
+  
+  const dialog = document.createElement('div');
+  dialog.style.cssText = `
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    padding: var(--spacing-lg);
+    max-width: 300px;
+    width: 90%;
+    box-shadow: var(--shadow-strong);
+  `;
+  
+  const contentDiv2 = document.createElement('div');
+  contentDiv2.style.cssText = 'margin-bottom: var(--spacing-md);';
+  
+  const titleDiv2 = document.createElement('div');
+  titleDiv2.style.cssText = 'font-size: 16px; font-weight: 600; color: var(--text-primary); margin-bottom: var(--spacing-sm);';
+  titleDiv2.textContent = confirmText || chrome.i18n.getMessage('confirmDelete') || 'Confirm';
+  
+  const messageDiv2 = document.createElement('div');
+  messageDiv2.style.cssText = 'font-size: 14px; color: var(--text-secondary); line-height: 1.5;';
+  if (message && typeof message === 'string' && message.indexOf('<br>') !== -1) {
+    const parts = message.split('<br>');
+    parts.forEach((part, index) => {
+      if (index > 0) {
+        messageDiv2.appendChild(document.createElement('br'));
+      }
+      messageDiv2.appendChild(document.createTextNode(part));
+    });
+  } else {
+    const parts = message.split('\n');
+    parts.forEach((part, index) => {
+      if (index > 0) {
+        messageDiv2.appendChild(document.createElement('br'));
+      }
+      messageDiv2.appendChild(document.createTextNode(part));
+    });
+  }
+  
+  contentDiv2.appendChild(titleDiv2);
+  contentDiv2.appendChild(messageDiv2);
+  
+  const buttonDiv2 = document.createElement('div');
+  buttonDiv2.style.cssText = 'display: flex; gap: var(--spacing-sm); justify-content: flex-end;';
+  
+  const cancelBtn2 = document.createElement('button');
+  cancelBtn2.id = 'confirmCancel';
+  cancelBtn2.style.cssText = 'padding: 8px 16px; background: var(--bg-tertiary); color: var(--text-secondary); border: 1px solid var(--border-light); border-radius: var(--radius-sm); cursor: pointer; font-size: 13px; font-weight: 500;';
+  cancelBtn2.textContent = chrome.i18n.getMessage('cancel') || 'Cancel';
+  
+  const okBtn2 = document.createElement('button');
+  okBtn2.id = 'confirmOk';
+  okBtn2.style.cssText = 'padding: 8px 16px; background: #ef4444; color: white; border: 1px solid #ef4444; border-radius: var(--radius-sm); cursor: pointer; font-size: 13px; font-weight: 500;';
+  okBtn2.textContent = confirmText || chrome.i18n.getMessage('deleteAllChannels');
+  
+  buttonDiv2.appendChild(cancelBtn2);
+  buttonDiv2.appendChild(okBtn2);
+  
+  dialog.appendChild(contentDiv2);
+  dialog.appendChild(buttonDiv2);
+  
+  overlay.appendChild(dialog);
+  document.body.appendChild(overlay);
+  
+  const cancelBtn2El = dialog.querySelector('#confirmCancel');
+  const okBtn2El = dialog.querySelector('#confirmOk');
+  
+  const cleanup = () => {
+    document.body.removeChild(overlay);
+  };
+  
+  cancelBtn2El.addEventListener('click', () => {
+    cleanup();
+    if (onCancel) onCancel();
+  });
+  
+  okBtn2El.addEventListener('click', () => {
+    cleanup();
+    if (onConfirm) onConfirm();
+  });
+  
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) {
+      cleanup();
+      if (onCancel) onCancel();
+    }
+  });
+}
+
+function deleteAllChannels() {
+  const confirmMessage = chrome.i18n.getMessage('deleteAllChannelsConfirm');
+  showConfirmDialog(confirmMessage, () => {
+    chrome.runtime.sendMessage({ type: 'streams:deleteAll' }, (response) => {
+      if (chrome.runtime.lastError) {
+        debugLog('Error deleting all channels:', chrome.runtime.lastError.message);
+        showStatus(`❌ ${chrome.runtime.lastError.message}`, 'error');
+        return;
+      }
+      if (response?.ok) {
+        showStatus(chrome.i18n.getMessage('allChannelsDeleted'), 'success');
+        renderChips([]);
+        refresh();
+      } else {
+        showStatus(`❌ ${response?.error || chrome.i18n.getMessage('deleteFailed') || 'Delete failed'}`, 'error');
+      }
+    });
+  });
+}
+
+function deleteAllKickChannels() {
+  const confirmMessage =
+    chrome.i18n.getMessage('deleteAllKickChannelsConfirm') ||
+    '確定要刪除所有 Kick 頻道嗎？<br>此操作無法復原。';
+
+  showConfirmDialog(confirmMessage, () => {
+    chrome.runtime.sendMessage({ type: 'kick:channels:deleteAll' }, (response) => {
+      if (chrome.runtime.lastError) {
+        debugLog('Error deleting all kick channels:', chrome.runtime.lastError.message);
+        showStatus(`❌ ${chrome.runtime.lastError.message}`, 'error');
+        return;
+      }
+      if (response?.ok) {
+        showStatus(chrome.i18n.getMessage('allKickChannelsDeleted') || '已刪除所有 Kick 頻道', 'success');
+        loadKickChannels();
+        refresh();
+      } else {
+        showStatus(`❌ ${response?.error || chrome.i18n.getMessage('deleteFailed') || 'Delete failed'}`, 'error');
+      }
+    });
+  });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+      initAudioBarControls();
+      const settingsElements = ['muteNotifications', 'hidePreviews', 'pollMinutes', 'autoFollow', 'translationEnabled', 'translationProvider', 'targetLanguage', 'customPrefix', 'useKDisplay', 'autoBonusEnabled', 'chattersCountEnabled'];
+  settingsElements.forEach(id => {
+    const element = document.getElementById(id);
+    if (element) {
+      addListenerOnce(element, 'change', saveSettings, `setting_${id}`);
+    }
+  });
+
+  const exportBtn = document.getElementById('exportSettings');
+  if (exportBtn) {
+    exportBtn.addEventListener('click', () => {
+    chrome.runtime.sendMessage({ type: 'settings:export' }, (response) => {
+      if (chrome.runtime.lastError) {
+        debugLog('Error exporting settings:', chrome.runtime.lastError.message);
+        showStatus(`❌ ${chrome.runtime.lastError.message}`, 'error');
+        return;
+      }
+      if (response?.ok) {
+        const dataStr = JSON.stringify(response.data, null, 2);
+        const dataBlob = new Blob([dataStr], { type: 'application/json' });
+        const url = URL.createObjectURL(dataBlob);
+        
+        const timestamp = new Date().toISOString().slice(0, 19).replace(/:/g, '-');
+        const filename = `twitch-live-extension-settings-${timestamp}.json`;
+        
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        
+        showStatus(`✅ ${chrome.i18n.getMessage('exportSuccess')}`, 'success');
+      } else {
+        showStatus(`❌ ${response?.error || 'Export failed'}`, 'error');
+      }
+    });
+    });
+  }
+
+  const importBtn = document.getElementById('importSettings');
+  if (importBtn) {
+    importBtn.addEventListener('click', () => {
+      document.getElementById('importFileInput').click();
+    });
+  }
+
+  const importFileInput = document.getElementById('importFileInput');
+  if (importFileInput) {
+    importFileInput.addEventListener('change', (event) => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (file && file.size > 5 * 1024 * 1024) {
+      showStatus(`❌ ${chrome.i18n.getMessage('importFailed', ['File too large'])}`, 'error');
+      return;
+    }
+    if (!file) {
+      showStatus(`❌ ${chrome.i18n.getMessage('noFileSelected')}`, 'error');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const importData = JSON.parse(e.target.result);
+        
+        if (!importData.version || !importData.settings) {
+          throw new Error('Invalid settings file format');
+        }
+
+        const confirmMessage = chrome.i18n.getMessage('importConfirm', [importData.timestamp || 'Unknown']);
+        showConfirmDialog(confirmMessage, () => {
+          chrome.runtime.sendMessage({ type: 'settings:import', data: importData }, (response) => {
+            if (chrome.runtime.lastError) {
+              debugLog('Error importing settings:', chrome.runtime.lastError.message);
+              showStatus(`❌ ${chrome.runtime.lastError.message}`, 'error');
+              return;
+            }
+            if (response?.ok) {
+              showStatus(`✅ ${chrome.i18n.getMessage('importSuccess')}`, 'success');
+              loadSettings();
+              setTimeout(() => {
+                refresh();
+              }, 100);
+            } else {
+              showStatus(`❌ ${chrome.i18n.getMessage('importFailed', [response?.error || 'Unknown error'])}`, 'error');
+            }
+          });
+        }, null, chrome.i18n.getMessage('confirmImport'));
+      } catch (error) {
+        console.error('Error parsing import file:', error);
+        showStatus(`❌ ${chrome.i18n.getMessage('importFailed', [error.message])}`, 'error');
+      }
+    };
+    reader.onerror = () => showStatus(`❌ ${chrome.i18n.getMessage('importFailed', ['Read error'])}`, 'error');
+    reader.readAsText(file);
+    });
+    
+    importFileInput.value = '';
+  }
+  
+  const deleteAllBtn = document.getElementById('deleteAllChannels');
+  if (deleteAllBtn) {
+    deleteAllBtn.addEventListener('click', deleteAllChannels);
+  }
+
+  const deleteAllKickBtn = document.getElementById('deleteAllKickChannels');
+  if (deleteAllKickBtn) {
+    deleteAllKickBtn.addEventListener('click', deleteAllKickChannels);
+  }
+
+  const kickChannelSection = document.getElementById('kickChannelSection');
+  const kickSectionToggle = document.getElementById('kickSectionToggle');
+  if (kickChannelSection && kickSectionToggle) {
+    const KICK_SECTION_COLLAPSED_KEY = 'tsn_kick_section_collapsed';
+
+    const applyKickSectionCollapsed = (collapsed) => {
+      kickChannelSection.classList.toggle('is-collapsed', collapsed);
+      kickSectionToggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    };
+
+    chrome.storage.local.get([KICK_SECTION_COLLAPSED_KEY], (result) => {
+      if (chrome.runtime.lastError) return;
+      const stored = result?.[KICK_SECTION_COLLAPSED_KEY];
+      applyKickSectionCollapsed(stored !== false);
+    });
+
+    const toggleKickSection = () => {
+      const collapsed = !kickChannelSection.classList.contains('is-collapsed');
+      applyKickSectionCollapsed(collapsed);
+      try {
+        chrome.storage.local.set({ [KICK_SECTION_COLLAPSED_KEY]: collapsed });
+      } catch (_) {}
+    };
+
+    kickSectionToggle.addEventListener('click', toggleKickSection);
+    kickSectionToggle.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleKickSection();
+      }
+    });
+  }
+
+  const kickNotificationContainer = document.getElementById('kickNotificationChannels');
+  if (kickNotificationContainer) {
+    kickNotificationContainer.addEventListener('change', (e) => {
+      if (e.target?.type !== 'checkbox') return;
+      const slug = e.target.getAttribute('data-kick-slug');
+      if (!slug) return;
+
+      const kickKey = `kick:${String(slug).toLowerCase()}`;
+      const enabled = !!e.target.checked;
+
+      chrome.runtime.sendMessage({ type: 'notification:get' }, (notificationResponse) => {
+        if (chrome.runtime.lastError) {
+          debugLog('Error loading notification settings:', chrome.runtime.lastError.message);
+          return;
+        }
+
+        const notificationSettings = notificationResponse?.settings || {};
+        notificationSettings[kickKey] = enabled;
+
+        chrome.runtime.sendMessage({ type: 'notification:save', settings: notificationSettings }, (saveResponse) => {
+          if (chrome.runtime.lastError) {
+            debugLog('Error saving notification settings:', chrome.runtime.lastError.message);
+            return;
+          }
+
+          if (saveResponse?.ok && enabled) {
+            chrome.runtime.sendMessage({ type: 'notification:checkChannel', channelId: kickKey });
+          }
+        });
+      });
+    });
+  }
+  
+  const selectAllBtn = document.getElementById('selectAllNotifications');
+  const deselectAllBtn = document.getElementById('deselectAllNotifications');
+  
+  if (selectAllBtn) {
+    selectAllBtn.addEventListener('click', () => {
+      const checkboxes = document.querySelectorAll('#notificationChannels input[type="checkbox"]');
+      checkboxes.forEach(checkbox => {
+        checkbox.checked = true;
+        checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    });
+  }
+  
+  if (deselectAllBtn) {
+    deselectAllBtn.addEventListener('click', () => {
+      const checkboxes = document.querySelectorAll('#notificationChannels input[type="checkbox"]');
+      checkboxes.forEach(checkbox => {
+        checkbox.checked = false;
+        checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    });
+  }
+});
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg?.type === 'streams:update') {
+    chrome.runtime.sendMessage({ type: 'settings:get' }, async (res) => {
+      if (chrome.runtime.lastError) {
+        debugLog('Error loading settings in message listener:', chrome.runtime.lastError.message);
+        await renderStreamList(msg.payload || [], {});
+        return;
+      }
+      await renderStreamList(msg.payload || [], res?.settings || {});
+      updateAudioBar(currentAudioState);
+    });
+  }
+  if (msg?.type === 'audio:status') {
+    const wasPlaying = !!currentAudioState?.playing;
+    const prevLogin = String(currentAudioState?.username || '').toLowerCase();
+    updateAudioBar(msg.state || null);
+    if (msg.state?.playing) {
+      const nextLogin = String(msg.state.username || '').toLowerCase();
+      if (!wasPlaying || prevLogin !== nextLogin) {
+        const name = msg.state.displayName || msg.state.username || '';
+        showStatus(chrome.i18n.getMessage('backgroundAudioStarted', [name]), 'success');
+      }
+    }
+  }
+  if (msg?.type === 'audio:loading') {
+    if (msg.loading?.username) {
+      setStreamAudioLoading(msg.loading.username, true);
+    } else {
+      setStreamAudioLoading(null, false);
+    }
+  }
+  if (msg?.type === 'audio:failed') {
+    setStreamAudioLoading(null, false);
+    updateAudioBar(null);
+    if (msg.error === 'not_authorized') {
+      showStatus(chrome.i18n.getMessage('backgroundAudioNeedAuth'), 'error');
+    } else {
+      showStatus(`❌ ${msg.error || chrome.i18n.getMessage('backgroundAudioFailed')}`, 'error');
+    }
+  }
+});
+
+function updateStreamTimes() {
+  const timeElements = document.querySelectorAll('.live-time-badge');
+  timeElements.forEach(element => {
+    const streamItem = element.closest('.stream-item');
+    if (streamItem) {
+      const startTime = streamItem.dataset.startTime;
+      if (startTime) {
+        const newTime = formatStreamTime(startTime);
+        if (element.textContent !== newTime) {
+          element.textContent = newTime;
+        }
+      }
+    }
+  });
+  
+}
+
+let timeUpdateInterval;
+let countdownInterval;
+  let autoRefreshInterval;
+
+let pollInterval = 60;
+
+function startTimeUpdates() {
+  if (timeUpdateInterval) {
+    clearInterval(timeUpdateInterval);
+  }
+  timeUpdateInterval = setInterval(updateStreamTimes, 1000);
+}
+
+function stopTimeUpdates() {
+  if (timeUpdateInterval) {
+    clearInterval(timeUpdateInterval);
+    timeUpdateInterval = null;
+  }
+}
+
+function startCountdown() {
+  if (countdownInterval) {
+    clearInterval(countdownInterval);
+  }
+  countdownInterval = setInterval(updateCountdown, 1000);
+}
+
+function stopCountdown() {
+  if (countdownInterval) {
+    clearInterval(countdownInterval);
+    countdownInterval = null;
+  }
+}
+
+function startAutoRefresh() {
+  if (autoRefreshInterval) {
+    clearInterval(autoRefreshInterval);
+  }
+  autoRefreshInterval = setInterval(() => {
+    chrome.runtime.sendMessage({ type: 'streams:list' }, (response) => {
+      if (chrome.runtime.lastError) {
+        debugLog('Error refreshing streams:', chrome.runtime.lastError.message);
+        return;
+      }
+      if (response?.payload) {
+        chrome.runtime.sendMessage({ type: 'settings:get' }, async (settingsRes) => {
+          if (chrome.runtime.lastError) {
+            await renderStreamList(response.payload, {});
+            return;
+          }
+          await renderStreamList(response.payload, settingsRes?.settings || {});
+        });
+      }
+    });
+  }, 10000);
+}
+
+function stopAutoRefresh() {
+  if (autoRefreshInterval) {
+    clearInterval(autoRefreshInterval);
+    autoRefreshInterval = null;
+  }
+}
+
+function updateCountdown() {
+  chrome.runtime.sendMessage({ type: 'countdown:get' }, (response) => {
+    if (chrome.runtime.lastError) {
+      debugLog('Error getting countdown:', chrome.runtime.lastError.message);
+      return;
+    }
+    
+    if (response?.ok) {
+      const remaining = response.remaining || 0;
+      
+      const countdownElements = [
+        document.getElementById('countdown'),
+        document.getElementById('channelsCountdown'),
+        document.getElementById('settingsCountdown')
+      ];
+      
+      countdownElements.forEach(element => {
+        if (element) {
+          element.textContent = remaining;
+        }
+      });
+      
+      const updateInfoElements = [
+        document.getElementById('updateInfo'),
+        document.getElementById('channelsUpdateInfo'),
+        document.getElementById('settingsUpdateInfo')
+      ];
+      
+      updateInfoElements.forEach(element => {
+        if (element) {
+          element.style.display = 'flex';
+        }
+      });
+
+      
+      try {
+        const settingsLastUpdate = document.getElementById('settingsLastUpdate');
+        if (settingsLastUpdate && !settingsLastUpdate.textContent) {
+          const now = new Date().toLocaleTimeString(navigator.language, {
+            hour12: true,
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit'
+          });
+          settingsLastUpdate.textContent = now;
+        }
+      } catch (_) {}
+    }
+  });
+}
+
+function i18n() {
+  const browserLang = navigator.language || navigator.languages[0];
+  document.documentElement.lang = browserLang;
+  
+  debugLog('i18n function called, browser language:', browserLang);
+  
+  const elements = document.querySelectorAll('[data-i18n]');
+  debugLog('Found elements with data-i18n:', elements.length);
+  
+  elements.forEach(element => {
+    const key = element.getAttribute('data-i18n');
+    const message = chrome.i18n.getMessage(key);
+    debugLog('Key:', key, 'Message:', message, 'Contains <br>:', message && typeof message === 'string' && message.indexOf('<br>') !== -1);
+    
+    if (message) {
+      if (message && typeof message === 'string' && message.indexOf('<br>') !== -1) {
+        const parts = message.split('<br>');
+        while (element.firstChild) {
+          element.removeChild(element.firstChild);
+        }
+        parts.forEach((part, index) => {
+          if (index > 0) {
+            element.appendChild(document.createElement('br'));
+          }
+          element.appendChild(document.createTextNode(part));
+        });
+      } else {
+        element.textContent = message;
+      }
+    } else {
+      console.warn('No message found for key:', key);
+    }
+  });
+  
+  const placeholderElements = document.querySelectorAll('[data-i18n-placeholder]');
+  placeholderElements.forEach(element => {
+    const key = element.getAttribute('data-i18n-placeholder');
+    const message = chrome.i18n.getMessage(key);
+    if (message) {
+      element.placeholder = message;
+    }
+  });
+}
+
+function loadUserProfile() {
+  chrome.runtime.sendMessage({ type: 'auth:check' }, (authResponse) => {
+    if (chrome.runtime.lastError) {
+      debugLog('Error checking auth status:', chrome.runtime.lastError.message);
+      return;
+    }
+    
+    const isAuthorized = authResponse?.authorized || false;
+    
+    if (isAuthorized) {
+      chrome.runtime.sendMessage({ type: 'auth:getUserInfo' }, (response) => {
+        if (chrome.runtime.lastError) {
+          debugLog('Error loading user profile:', chrome.runtime.lastError.message);
+          return;
+        }
+        
+        if (response?.userInfo) {
+          const { id, login, display_name, description, profile_image_url, email, created_at } = response.userInfo;
+          
+          const userAvatar = document.getElementById('userAvatar');
+          const userName = document.getElementById('userName');
+          const headerAuthBtn = document.getElementById('headerAuthBtn');
+          
+          if (userAvatar && userName) {
+            userAvatar.src = profile_image_url;
+            userAvatar.style.display = 'block';
+            userName.textContent = display_name;
+            userName.style.display = 'block';
+            if (headerAuthBtn) {
+              headerAuthBtn.style.display = 'none';
+            }
+          }
+          
+          const userAvatar2 = document.getElementById('userAvatar2');
+          const userName2 = document.getElementById('userName2');
+          const headerAuthBtn2 = document.getElementById('headerAuthBtn2');
+          
+          if (userAvatar2 && userName2) {
+            userAvatar2.src = profile_image_url;
+            userAvatar2.style.display = 'block';
+            userName2.textContent = display_name;
+            userName2.style.display = 'block';
+            if (headerAuthBtn2) {
+              headerAuthBtn2.style.display = 'none';
+            }
+          }
+
+          const uiWrap = document.getElementById('channelsUserInfo');
+          const uiAvatar = document.getElementById('channelsUserAvatar');
+          const uiName = document.getElementById('channelsUserName');
+          const uiEmail = document.getElementById('channelsUserEmail');
+          const uiDesc = document.getElementById('channelsUserDesc');
+          if (uiWrap && uiAvatar && uiName && uiEmail && uiDesc) {
+            uiWrap.style.display = 'block';
+            uiAvatar.src = profile_image_url;
+            uiName.textContent = `${display_name} (@${login})`;
+            uiEmail.textContent = email ? `· ${email}` : '';
+            uiDesc.textContent = description || '';
+          }
+
+          const suWrap = document.getElementById('settingsUserInfo');
+          const suAvatar = document.getElementById('settingsUserAvatar');
+          const suName = document.getElementById('settingsUserName');
+          const suLogin = document.getElementById('settingsUserLogin');
+          const suEmail = document.getElementById('settingsUserEmail');
+          const suCreated = document.getElementById('settingsUserCreatedAt');
+          const suDesc = document.getElementById('settingsUserDesc');
+          if (suWrap && suAvatar && suName && suLogin && suCreated && suDesc) {
+            suWrap.style.display = 'block';
+            suAvatar.src = profile_image_url;
+            suName.textContent = display_name || '';
+            suLogin.textContent = login ? `(@${login})` : '';
+            suCreated.textContent = created_at ? chrome.i18n.getMessage('accountCreatedAt', [new Date(created_at).toLocaleString(navigator.language)]) : '';
+            suDesc.textContent = description || '';
+          }
+
+          setTimeout(() => {
+            const btn = document.getElementById('logoutBtn');
+            if (btn) {
+              btn.onclick = null;
+              btn.addEventListener('click', () => {
+                showConfirmDialog('確定要登出 Twitch 嗎？\n這會清除授權並需要重新登入。', () => {
+                  showConfirmDialog('再次確認：立即登出？', () => {
+                    chrome.runtime.sendMessage({ type: 'auth:revoke' }, (res) => {
+                      if (chrome.runtime.lastError) {
+                        showStatus(`❌ ${chrome.runtime.lastError.message}`, 'error');
+                        return;
+                      }
+                      if (res?.ok) {
+                        showStatus('✅ 已登出', 'success');
+                        updateAuthStatus(false);
+                        loadUserProfile();
+                      }
+                    });
+                  }, null, '確定登出');
+                }, null, '下一步');
+              }, { once: true });
+            }
+          }, 0);
+        }
+      });
+    } else {
+      const userAvatar = document.getElementById('userAvatar');
+      const userName = document.getElementById('userName');
+      const headerAuthBtn = document.getElementById('headerAuthBtn');
+      
+      if (userAvatar && userName) {
+        userAvatar.style.display = 'none';
+        userName.style.display = 'none';
+        if (headerAuthBtn) {
+          headerAuthBtn.style.display = 'block';
+        }
+      }
+      
+      const userAvatar2 = document.getElementById('userAvatar2');
+      const userName2 = document.getElementById('userName2');
+      const headerAuthBtn2 = document.getElementById('headerAuthBtn2');
+      
+      if (userAvatar2 && userName2) {
+        userAvatar2.style.display = 'none';
+        userName2.style.display = 'none';
+        if (headerAuthBtn2) {
+          headerAuthBtn2.style.display = 'block';
+        }
+      }
+
+      const uiWrap = document.getElementById('channelsUserInfo');
+      if (uiWrap) uiWrap.style.display = 'none';
+    }
+  });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  i18n();
+  if (typeof window.refreshDriveBackupI18n === 'function') {
+    window.refreshDriveBackupI18n();
+  }
+  loadSettings();
+  setTimeout(() => {
+    refresh();
+  }, 100);
+  checkAuthStatus();
+  loadUserProfile();
+  startTimeUpdates();
+  startCountdown();
+    startAutoRefresh();
+  
+  chrome.runtime.sendMessage({ type: 'settings:get' }, (res) => {
+    const s = res?.settings || {};
+    chrome.storage.local.get(['tsn_access_token','autoFollowPromptCompleted'], (obj) => {
+      const hasToken = !!obj.tsn_access_token || !!s.accessToken;
+      const autoFollowEnabled = !!s.autoFollow;
+      const alreadyCompleted = obj.autoFollowPromptCompleted === true;
+      if (hasToken && !autoFollowEnabled && !alreadyCompleted) {
+        promptEnableAutoFollow();
+      }
+    });
+  });
+
+  const refreshBtn = document.getElementById('refreshChannels');
+  if (refreshBtn) {
+    refreshBtn.addEventListener('click', () => {
+      refreshBtn.disabled = true;
+      while (refreshBtn.firstChild) {
+        refreshBtn.removeChild(refreshBtn.firstChild);
+      }
+      const refreshSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      refreshSvg.setAttribute('width', '14');
+      refreshSvg.setAttribute('height', '14');
+      refreshSvg.setAttribute('viewBox', '0 0 24 24');
+      refreshSvg.setAttribute('fill', 'none');
+      refreshSvg.setAttribute('stroke', 'currentColor');
+      refreshSvg.setAttribute('stroke-width', '2');
+      refreshSvg.setAttribute('stroke-linecap', 'round');
+      refreshSvg.setAttribute('stroke-linejoin', 'round');
+      refreshSvg.style.cssText = 'animation: spin 1s linear infinite;';
+      
+      const polyline1 = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+      polyline1.setAttribute('points', '23 4 23 10 17 10');
+      const polyline2 = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+      polyline2.setAttribute('points', '1 20 1 14 7 14');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', 'm3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15');
+      
+      refreshSvg.appendChild(polyline1);
+      refreshSvg.appendChild(polyline2);
+      refreshSvg.appendChild(path);
+      refreshBtn.appendChild(refreshSvg);
+      
+      const span = document.createElement('span');
+      span.textContent = 'Refreshing...';
+      refreshBtn.appendChild(span);
+      
+      refresh();
+      
+      setTimeout(() => {
+        refreshBtn.disabled = false;
+        while (refreshBtn.firstChild) {
+          refreshBtn.removeChild(refreshBtn.firstChild);
+        }
+        const refreshSvg2 = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        refreshSvg2.setAttribute('width', '14');
+        refreshSvg2.setAttribute('height', '14');
+        refreshSvg2.setAttribute('viewBox', '0 0 24 24');
+        refreshSvg2.setAttribute('fill', 'none');
+        refreshSvg2.setAttribute('stroke', 'currentColor');
+        refreshSvg2.setAttribute('stroke-width', '2');
+        refreshSvg2.setAttribute('stroke-linecap', 'round');
+        refreshSvg2.setAttribute('stroke-linejoin', 'round');
+        
+        const polyline1_2 = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+        polyline1_2.setAttribute('points', '23 4 23 10 17 10');
+        const polyline2_2 = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+        polyline2_2.setAttribute('points', '1 20 1 14 7 14');
+        const path2 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path2.setAttribute('d', 'm3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15');
+        
+        refreshSvg2.appendChild(polyline1_2);
+        refreshSvg2.appendChild(polyline2_2);
+        refreshSvg2.appendChild(path2);
+        refreshBtn.appendChild(refreshSvg2);
+        
+        const span2 = document.createElement('span');
+        span2.setAttribute('data-i18n', 'refresh');
+        span2.textContent = 'Refresh';
+        refreshBtn.appendChild(span2);
+      }, 2000);
+    });
+  }
+  
+  const settingsElements = ['muteNotifications', 'hidePreviews', 'pollMinutes', 'autoFollow', 'translationEnabled', 'translationProvider', 'targetLanguage', 'customPrefix', 'useKDisplay', 'autoBonusEnabled', 'chattersCountEnabled'];
+  settingsElements.forEach(id => {
+    const element = document.getElementById(id);
+    if (element) {
+      addListenerOnce(element, 'change', saveSettings, `setting_${id}`);
+    }
+  });
+
+
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    stopTimeUpdates();
+    stopCountdown();
+    stopAutoRefresh();
+  } else {
+    startTimeUpdates();
+    startCountdown();
+    startAutoRefresh();
+  }
+});
+
+function showVodModal(channelId, channelName) {
+  const existingModal = document.querySelector('.vod-modal');
+  if (existingModal) {
+    existingModal.remove();
+  }
+  
+  const modal = document.createElement('div');
+  modal.className = 'vod-modal';
+  const modalContent = document.createElement('div');
+  modalContent.className = 'vod-modal-content';
+  
+  const modalHeader = document.createElement('div');
+  modalHeader.className = 'vod-modal-header';
+  
+  const modalTitle = document.createElement('div');
+  modalTitle.className = 'vod-modal-title';
+  
+  const titleSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  titleSvg.setAttribute('width', '16');
+  titleSvg.setAttribute('height', '16');
+  titleSvg.setAttribute('viewBox', '0 0 24 24');
+  titleSvg.setAttribute('fill', 'none');
+  titleSvg.setAttribute('stroke', 'currentColor');
+  titleSvg.setAttribute('stroke-width', '2');
+  titleSvg.setAttribute('stroke-linecap', 'round');
+  titleSvg.setAttribute('stroke-linejoin', 'round');
+  
+  const titlePolygon = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+  titlePolygon.setAttribute('points', '23 7 16 12 23 17 23 7');
+  const titleRect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+  titleRect.setAttribute('x', '1');
+  titleRect.setAttribute('y', '5');
+  titleRect.setAttribute('width', '15');
+  titleRect.setAttribute('height', '14');
+  titleRect.setAttribute('rx', '2');
+  titleRect.setAttribute('ry', '2');
+  
+  titleSvg.appendChild(titlePolygon);
+  titleSvg.appendChild(titleRect);
+  modalTitle.appendChild(titleSvg);
+  modalTitle.appendChild(document.createTextNode(` ${channelName} - ${chrome.i18n.getMessage('vodsShort') || 'VODs'}`));
+  
+  const closeBtnEl = document.createElement('button');
+  closeBtnEl.className = 'vod-modal-close';
+  closeBtnEl.textContent = '×';
+  
+  modalHeader.appendChild(modalTitle);
+  modalHeader.appendChild(closeBtnEl);
+  
+  const modalBodyEl = document.createElement('div');
+  modalBodyEl.className = 'vod-modal-body';
+  
+  const loadingDiv = document.createElement('div');
+  loadingDiv.className = 'vod-loading';
+  
+  const spinner = document.createElement('div');
+  spinner.className = 'spinner';
+  
+  const loadingText = document.createElement('div');
+  loadingText.textContent = chrome.i18n.getMessage('loadingVods') || 'Loading VODs...';
+  
+  loadingDiv.appendChild(spinner);
+  loadingDiv.appendChild(loadingText);
+  modalBodyEl.appendChild(loadingDiv);
+  
+  modalContent.appendChild(modalHeader);
+  modalContent.appendChild(modalBodyEl);
+  modal.appendChild(modalContent);
+  
+  document.body.appendChild(modal);
+  
+  setTimeout(() => {
+    modal.classList.add('open');
+  }, 10);
+  
+  closeBtnEl.addEventListener('click', () => {
+    modal.classList.remove('open');
+    setTimeout(() => {
+      modal.remove();
+    }, 400);
+  });
+  
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) {
+      modal.classList.remove('open');
+      setTimeout(() => {
+        modal.remove();
+      }, 400);
+    }
+  });
+  const modalBodyEl3 = modal.querySelector('.vod-modal-body');
+  if (modalBodyEl3 && !modalBodyEl3.dataset.tooltipBound) {
+    modalBodyEl3.dataset.tooltipBound = '1';
+    let unifiedTooltipEl = null;
+    const ensureUnifiedTooltip = () => {
+      if (unifiedTooltipEl) return unifiedTooltipEl;
+      const el = document.createElement('div');
+      el.style.cssText = [
+        'position: absolute',
+        'z-index: 10001',
+        'max-width: 320px',
+        'max-height: 260px',
+        'overflow: auto',
+        'padding: 8px 10px',
+        'border-radius: 8px',
+        'border: 1px solid var(--border-light)',
+        'background: var(--bg-secondary)',
+        'color: var(--text-primary)',
+        'box-shadow: var(--shadow-medium)',
+        'line-height: 1.5',
+        'white-space: pre-wrap',
+        'pointer-events: none',
+        'display: none'
+      ].join(';');
+      const host = modal.querySelector('.vod-modal-content') || modal;
+      host.appendChild(el);
+      unifiedTooltipEl = el;
+      return el;
+    };
+    const positionUnifiedTooltip = (ev) => {
+      if (!unifiedTooltipEl || unifiedTooltipEl.style.display === 'none') return;
+      const host = modal.querySelector('.vod-modal-content') || modal;
+      const hostRect = host.getBoundingClientRect();
+      const padding = 12;
+      let x = (ev.clientX - hostRect.left) + padding;
+      let y = (ev.clientY - hostRect.top) + padding;
+      const rect = unifiedTooltipEl.getBoundingClientRect();
+      const maxX = hostRect.width - rect.width - 4;
+      const maxY = hostRect.height - rect.height - 4;
+      if (x > maxX) x = Math.max(4, maxX);
+      if (y > maxY) y = Math.max(4, maxY);
+      unifiedTooltipEl.style.left = `${x}px`;
+      unifiedTooltipEl.style.top = `${y}px`;
+    };
+    modalBodyEl3.addEventListener('mouseover', (e) => {
+      const target = e.target.closest('.stream-title');
+      if (!target) return;
+      const isOverflow = (el) => el && (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth);
+      if (!isOverflow(target)) return;
+      const content = target.getAttribute('data-full') || target.textContent || '';
+      if (!content) return;
+      const tip = ensureUnifiedTooltip();
+      tip.textContent = content;
+      tip.style.display = 'block';
+      positionUnifiedTooltip(e);
+    });
+    modalBodyEl3.addEventListener('mousemove', (e) => {
+      if (unifiedTooltipEl && unifiedTooltipEl.style.display === 'block') positionUnifiedTooltip(e);
+    });
+    modalBodyEl3.addEventListener('mouseout', (e) => {
+      if (e.target.closest('.stream-title') && !e.relatedTarget?.closest?.('.stream-title')) {
+        if (unifiedTooltipEl) unifiedTooltipEl.style.display = 'none';
+      }
+    });
+  }
+  loadChannelVods(channelId, modal);
+}
+
+function loadChannelVods(channelId, modal) {
+  debugLog('Loading VODs for channel:', channelId);
+  chrome.runtime.sendMessage({ 
+    type: 'vods:get', 
+    username: channelId, 
+    limit: 20 
+  }, (response) => {
+    debugLog('VOD response received:', response);
+    const modalBodyEl = modal.querySelector('.vod-modal-body');
+    
+    if (chrome.runtime.lastError) {
+      console.error('Chrome runtime error:', chrome.runtime.lastError);
+      while (modalBodyEl.firstChild) {
+        modalBodyEl.removeChild(modalBodyEl.firstChild);
+      }
+      const errorDiv = document.createElement('div');
+      errorDiv.className = 'vod-error';
+      const errorSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      errorSvg.setAttribute('width', '24');
+      errorSvg.setAttribute('height', '24');
+      errorSvg.setAttribute('viewBox', '0 0 24 24');
+      errorSvg.setAttribute('fill', 'none');
+      errorSvg.setAttribute('stroke', 'currentColor');
+      errorSvg.setAttribute('stroke-width', '2');
+      errorSvg.setAttribute('stroke-linecap', 'round');
+      errorSvg.setAttribute('stroke-linejoin', 'round');
+      const errorCircle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      errorCircle.setAttribute('cx', '12');
+      errorCircle.setAttribute('cy', '12');
+      errorCircle.setAttribute('r', '10');
+      const errorLine1 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      errorLine1.setAttribute('x1', '15');
+      errorLine1.setAttribute('y1', '9');
+      errorLine1.setAttribute('x2', '9');
+      errorLine1.setAttribute('y2', '15');
+      const errorLine2 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      errorLine2.setAttribute('x1', '9');
+      errorLine2.setAttribute('y1', '9');
+      errorLine2.setAttribute('x2', '15');
+      errorLine2.setAttribute('y2', '15');
+      errorSvg.appendChild(errorCircle);
+      errorSvg.appendChild(errorLine1);
+      errorSvg.appendChild(errorLine2);
+      const errorText = document.createElement('div');
+      errorText.style.cssText = 'margin-top: 8px;';
+      errorText.textContent = chrome.i18n.getMessage('errorLoadingVods', [chrome.runtime.lastError.message]) || ('Error loading VODs: ' + chrome.runtime.lastError.message);
+      errorDiv.appendChild(errorSvg);
+      errorDiv.appendChild(errorText);
+      modalBodyEl.appendChild(errorDiv);
+      return;
+    }
+    if (response?.ok) {
+      const items = response.items || response.vods;
+      debugLog('VODs loaded successfully:', items.length);
+      renderVodList(items, modalBodyEl, channelId, response.cursor || null);
+    } else {
+      console.error('VOD loading failed:', response);
+      while (modalBodyEl.firstChild) {
+        modalBodyEl.removeChild(modalBodyEl.firstChild);
+      }
+      const errorDiv2 = document.createElement('div');
+      errorDiv2.className = 'vod-error';
+      const errorSvg2 = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      errorSvg2.setAttribute('width', '24');
+      errorSvg2.setAttribute('height', '24');
+      errorSvg2.setAttribute('viewBox', '0 0 24 24');
+      errorSvg2.setAttribute('fill', 'none');
+      errorSvg2.setAttribute('stroke', 'currentColor');
+      errorSvg2.setAttribute('stroke-width', '2');
+      errorSvg2.setAttribute('stroke-linecap', 'round');
+      errorSvg2.setAttribute('stroke-linejoin', 'round');
+      const errorCircle2 = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      errorCircle2.setAttribute('cx', '12');
+      errorCircle2.setAttribute('cy', '12');
+      errorCircle2.setAttribute('r', '10');
+      const errorLine1_2 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      errorLine1_2.setAttribute('x1', '15');
+      errorLine1_2.setAttribute('y1', '9');
+      errorLine1_2.setAttribute('x2', '9');
+      errorLine1_2.setAttribute('y2', '15');
+      const errorLine2_2 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      errorLine2_2.setAttribute('x1', '9');
+      errorLine2_2.setAttribute('y1', '9');
+      errorLine2_2.setAttribute('x2', '15');
+      errorLine2_2.setAttribute('y2', '15');
+      errorSvg2.appendChild(errorCircle2);
+      errorSvg2.appendChild(errorLine1_2);
+      errorSvg2.appendChild(errorLine2_2);
+      const errorText2 = document.createElement('div');
+      errorText2.style.cssText = 'margin-top: 8px;';
+      errorText2.textContent = chrome.i18n.getMessage('errorLoadingVods', [response?.error || 'Unknown error']) || ('Error loading VODs: ' + (response?.error || 'Unknown error'));
+      errorDiv2.appendChild(errorSvg2);
+      errorDiv2.appendChild(errorText2);
+      modalBodyEl.appendChild(errorDiv2);
+    }
+  });
+}
+
+function renderVodList(vods, container, channelId = null, cursor = null) {
+  if (!vods || vods.length === 0) {
+    while (container.firstChild) {
+      container.removeChild(container.firstChild);
+    }
+    const emptyDiv = document.createElement('div');
+    emptyDiv.className = 'vod-error';
+
+    const emptySvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    emptySvg.setAttribute('width', '24');
+    emptySvg.setAttribute('height', '24');
+    emptySvg.setAttribute('viewBox', '0 0 24 24');
+    emptySvg.setAttribute('fill', 'none');
+    emptySvg.setAttribute('stroke', 'currentColor');
+    emptySvg.setAttribute('stroke-width', '2');
+    emptySvg.setAttribute('stroke-linecap', 'round');
+    emptySvg.setAttribute('stroke-linejoin', 'round');
+
+    const emptyRect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    emptyRect.setAttribute('x', '2');
+    emptyRect.setAttribute('y', '7');
+    emptyRect.setAttribute('width', '20');
+    emptyRect.setAttribute('height', '15');
+    emptyRect.setAttribute('rx', '2');
+    emptyRect.setAttribute('ry', '2');
+    const emptyPolyline = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    emptyPolyline.setAttribute('points', '17 2 12 7 7 2');
+
+    emptySvg.appendChild(emptyRect);
+    emptySvg.appendChild(emptyPolyline);
+
+    const emptyText = document.createElement('div');
+    emptyText.style.cssText = 'margin-top: 8px;';
+    emptyText.textContent =
+      chrome.i18n.getMessage('noVodsFoundForChannel') || 'No VODs found for this channel';
+
+    emptyDiv.appendChild(emptySvg);
+    emptyDiv.appendChild(emptyText);
+    container.appendChild(emptyDiv);
+    return;
+  }
+
+  const vodList = document.createElement('div');
+  vodList.className = 'vod-list';
+
+  vods.forEach((vod) => {
+    vodList.appendChild(createVodItemElement(vod, channelId));
+  });
+
+  while (container.firstChild) {
+    container.removeChild(container.firstChild);
+  }
+  container.appendChild(vodList);
+  if (channelId) {
+    setupVodInfiniteScroll(container, channelId, cursor);
+  }
+}
+
+function setupVodInfiniteScroll(container, channelId, cursor) {
+  let loadingMore = false;
+  let nextCursor = cursor;
+  const sentinel = document.createElement('div');
+  sentinel.style.height = '1px';
+  sentinel.style.width = '100%';
+  container.appendChild(sentinel);
+  const statusEl = document.createElement('div');
+  statusEl.className = 'vod-load-status';
+  statusEl.style.cssText = 'padding: 12px; text-align: center; color: var(--text-muted); font-size: 12px;';
+  container.appendChild(statusEl);
+  const loadMore = () => {
+    if (loadingMore || !nextCursor) return;
+    loadingMore = true;
+    statusEl.textContent = chrome.i18n.getMessage('loadingMoreVods') || 'Loading more...';
+    chrome.runtime.sendMessage(
+      { type: 'vods:get', username: channelId, limit: 20, after: nextCursor },
+      (response) => {
+        loadingMore = false;
+        if (chrome.runtime.lastError || !response?.ok) return;
+        const items = response.items || response.vods || [];
+        nextCursor = response.cursor || null;
+        const list = container.querySelector('.vod-list');
+        items.forEach((vod) => {
+          list.appendChild(createVodItemElement(vod, channelId));
+        });
+        if (!nextCursor) {
+          statusEl.textContent = chrome.i18n.getMessage('noMoreVods') || 'No more VODs';
+          observer.disconnect();
+        } else {
+          statusEl.textContent = '';
+        }
+      }
+    );
+  };
+  const observer = new IntersectionObserver(
+    (entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) loadMore();
+      });
+    },
+    { root: container, rootMargin: '200px' }
+  );
+  observer.observe(sentinel);
+}
+
+function formatDuration(duration) {
+  if (typeof duration === 'string') {
+    const match = duration.match(/(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/);
+    if (match) {
+      const hours = parseInt(match[1] || '0');
+      const minutes = parseInt(match[2] || '0');
+      const seconds = parseInt(match[3] || '0');
+      
+      if (hours > 0) {
+        return `${hours}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+      } else {
+        return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+      }
+    }
+    return duration;
+  } else {
+    const hours = Math.floor(duration / 3600);
+    const minutes = Math.floor((duration % 3600) / 60);
+    const secs = duration % 60;
+    
+    if (hours > 0) {
+      return `${hours}:${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+    } else {
+      return `${minutes}:${secs.toString().padStart(2, '0')}`;
+    }
+  }
+}
+
+function formatViews(count) {
+  if (count >= 1000000) {
+    return (count / 1000000).toFixed(1) + 'M';
+  } else if (count >= 1000) {
+    return (count / 1000).toFixed(1) + 'K';
+  }
+  return count.toString();
+}
+
+function formatDate(dateString) {
+  const date = new Date(dateString);
+  const now = new Date();
+  const diffMs = now - date;
+  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+  
+  if (diffDays === 0) {
+    return chrome.i18n.getMessage('todayLabel') || 'Today';
+  } else if (diffDays === 1) {
+    return chrome.i18n.getMessage('yesterdayLabel') || 'Yesterday';
+  } else {
+    return date.toLocaleDateString();
+  }
+}

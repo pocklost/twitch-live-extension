@@ -107,28 +107,59 @@ async function clearDriveToken() {
 // Chrome 同一時間只允許一個 web auth flow；所有授權流程排隊執行，
 // 排隊期間前一個流程若已取得 token，後面的直接用快取，不再開新流程。
 let authFlowQueue = Promise.resolve();
-function launchAuthFlow(interactive) {
+function launchAuthFlow(interactive, force = false) {
   const run = authFlowQueue.catch(() => {}).then(async () => {
     const cached = await getCachedDriveToken();
-    if (cached) return cached;
+    if (cached && !force) return cached;
     return launchAuthFlowRaw(interactive);
   });
   authFlowQueue = run.catch(() => {});
   return run;
 }
 
+const DRIVE_LOGIN_HINT_KEY = 'tsn_drive_login_hint';
+
+async function getDriveLoginHint() {
+  try {
+    const data = await new Promise((resolve) => chrome.storage.local.get([DRIVE_LOGIN_HINT_KEY], resolve));
+    const hint = String(data?.[DRIVE_LOGIN_HINT_KEY] || '').trim();
+    return hint || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function setDriveLoginHint(email) {
+  const value = String(email || '').trim();
+  if (!value) return;
+  try {
+    await new Promise((resolve) => chrome.storage.local.set({ [DRIVE_LOGIN_HINT_KEY]: value }, resolve));
+  } catch (_) {}
+}
+
+async function clearDriveLoginHint() {
+  try {
+    await new Promise((resolve) => chrome.storage.local.remove([DRIVE_LOGIN_HINT_KEY], resolve));
+  } catch (_) {}
+}
+
 async function launchAuthFlowRaw(interactive) {
   const oauth2 = chrome.runtime.getManifest()?.oauth2 || {};
   const hl = await getGoogleHl();
+  const loginHint = await getDriveLoginHint();
   const params = new URLSearchParams({
     client_id: String(oauth2.client_id || '').trim(),
     response_type: 'token',
     redirect_uri: chrome.identity.getRedirectURL(),
     scope: (oauth2.scopes || []).join(' '),
     hl,
-    include_granted_scopes: 'true',
-    prompt: interactive ? 'select_account' : 'none'
+    include_granted_scopes: 'true'
   });
+  // 帶上次登入帳號：靜默續期直接對該帳號發 token，多帳號不再卡選帳號；
+  // 互動登入有 hint 時不強制選帳號，瀏覽器已登入該帳號就直接進同意畫面。
+  if (loginHint) params.set('login_hint', loginHint);
+  if (!interactive) params.set('prompt', 'none');
+  else if (!loginHint) params.set('prompt', 'select_account');
   const url = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
   const redirect = await new Promise((resolve, reject) => {
     chrome.identity.launchWebAuthFlow({ url, interactive: !!interactive }, (r) => {
@@ -225,7 +256,9 @@ async function fetchGoogleUserInfo(token) {
     err.status = res.status;
     throw err;
   }
-  return res.json();
+  const data = await res.json();
+  if (data?.email) await setDriveLoginHint(data.email);
+  return data;
 }
 
 async function getGoogleUserEmail() {
@@ -533,6 +566,21 @@ async function deleteProBinding(options = {}) {
   }
 }
 
+// 背景提前續期：token 剩不到 20 分鐘就靜默換新，避免使用中途過期掉登入。
+// 只在曾經登入過（有 login hint）時運作；失敗不吵使用者，下次狀態檢查會再試。
+async function renewDriveTokenIfNeeded() {
+  try {
+    if (!isOAuthConfigured()) return;
+    const hint = await getDriveLoginHint();
+    if (!hint) return;
+    const data = await new Promise((resolve) => chrome.storage.local.get([DRIVE_TOKEN_KEY], resolve));
+    const rec = data?.[DRIVE_TOKEN_KEY];
+    if (rec?.token && rec.expiresAt > Date.now() + 20 * 60 * 1000) return;
+    // 強制靜默換新 token；失敗時舊 token 仍保留，不會提早掉登入。
+    await launchAuthFlow(false, true);
+  } catch (_) {}
+}
+
 async function signInGoogleDrive() {
   // 使用者主動按登入時，必須真的走授權流程或確認 token 有效；
   // 快取 token 若已失效，清掉後開互動登入頁重新授權，不能無聲假裝登入。
@@ -563,6 +611,7 @@ async function revokeGoogleDriveAccess() {
   }
 
   await clearDriveToken();
+  await clearDriveLoginHint();
   await new Promise((resolve) => {
     chrome.identity.clearAllCachedAuthTokens(() => resolve());
   });

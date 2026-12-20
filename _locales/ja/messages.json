@@ -1297,7 +1297,7 @@
     "message": "視聴統計"
   },
   "proInsightsTrend": {
-    "message": "視聴者数の推移（7日間）"
+    "message": "視聴者数の推移"
   },
   "proInsights7dAgo": {
     "message": "7日前"
@@ -1339,7 +1339,7 @@
     "message": "分"
   },
   "proHoursUnit": {
-    "message": "時間"
+    "message": "時"
   },
   "proInsightsLockedNote": {
     "message": "Pro を解除すると視聴者数の推移と今週の統計が見られます。"
@@ -1360,7 +1360,7 @@
     "message": "記録はオフです。オンにすると記録の収集が始まります。"
   },
   "proHourShort": {
-    "message": "時間"
+    "message": "時"
   },
   "proMinuteShort": {
     "message": "分"
@@ -1567,5 +1567,182 @@
         "content": "$1"
       }
     }
+  },
+  "proCheckingBinding": {
+    "message": "バインド確認中…"
+  },
+  "proWeeklyReport": {
+    "message": "週間視聴レポート"
+  },
+  "proWeeklyExport": {
+    "message": "レポート画像を保存"
+  },
+  "proWeeklyTotal": {
+    "message": "今週の視聴"
+  },
+  "proWeeklyUp": {
+    "message": "▲ 先週より $PCT$% 多い",
+    "placeholders": {
+      "PCT": {
+        "content": "$1"
+      }
+    }
+  },
+  "proWeeklyDown": {
+    "message": "▼ 先週より $PCT$% 少ない",
+    "placeholders": {
+      "PCT": {
+        "content": "$1"
+      }
+    }
+  },
+  "proWeeklyPeakHour": {
+    "message": "よく見る時間帯"
+  },
+  "proWeeklyRanking": {
+    "message": "視聴ランキング"
+  },
+  "proWeeklyDateFmt": {
+    "message": "$M$月$D$日",
+    "placeholders": {
+      "M": {
+        "content": "$1"
+      },
+      "D": {
+        "content": "$2"
+      }
+    }
+  },
+  "proSyncTitle": {
+    "message": "Google Drive クラウド自動バックアップ"
+  },
+  "proSyncEnabled": {
+    "message": "デバイス間自動バックアップ"
+  },
+  "proSyncEnabledDesc": {
+    "message": "このパソコンの変更は自動でアップロードされ、拡張機能を開くと最新データがダウンロードされます"
+  },
+  "proSyncFavorites": {
+    "message": "チャンネルとお気に入りをバックアップ"
+  },
+  "proSyncSettings": {
+    "message": "設定をバックアップ"
+  },
+  "proSyncStats": {
+    "message": "視聴統計をバックアップ"
+  },
+  "proSyncBinding": {
+    "message": "Pro バインドを同期"
+  },
+  "proSyncNow": {
+    "message": "今すぐバックアップ"
+  },
+  "proSyncLocked": {
+    "message": "Pro 機能 · 解放後に自動バックアップが有効になります"
+  },
+  "proSyncFailed": {
+    "message": "バックアップ失敗：$DETAIL$",
+    "placeholders": {
+      "DETAIL": {
+        "content": "$1"
+      }
+    }
+  },
+  "proSyncDone": {
+    "message": "バックアップ済み · $TIME$",
+    "placeholders": {
+      "TIME": {
+        "content": "$1"
+      }
+    }
+  },
+  "proSyncPending": {
+    "message": "バックアップ待ち"
+  },
+  "proSyncOff": {
+    "message": "自動バックアップはオフです"
+  },
+  "proSyncMeta": {
+    "message": "お気に入り $COUNT$ 件 · 統計 $WEEKS$ 週",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      },
+      "WEEKS": {
+        "content": "$2"
+      }
+    }
+  },
+  "proReportBrandName": {
+    "message": "Twitch 生配信通知"
+  },
+  "proTrendExport": {
+    "message": "推移画像を書き出す"
+  },
+  "proSyncToday": {
+    "message": "今日"
+  },
+  "proSyncYesterday": {
+    "message": "昨日"
+  },
+  "localBackupTitle": {
+    "message": "ローカルバックアップ"
+  },
+  "authOpenSettings": {
+    "message": "設定を開く"
+  },
+  "authClose": {
+    "message": "閉じる"
+  },
+  "proBindNeedsKey": {
+    "message": "この Google アカウントにはキーが紐付けられています。キーを入力すると有効化と紐付けが完了します。"
+  },
+  "proBindLabel": {
+    "message": "Google 紐付け"
+  },
+  "proFilterLabel": {
+    "message": "通知フィルター"
+  },
+  "proBoundYes": {
+    "message": "紐付け済み"
+  },
+  "proBoundNo": {
+    "message": "未紐付け"
+  },
+  "proDeactivatePro": {
+    "message": "Pro を無効化"
+  },
+  "proDeactivateConfirmTitle": {
+    "message": "Pro を無効化しますか？"
+  },
+  "proDeactivateConfirmBody": {
+    "message": "キーを失うと再有効化できないため、先に控えてください。"
+  },
+  "proDeactivateKeyLabel": {
+    "message": "あなたのキー"
+  },
+  "proDeactivateCopyKey": {
+    "message": "コピー"
+  },
+  "proDeactivateCopied": {
+    "message": "コピーしました"
+  },
+  "proDeactivateBackupCheck": {
+    "message": "キーを控えました"
+  },
+  "proDeactivateConfirmBtn": {
+    "message": "無効化する"
+  },
+  "proDeactivateCancel": {
+    "message": "キャンセル"
+  },
+  "proDeactivateShowKey": {
+    "message": "表示"
+  },
+  "proDeactivateHideKey": {
+    "message": "隠す"
+  },
+  "proDeactivateBackupHint": {
+    "message": "先に「表示」または「キーをコピー」を押してキーを控えてください"
   }
 }

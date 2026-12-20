@@ -1297,7 +1297,7 @@
     "message": "시청 통계"
   },
   "proInsightsTrend": {
-    "message": "시청자 추세 (7일)"
+    "message": "시청자 추세"
   },
   "proInsights7dAgo": {
     "message": "7일 전"
@@ -1339,7 +1339,7 @@
     "message": "분"
   },
   "proHoursUnit": {
-    "message": "시간"
+    "message": "시"
   },
   "proInsightsLockedNote": {
     "message": "Pro를 해제하면 시청자 추세와 이번 주 통계를 볼 수 있습니다."
@@ -1360,7 +1360,7 @@
     "message": "기록이 꺼져 있습니다. 켜면 데이터 수집이 시작됩니다."
   },
   "proHourShort": {
-    "message": "시간"
+    "message": "시"
   },
   "proMinuteShort": {
     "message": "분"
@@ -1567,5 +1567,182 @@
         "content": "$1"
       }
     }
+  },
+  "proCheckingBinding": {
+    "message": "바인딩 확인 중…"
+  },
+  "proWeeklyReport": {
+    "message": "주간 시청 리포트"
+  },
+  "proWeeklyExport": {
+    "message": "리포트 이미지 내보내기"
+  },
+  "proWeeklyTotal": {
+    "message": "이번 주 시청"
+  },
+  "proWeeklyUp": {
+    "message": "▲ 지난주보다 $PCT$% 많음",
+    "placeholders": {
+      "PCT": {
+        "content": "$1"
+      }
+    }
+  },
+  "proWeeklyDown": {
+    "message": "▼ 지난주보다 $PCT$% 적음",
+    "placeholders": {
+      "PCT": {
+        "content": "$1"
+      }
+    }
+  },
+  "proWeeklyPeakHour": {
+    "message": "주로 보는 시간"
+  },
+  "proWeeklyRanking": {
+    "message": "시청 순위"
+  },
+  "proWeeklyDateFmt": {
+    "message": "$M$월 $D$일",
+    "placeholders": {
+      "M": {
+        "content": "$1"
+      },
+      "D": {
+        "content": "$2"
+      }
+    }
+  },
+  "proSyncTitle": {
+    "message": "Google Drive 클라우드 자동 백업"
+  },
+  "proSyncEnabled": {
+    "message": "기기 간 자동 백업"
+  },
+  "proSyncEnabledDesc": {
+    "message": "이 컴퓨터의 변경 사항은 자동으로 업로드되고, 확장 프로그램을 열면 최신 데이터를 다운로드합니다"
+  },
+  "proSyncFavorites": {
+    "message": "채널 및 즐겨찾기 백업"
+  },
+  "proSyncSettings": {
+    "message": "설정 백업"
+  },
+  "proSyncStats": {
+    "message": "시청 통계 백업"
+  },
+  "proSyncBinding": {
+    "message": "Pro 바인딩 동기화"
+  },
+  "proSyncNow": {
+    "message": "지금 백업"
+  },
+  "proSyncLocked": {
+    "message": "Pro 기능 · 잠금 해제 후 자동 백업이 켜집니다"
+  },
+  "proSyncFailed": {
+    "message": "백업 실패: $DETAIL$",
+    "placeholders": {
+      "DETAIL": {
+        "content": "$1"
+      }
+    }
+  },
+  "proSyncDone": {
+    "message": "백업 완료 · $TIME$",
+    "placeholders": {
+      "TIME": {
+        "content": "$1"
+      }
+    }
+  },
+  "proSyncPending": {
+    "message": "백업 대기 중"
+  },
+  "proSyncOff": {
+    "message": "자동 백업이 꺼져 있습니다"
+  },
+  "proSyncMeta": {
+    "message": "즐겨찾기 $COUNT$개 · 통계 $WEEKS$주",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      },
+      "WEEKS": {
+        "content": "$2"
+      }
+    }
+  },
+  "proReportBrandName": {
+    "message": "Twitch 라이브 알림"
+  },
+  "proTrendExport": {
+    "message": "추세 이미지 내보내기"
+  },
+  "proSyncToday": {
+    "message": "오늘"
+  },
+  "proSyncYesterday": {
+    "message": "어제"
+  },
+  "localBackupTitle": {
+    "message": "로컬 백업"
+  },
+  "authOpenSettings": {
+    "message": "설정 열기"
+  },
+  "authClose": {
+    "message": "닫기"
+  },
+  "proBindNeedsKey": {
+    "message": "이 Google 계정에 키가 연결되어 있습니다. 키를 입력하면 활성화와 연결이 완료됩니다."
+  },
+  "proBindLabel": {
+    "message": "Google 연결"
+  },
+  "proFilterLabel": {
+    "message": "알림 필터"
+  },
+  "proBoundYes": {
+    "message": "연결됨"
+  },
+  "proBoundNo": {
+    "message": "연결 안 됨"
+  },
+  "proDeactivatePro": {
+    "message": "Pro 비활성화"
+  },
+  "proDeactivateConfirmTitle": {
+    "message": "Pro를 비활성화할까요?"
+  },
+  "proDeactivateConfirmBody": {
+    "message": "키를 잃으면 다시 활성화할 수 없으니 먼저 백업하세요."
+  },
+  "proDeactivateKeyLabel": {
+    "message": "내 키"
+  },
+  "proDeactivateCopyKey": {
+    "message": "복사"
+  },
+  "proDeactivateCopied": {
+    "message": "복사됨"
+  },
+  "proDeactivateBackupCheck": {
+    "message": "키를 백업했습니다"
+  },
+  "proDeactivateConfirmBtn": {
+    "message": "비활성화"
+  },
+  "proDeactivateCancel": {
+    "message": "취소"
+  },
+  "proDeactivateShowKey": {
+    "message": "표시"
+  },
+  "proDeactivateHideKey": {
+    "message": "숨기기"
+  },
+  "proDeactivateBackupHint": {
+    "message": "먼저 “표시” 또는 “키 복사”를 눌러 키를 백업하세요"
   }
 }

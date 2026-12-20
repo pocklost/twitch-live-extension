@@ -386,7 +386,103 @@
     auth = res.status || { configured: false, signedIn: false, email: null };
     lastBackup = res.lastBackup || null;
     renderStatus();
+    refreshSyncPanel();
   }
+
+  // ===== Drive 自動同步（Pro）=====
+  const syncUi = {
+    status: document.getElementById('syncStatusText'),
+    meta: document.getElementById('syncMetaText'),
+    enabled: document.getElementById('syncEnabledToggle'),
+    favorites: document.getElementById('syncFavoritesToggle'),
+    settings: document.getElementById('syncSettingsToggle'),
+    stats: document.getElementById('syncStatsToggle'),
+    now: document.getElementById('syncNowBtn')
+  };
+
+  function formatSyncTime(ts) {
+    if (!ts) return '';
+    const d = new Date(ts);
+    const pad = (n) => String(n).padStart(2, '0');
+    const today = new Date();
+    const yesterday = new Date(Date.now() - 86400000);
+    const day = d.toDateString() === today.toDateString()
+      ? i18n('proSyncToday')
+      : d.toDateString() === yesterday.toDateString()
+        ? i18n('proSyncYesterday')
+        : `${d.getMonth() + 1}/${d.getDate()}`;
+    return `${day} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  async function refreshSyncPanel() {
+    if (!syncUi.status) return;
+    try {
+      const res = await driveMessage('sync:status');
+      const opts = res.options || {};
+      if (syncUi.enabled) syncUi.enabled.checked = opts.enabled === true;
+      if (syncUi.favorites) syncUi.favorites.checked = opts.favorites !== false;
+      if (syncUi.settings) syncUi.settings.checked = opts.settings !== false;
+      if (syncUi.stats) syncUi.stats.checked = opts.stats !== false;
+      const locked = res.unlocked !== true;
+      const mainOff = opts.enabled !== true;
+      document.getElementById('syncPanel')?.classList.toggle('sync-locked', locked);
+      if (locked) {
+        [syncUi.enabled, syncUi.favorites, syncUi.settings, syncUi.stats].forEach((el) => {
+          if (el) el.checked = false;
+        });
+      }
+      [syncUi.enabled, syncUi.now].forEach((el) => {
+        if (el) el.disabled = locked;
+      });
+      [syncUi.favorites, syncUi.settings, syncUi.stats].forEach((el) => {
+        if (el) el.disabled = locked || mainOff;
+      });
+      document.querySelector('.sync-sub')?.classList.toggle('sync-sub-off', locked || mainOff);
+      syncUi.status.classList.toggle('sync-error', !!res.lastError && !locked);
+      if (locked) {
+        syncUi.status.textContent = i18n('proSyncLocked');
+      } else if (res.lastError) {
+        syncUi.status.textContent = i18n('proSyncFailed', String(res.lastError));
+      } else if (opts.enabled && res.lastSyncAt) {
+        syncUi.status.textContent = i18n('proSyncDone', formatSyncTime(res.lastSyncAt));
+      } else if (opts.enabled) {
+        syncUi.status.textContent = i18n('proSyncPending');
+      } else {
+        syncUi.status.textContent = i18n('proSyncOff');
+      }
+      if (syncUi.meta) {
+        syncUi.meta.textContent = locked ? '' : i18n('proSyncMeta', String(res.favoritesCount || 0), String(res.statsWeeks || 0));
+      }
+    } catch (_) {}
+  }
+
+  function saveSyncOption(key, value) {
+    chrome.runtime.sendMessage({ type: 'settings:save', settings: { [key]: value } }, () => {
+      if (key === 'proSyncEnabled' && value === true) {
+        driveMessage('sync:now').then(() => refreshSyncPanel()).catch(() => refreshSyncPanel());
+      } else {
+        refreshSyncPanel();
+      }
+    });
+  }
+
+  [
+    [syncUi.enabled, 'proSyncEnabled'],
+    [syncUi.favorites, 'proSyncFavorites'],
+    [syncUi.settings, 'proSyncSettings'],
+    [syncUi.stats, 'proSyncStats'],
+  ].forEach(([el, key]) => {
+    el?.addEventListener('change', () => saveSyncOption(key, el.checked === true));
+  });
+
+  syncUi.now?.addEventListener('click', async () => {
+    syncUi.now.disabled = true;
+    try {
+      await driveMessage('sync:now');
+    } catch (_) {}
+    syncUi.now.disabled = false;
+    refreshSyncPanel();
+  });
 
   async function refreshList() {
     if (!isSignedIn()) {

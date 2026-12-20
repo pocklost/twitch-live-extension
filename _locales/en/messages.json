@@ -1297,7 +1297,7 @@
     "message": "Watch stats"
   },
   "proInsightsTrend": {
-    "message": "Viewer trend (7 days)"
+    "message": "Viewer trend"
   },
   "proInsights7dAgo": {
     "message": "7 days ago"
@@ -1567,5 +1567,182 @@
         "content": "$1"
       }
     }
+  },
+  "proCheckingBinding": {
+    "message": "Checking binding…"
+  },
+  "proWeeklyReport": {
+    "message": "Weekly watch report"
+  },
+  "proWeeklyExport": {
+    "message": "Export report image"
+  },
+  "proWeeklyTotal": {
+    "message": "Watched this week"
+  },
+  "proWeeklyUp": {
+    "message": "▲ $PCT$% more than last week",
+    "placeholders": {
+      "PCT": {
+        "content": "$1"
+      }
+    }
+  },
+  "proWeeklyDown": {
+    "message": "▼ $PCT$% less than last week",
+    "placeholders": {
+      "PCT": {
+        "content": "$1"
+      }
+    }
+  },
+  "proWeeklyPeakHour": {
+    "message": "Peak watch hour"
+  },
+  "proWeeklyRanking": {
+    "message": "Top channels"
+  },
+  "proWeeklyDateFmt": {
+    "message": "$M$/$D$",
+    "placeholders": {
+      "M": {
+        "content": "$1"
+      },
+      "D": {
+        "content": "$2"
+      }
+    }
+  },
+  "proSyncTitle": {
+    "message": "Google Drive cloud auto backup"
+  },
+  "proSyncEnabled": {
+    "message": "Cross-device auto backup"
+  },
+  "proSyncEnabledDesc": {
+    "message": "Changes on this computer upload automatically; the latest data downloads when you open the extension"
+  },
+  "proSyncFavorites": {
+    "message": "Back up channels & favorites"
+  },
+  "proSyncSettings": {
+    "message": "Back up settings"
+  },
+  "proSyncStats": {
+    "message": "Back up watch stats"
+  },
+  "proSyncBinding": {
+    "message": "Sync Pro binding"
+  },
+  "proSyncNow": {
+    "message": "Back up now"
+  },
+  "proSyncLocked": {
+    "message": "Pro feature · Auto backup turns on after unlock"
+  },
+  "proSyncFailed": {
+    "message": "Backup failed: $DETAIL$",
+    "placeholders": {
+      "DETAIL": {
+        "content": "$1"
+      }
+    }
+  },
+  "proSyncDone": {
+    "message": "Backed up · $TIME$",
+    "placeholders": {
+      "TIME": {
+        "content": "$1"
+      }
+    }
+  },
+  "proSyncPending": {
+    "message": "Waiting to back up"
+  },
+  "proSyncOff": {
+    "message": "Auto backup is off"
+  },
+  "proSyncMeta": {
+    "message": "$COUNT$ favorite channels · $WEEKS$ weeks of stats",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      },
+      "WEEKS": {
+        "content": "$2"
+      }
+    }
+  },
+  "proReportBrandName": {
+    "message": "Twitch Live Notifier"
+  },
+  "proTrendExport": {
+    "message": "Export trend image"
+  },
+  "proSyncToday": {
+    "message": "Today"
+  },
+  "proSyncYesterday": {
+    "message": "Yesterday"
+  },
+  "localBackupTitle": {
+    "message": "Local backup"
+  },
+  "authOpenSettings": {
+    "message": "Open settings"
+  },
+  "authClose": {
+    "message": "Close"
+  },
+  "proBindNeedsKey": {
+    "message": "This Google account has a bound key. Enter the key to activate and finish binding."
+  },
+  "proBindLabel": {
+    "message": "Google binding"
+  },
+  "proFilterLabel": {
+    "message": "Notification filters"
+  },
+  "proBoundYes": {
+    "message": "Bound"
+  },
+  "proBoundNo": {
+    "message": "Not bound"
+  },
+  "proDeactivatePro": {
+    "message": "Deactivate Pro"
+  },
+  "proDeactivateConfirmTitle": {
+    "message": "Deactivate Pro?"
+  },
+  "proDeactivateConfirmBody": {
+    "message": "Back up your key first; if lost, it cannot be activated again."
+  },
+  "proDeactivateKeyLabel": {
+    "message": "Your key"
+  },
+  "proDeactivateCopyKey": {
+    "message": "Copy"
+  },
+  "proDeactivateCopied": {
+    "message": "Copied"
+  },
+  "proDeactivateBackupCheck": {
+    "message": "I have backed up my key"
+  },
+  "proDeactivateConfirmBtn": {
+    "message": "Deactivate"
+  },
+  "proDeactivateCancel": {
+    "message": "Cancel"
+  },
+  "proDeactivateShowKey": {
+    "message": "Show"
+  },
+  "proDeactivateHideKey": {
+    "message": "Hide"
+  },
+  "proDeactivateBackupHint": {
+    "message": "Press “Show” or “Copy key” first to back up your key"
   }
 }
