@@ -1084,6 +1084,15 @@ function toggleOfflineSection(event) {
 
 let proUnlockedState = false;
 let proCheckoutUrlState = '';
+let proBindNowInFlight = false;
+
+function renderProBindError(bindError) {
+  const errorEl = document.getElementById('proBindError');
+  if (!errorEl) return;
+  const detail = typeof bindError === 'string' ? bindError.trim() : '';
+  errorEl.hidden = !detail;
+  errorEl.textContent = detail ? t('proBindFailed', [detail]) : '';
+}
 
 function showProMessage(text, isError = false) {
   const el = document.getElementById('proMessage');
@@ -1159,17 +1168,48 @@ function refreshBindGate(prefix) {
 function refreshAllBindGates() {
   Object.keys(BIND_GATE_IDS).forEach(refreshBindGate);
 }
+// Drive 備份區登入/登出後即時同步綁定閘門與 Pro 列。
+window.onDriveAuthChanged = function onDriveAuthChanged() {
+  refreshAllBindGates();
+  refreshProSection();
+};
 function bindBindGate(prefix) {
   const ids = BIND_GATE_IDS[prefix];
   const signinBtn = document.getElementById(ids.signin);
   const skipLink = document.getElementById(ids.skip);
   if (signinBtn) {
     signinBtn.addEventListener('click', () => {
+      const label = signinBtn.querySelector('span');
+      const originalLabel = label ? label.textContent : '';
       signinBtn.disabled = true;
-      chrome.runtime.sendMessage({ type: 'cloudDrive:signIn' }, () => {
+      if (label) label.textContent = t('googleSigningIn');
+      // 保險：回覆若遲遲未到，逾時先恢復按鈕並刷新狀態，避免卡在「登入中…」。
+      const stuckTimer = setTimeout(() => {
+        if (!signinBtn.disabled) return;
         signinBtn.disabled = false;
+        if (label) label.textContent = originalLabel || t('proBindSignInBtn');
         refreshAllBindGates();
         refreshProSection();
+      }, 30000);
+      chrome.runtime.sendMessage({ type: 'cloudDrive:signIn' }, (res) => {
+        clearTimeout(stuckTimer);
+        signinBtn.disabled = false;
+        if (label) label.textContent = originalLabel || t('proBindSignInBtn');
+        const failed = !!chrome.runtime.lastError || res?.ok === false;
+        if (failed) {
+          const detail = chrome.runtime.lastError?.message || res?.error || 'network';
+          const note = document.getElementById(ids.note);
+          if (note) {
+            note.hidden = false;
+            note.textContent = t('googleSignInFailed', [detail]);
+            note.classList.add('bind-note-warn');
+            note.classList.remove('bind-note-ok');
+          }
+          return;
+        }
+        refreshAllBindGates();
+        refreshProSection();
+        if (typeof window.refreshDriveAuthUI === 'function') window.refreshDriveAuthUI();
       });
     });
   }
@@ -1199,10 +1239,30 @@ function refreshProSection() {
     }
     if (licenseRow) licenseRow.hidden = unlocked;
     if (unlockedRow) unlockedRow.hidden = !unlocked;
+    const driveBound = res?.driveBound === true;
+    const driveSignedIn = res?.driveSignedIn === true;
     const boundText = document.getElementById('proBoundText');
     if (boundText) {
-      boundText.textContent = res?.driveBound ? t('proDriveBound') : '';
-      boundText.hidden = !(unlocked && res?.driveBound);
+      boundText.textContent = driveBound ? t('proDriveBound') : '';
+      boundText.hidden = !(unlocked && driveBound);
+    }
+    const bindNowBtn = document.getElementById('proBindNowBtn');
+    if (bindNowBtn) {
+      bindNowBtn.hidden = !(unlocked && !driveBound && driveSignedIn);
+      if (!proBindNowInFlight) {
+        bindNowBtn.disabled = false;
+        bindNowBtn.textContent = t('proBindNowBtn');
+      }
+    }
+    const bindStatusNote = document.getElementById('proBindStatusNote');
+    if (bindStatusNote) {
+      const showSkippedNote = unlocked && !driveBound && !driveSignedIn;
+      bindStatusNote.hidden = !showSkippedNote;
+      bindStatusNote.textContent = showSkippedNote ? t('proBindSkippedNote') : '';
+    }
+    renderProBindError(unlocked && !driveBound ? res?.bindError : '');
+    if (unlocked && res?.restored === true) {
+      showProMessage(t('proAutoRestored'));
     }
     if (unlocked) {
       const gate = document.getElementById('proBindGate');
@@ -2065,6 +2125,7 @@ function bindInsightsTab() {
 
 function bindProSection() {
   const activateBtn = document.getElementById('proActivateBtn');
+  const bindNowBtn = document.getElementById('proBindNowBtn');
   const deactivateBtn = document.getElementById('proDeactivateBtn');
   const buyBtn = document.getElementById('proBuyBtn');
   const keyInput = document.getElementById('proLicenseKey');
@@ -2099,6 +2160,26 @@ function bindProSection() {
     });
   };
   if (activateBtn) activateBtn.addEventListener('click', doActivate);
+  if (bindNowBtn) {
+    bindNowBtn.addEventListener('click', () => {
+      if (proBindNowInFlight) return;
+      proBindNowInFlight = true;
+      bindNowBtn.disabled = true;
+      bindNowBtn.textContent = t('proBindingNow');
+      chrome.runtime.sendMessage({ type: 'pro:bindNow' }, (res) => {
+        proBindNowInFlight = false;
+        bindNowBtn.disabled = false;
+        bindNowBtn.textContent = t('proBindNowBtn');
+        if (chrome.runtime.lastError) {
+          renderProBindError(chrome.runtime.lastError.message || 'network');
+        } else if (res?.driveBound !== true && res?.bindError) {
+          renderProBindError(res.bindError);
+        }
+        refreshProSection();
+        if (typeof window.refreshDriveAuthUI === 'function') window.refreshDriveAuthUI();
+      });
+    });
+  }
   if (keyInput) {
     keyInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') doActivate();
@@ -4771,6 +4852,12 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 chrome.runtime.onMessage.addListener((msg) => {
+    if (msg?.type === 'pro:stateChanged') {
+      refreshProSection();
+      refreshAllBindGates();
+      if (typeof window.refreshDriveAuthUI === 'function') window.refreshDriveAuthUI();
+      return;
+    }
     if (msg?.type === 'insights:update') {
       if (document.getElementById('scheduleContent')?.classList.contains('active') && scheduleSubTab === 'stats') loadInsights();
       if (document.getElementById('scheduleContent')?.classList.contains('active')) loadScheduleTab();

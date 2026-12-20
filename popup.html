@@ -3102,6 +3102,12 @@
       .pro-buy-btn { width: 100%; }
       .pro-unlocked-text { flex: 1; font-size: 12.5px; color: var(--text-primary); }
       .pro-bound-text { font-size: 11.5px; color: var(--text-secondary, #888); white-space: nowrap; }
+      .pro-unlocked-row { flex-wrap: wrap; }
+      .pro-unlocked-row .pro-unlocked-text { min-width: 0; }
+      .pro-bind-now-btn[hidden] { display: none; }
+      .pro-bind-status-note, .pro-bind-error { flex-basis: 100%; margin-top: 0; line-height: 1.45; }
+      .pro-bind-error { color: #e9193c; overflow-wrap: anywhere; }
+      .pro-bind-status-note[hidden], .pro-bind-error[hidden] { display: none; }
             .bind-gate { display: flex; flex-direction: column; gap: 8px; }
       .bind-gate[hidden] { display: none; }
       .bind-gate-note { font-size: 12px; line-height: 1.5; color: var(--text-muted, var(--text-secondary, #888)); }
@@ -4052,10 +4058,13 @@
                       <button type="button" class="btn-primary pro-activate-btn" id="proActivateBtn"><span data-i18n="proActivate">Activate</span></button>
                     </div>
                                         <div class="bind-note" id="proBindNote" hidden></div>
-                    <div class="pro-license-row" id="proUnlockedRow" hidden>
+                    <div class="pro-license-row pro-unlocked-row" id="proUnlockedRow" hidden>
                       <span class="pro-unlocked-text" data-i18n="proUnlockedStatus">Pro unlocked. Thank you for sponsoring!</span>
                       <span class="pro-bound-text" id="proBoundText" hidden></span>
+                      <button type="button" class="btn-secondary pro-deactivate-btn pro-bind-btn pro-bind-now-btn" id="proBindNowBtn" hidden></button>
                       <button type="button" class="btn-secondary pro-deactivate-btn" id="proDeactivateBtn"><span data-i18n="proDeactivate">Deactivate</span></button>
+                      <span class="bind-note bind-note-warn pro-bind-status-note" id="proBindStatusNote" hidden></span>
+                      <span class="bind-note pro-bind-error" id="proBindError" hidden></span>
                     </div>
                     <div class="pro-message" id="proMessage" hidden></div>
                     <div class="pro-buyline" id="proBuyRow"><span data-i18n="proBuyHint">No key yet?</span> <span class="pro-buy-link" id="proBuyBtn" data-i18n="proBuy">Get Pro</span></div>

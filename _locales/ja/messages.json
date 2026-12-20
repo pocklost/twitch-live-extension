@@ -1067,6 +1067,9 @@
   "proUnlockedStatus": {
     "message": "Pro が有効になりました。ご支援ありがとうございます！"
   },
+  "proAutoRestored": {
+    "message": "連携済みのGoogleアカウントでProを自動有効化しました。"
+  },
   "proDriveBound": {
     "message": "Google アカウントに紐付け済み"
   },
@@ -1087,6 +1090,21 @@
   },
   "proBindSkippedNote": {
     "message": "アカウント未紐付け：キーを大切に保管してください。PC 変更時はキーと購入メールでのリセットが必要です。"
+  },
+  "proBindNowBtn": {
+    "message": "Google アカウントに紐付け"
+  },
+  "proBindingNow": {
+    "message": "紐付け中…"
+  },
+  "proBindFailed": {
+    "message": "紐付け失敗：$DETAIL$",
+    "placeholders": {
+      "DETAIL": {
+        "content": "$1",
+        "example": "HTTP 403: Request had insufficient authentication scopes."
+      }
+    }
   },
   "proDeactivate": {
     "message": "無効化"
@@ -1538,5 +1556,16 @@
   },
   "driveAuthCancelled": {
     "message": "Google ログインがキャンセルされました"
+  },
+  "googleSigningIn": {
+    "message": "ログイン中…"
+  },
+  "googleSignInFailed": {
+    "message": "ログインに失敗しました：$DETAIL$",
+    "placeholders": {
+      "DETAIL": {
+        "content": "$1"
+      }
+    }
   }
 }

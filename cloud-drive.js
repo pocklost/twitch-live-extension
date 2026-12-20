@@ -104,7 +104,20 @@ async function clearDriveToken() {
   } catch (_) {}
 }
 
-async function launchAuthFlow(interactive) {
+// Chrome 同一時間只允許一個 web auth flow；所有授權流程排隊執行，
+// 排隊期間前一個流程若已取得 token，後面的直接用快取，不再開新流程。
+let authFlowQueue = Promise.resolve();
+function launchAuthFlow(interactive) {
+  const run = authFlowQueue.catch(() => {}).then(async () => {
+    const cached = await getCachedDriveToken();
+    if (cached) return cached;
+    return launchAuthFlowRaw(interactive);
+  });
+  authFlowQueue = run.catch(() => {});
+  return run;
+}
+
+async function launchAuthFlowRaw(interactive) {
   const oauth2 = chrome.runtime.getManifest()?.oauth2 || {};
   const hl = await getGoogleHl();
   const params = new URLSearchParams({
@@ -158,23 +171,42 @@ async function driveFetchWithTimeout(url, init = {}, timeoutMs = 20000) {
   try { return await fetch(url, { ...init, signal: controller.signal }); }
   finally { clearTimeout(timer); }
 }
-async function driveApiFetch(path, options = {}, retried = false) {
-  const token = await getAuthToken(options.interactive !== false);
+async function driveApiFetch(path, options = {}, retryState = {}) {
+  const state = {
+    unauthorized: retryState.unauthorized === true,
+    forbidden: retryState.forbidden === true
+  };
+  const token = options._forceInteractiveAuth === true
+    ? await launchAuthFlow(true)
+    : await getAuthToken(options.interactive !== false);
   const url = path.startsWith('http') ? path : `https://www.googleapis.com/drive/v3${path}`;
   const headers = { ...(options.headers || {}), Authorization: `Bearer ${token}` };
-  const { interactive, ...fetchOptions } = options;
+  const { interactive, retryForbidden, _forceInteractiveAuth, ...fetchOptions } = options;
   const res = await driveFetchWithTimeout(url, { ...fetchOptions, headers });
-  if (res.status === 401 && !retried) {
+  if (res.status === 401 && !state.unauthorized) {
     await clearDriveToken();
-    return driveApiFetch(path, options, true);
+    return driveApiFetch(path, options, { ...state, unauthorized: true });
+  }
+  if (res.status === 403 && options.retryForbidden === true && !state.forbidden) {
+    await clearDriveToken();
+    return driveApiFetch(
+      path,
+      { ...options, interactive: true, _forceInteractiveAuth: true },
+      { ...state, forbidden: true }
+    );
   }
   if (!res.ok) {
     let detail = res.statusText || `HTTP ${res.status}`;
+    let reason = '';
     try {
       const body = await res.json();
       detail = body?.error?.message || detail;
+      reason = body?.error?.errors?.[0]?.reason || body?.error?.status || '';
     } catch (_) {}
-    throw new Error(detail);
+    const err = new Error(detail);
+    err.status = res.status;
+    if (reason) err.driveReason = reason;
+    throw err;
   }
   return res;
 }
@@ -184,14 +216,22 @@ function defaultBackupFileName() {
   return `${BACKUP_NAME_PREFIX}-${stamp}.json`;
 }
 
+async function fetchGoogleUserInfo(token) {
+  const res = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (!res.ok) {
+    const err = new Error(`HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
 async function getGoogleUserEmail() {
   try {
     const token = await getAuthToken(false);
-    const res = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
+    const data = await fetchGoogleUserInfo(token);
     return data?.email || null;
   } catch (_) {
     return null;
@@ -203,9 +243,18 @@ async function getCloudDriveAuthStatus() {
     return { configured: false, signedIn: false, email: null };
   }
   try {
-    await getAuthToken(false);
-    const email = await getGoogleUserEmail();
-    return { configured: true, signedIn: true, email };
+    const token = await getAuthToken(false);
+    let data;
+    try {
+      data = await fetchGoogleUserInfo(token);
+    } catch (e) {
+      if (e?.status !== 401) throw e;
+      // 快取 token 已失效：清掉後靜默重取一次，避免假登入狀態。
+      await clearDriveToken();
+      const fresh = await getAuthToken(false);
+      data = await fetchGoogleUserInfo(fresh);
+    }
+    return { configured: true, signedIn: true, email: data?.email || null };
   } catch (_) {
     return { configured: true, signedIn: false, email: null };
   }
@@ -310,35 +359,69 @@ async function pruneTsnDriveBackups(maxCount = MAX_DRIVE_BACKUPS) {
   }
 }
 
-async function downloadTsnDriveBackup(fileId) {
+async function downloadTsnDriveBackup(fileId, fetchOptions = {}) {
   const id = String(fileId || '').trim();
   if (!id) throw new Error(tsnI18n('driveMissingFileId'));
   const res = await driveApiFetch(`/files/${encodeURIComponent(id)}?alt=media`, {
-    interactive: false
+    interactive: false,
+    ...fetchOptions
   });
   const text = await res.text();
   if (text.length > 5 * 1024 * 1024) throw new Error(tsnI18n('driveImportInvalidFormat'));
   return text;
 }
 
-async function deleteTsnDriveBackup(fileId) {
+async function deleteTsnDriveBackup(fileId, fetchOptions = {}) {
   const id = String(fileId || '').trim();
   if (!id) throw new Error(tsnI18n('driveMissingFileId'));
   await driveApiFetch(`/files/${encodeURIComponent(id)}`, {
     method: 'DELETE',
-    interactive: false
+    interactive: false,
+    ...fetchOptions
   });
 }
 
 const PRO_BINDING_FILE_NAME = 'twitch-live-pro-binding.json';
 let proBindingCache = { at: 0, value: null };
+let lastProBindingError = null;
+
+function formatDriveErrorDetail(error) {
+  if (!error) return 'unknown_error';
+  const message = String(error.message || error).trim() || 'unknown_error';
+  const status = Number(error.status || 0);
+  const reason = String(error.driveReason || '').trim();
+  let detail = status ? `HTTP ${status}: ${message}` : message;
+  if (reason && !detail.includes(reason)) detail += ` (${reason})`;
+  return detail;
+}
+
+function getLastProBindingError() {
+  return lastProBindingError;
+}
+
+function noteProBindingError(error) {
+  lastProBindingError = formatDriveErrorDetail(error);
+  console.warn('Pro Drive binding failed:', lastProBindingError);
+  return lastProBindingError;
+}
+
+function clearProBindingError() {
+  lastProBindingError = null;
+}
+
+function proBindingFetchOptions(options = {}) {
+  return {
+    interactive: options.interactiveRetry === true,
+    retryForbidden: options.interactiveRetry === true
+  };
+}
 
 async function proKeyHash(key) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(key || '')));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function findProBindingFileId() {
+async function findProBindingFileId(options = {}) {
   const q = `name='${PRO_BINDING_FILE_NAME}' and trashed=false`;
   const params = new URLSearchParams({
     q,
@@ -347,38 +430,47 @@ async function findProBindingFileId() {
     pageSize: '5',
     spaces: DRIVE_APPDATA_PARENT
   });
-  const res = await driveApiFetch(`/files?${params}`, { interactive: false });
+  const res = await driveApiFetch(`/files?${params}`, proBindingFetchOptions(options));
   const data = await res.json();
   return data?.files?.[0]?.id || '';
 }
 
-async function readProBinding(force = false) {
-  if (!force && Date.now() - proBindingCache.at < 60000) return proBindingCache.value;
-  let value = null;
+async function readProBindingDetailed(force = false, options = {}) {
+  if (!force && Date.now() - proBindingCache.at < 60000) {
+    return { value: proBindingCache.value, error: null };
+  }
   try {
-    const id = await findProBindingFileId();
+    let value = null;
+    const id = await findProBindingFileId(options);
     if (id) {
-      const text = await downloadTsnDriveBackup(id);
+      const text = await downloadTsnDriveBackup(id, proBindingFetchOptions(options));
       const obj = JSON.parse(text);
       if (obj && typeof obj === 'object' && obj.keyHash) value = obj;
     }
-  } catch (_) {
-    value = null;
+    proBindingCache = { at: Date.now(), value };
+    return { value, error: null };
+  } catch (e) {
+    const error = noteProBindingError(e);
+    proBindingCache = { at: 0, value: null };
+    return { value: null, error };
   }
-  proBindingCache = { at: Date.now(), value };
-  return value;
 }
 
-async function writeProBinding(binding) {
+async function readProBinding(force = false, options = {}) {
+  return (await readProBindingDetailed(force, options)).value;
+}
+
+async function writeProBinding(binding, options = {}) {
   try {
+    const fetchOptions = proBindingFetchOptions(options);
     const bodyText = JSON.stringify(binding);
-    const id = await findProBindingFileId();
+    const id = await findProBindingFileId(options);
     if (id) {
       await driveApiFetch(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(id)}?uploadType=media`, {
+        ...fetchOptions,
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: bodyText,
-        interactive: false
+        body: bodyText
       });
     } else {
       const boundary = `tsnbinding${crypto.randomUUID().replace(/-/g, '')}`;
@@ -397,32 +489,62 @@ async function writeProBinding(binding) {
         bodyText +
         `\r\n--${boundary}--`;
       await driveApiFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', {
+        ...fetchOptions,
         method: 'POST',
         headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
-        body: multipart,
-        interactive: false
+        body: multipart
       });
     }
-    proBindingCache = { at: Date.now(), value: binding };
-    return true;
-  } catch (_) {
-    return false;
+
+    const verified = await readProBindingDetailed(true, options);
+    if (verified.error) {
+      proBindingCache = { at: 0, value: null };
+      return { ok: false, error: verified.error };
+    }
+    if (!verified.value
+      || verified.value.keyHash !== binding.keyHash
+      || verified.value.deviceId !== binding.deviceId
+      || (binding.key && verified.value.key !== binding.key)) {
+      proBindingCache = { at: Date.now(), value: verified.value || null };
+      noteProBindingError(new Error('verify_failed'));
+      return { ok: false, error: 'verify_failed' };
+    }
+
+    proBindingCache = { at: Date.now(), value: verified.value };
+    clearProBindingError();
+    return { ok: true };
+  } catch (e) {
+    proBindingCache = { at: 0, value: null };
+    return { ok: false, error: noteProBindingError(e) };
   }
 }
 
-async function deleteProBinding() {
+async function deleteProBinding(options = {}) {
   try {
-    const id = await findProBindingFileId();
-    if (id) await deleteTsnDriveBackup(id);
+    const id = await findProBindingFileId(options);
+    if (id) await deleteTsnDriveBackup(id, proBindingFetchOptions(options));
     proBindingCache = { at: Date.now(), value: null };
+    clearProBindingError();
     return true;
-  } catch (_) {
+  } catch (e) {
+    noteProBindingError(e);
+    proBindingCache = { at: 0, value: null };
     return false;
   }
 }
 
 async function signInGoogleDrive() {
-  await getAuthToken(true);
+  // 使用者主動按登入時，必須真的走授權流程或確認 token 有效；
+  // 快取 token 若已失效，清掉後開互動登入頁重新授權，不能無聲假裝登入。
+  const token = await getAuthToken(true);
+  try {
+    await fetchGoogleUserInfo(token);
+  } catch (e) {
+    if (e?.status !== 401) throw e;
+    await clearDriveToken();
+    const fresh = await launchAuthFlow(true);
+    await fetchGoogleUserInfo(fresh);
+  }
   return getCloudDriveAuthStatus();
 }
 

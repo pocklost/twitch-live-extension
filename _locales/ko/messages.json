@@ -1067,6 +1067,9 @@
   "proUnlockedStatus": {
     "message": "Pro가 잠금 해제되었습니다. 후원 감사합니다!"
   },
+  "proAutoRestored": {
+    "message": "연결된 Google 계정으로 Pro가 자동 활성화되었습니다."
+  },
   "proDriveBound": {
     "message": "Google 계정에 연결됨"
   },
@@ -1087,6 +1090,21 @@
   },
   "proBindSkippedNote": {
     "message": "계정에 연결되지 않음: 키를 잘 보관하세요. 컴퓨터 변경 시 키와 구매 이메일로 재설정해야 합니다."
+  },
+  "proBindNowBtn": {
+    "message": "Google 계정 연결"
+  },
+  "proBindingNow": {
+    "message": "연결 중…"
+  },
+  "proBindFailed": {
+    "message": "연결 실패: $DETAIL$",
+    "placeholders": {
+      "DETAIL": {
+        "content": "$1",
+        "example": "HTTP 403: Request had insufficient authentication scopes."
+      }
+    }
   },
   "proDeactivate": {
     "message": "비활성화"
@@ -1538,5 +1556,16 @@
   },
   "driveAuthCancelled": {
     "message": "Google 로그인이 취소되었습니다"
+  },
+  "googleSigningIn": {
+    "message": "로그인 중…"
+  },
+  "googleSignInFailed": {
+    "message": "로그인 실패: $DETAIL$",
+    "placeholders": {
+      "DETAIL": {
+        "content": "$1"
+      }
+    }
   }
 }

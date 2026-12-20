@@ -82,6 +82,9 @@ const PRO_MAX_USES = 1;
 const PRO_REVALIDATE_MS = 24 * 60 * 60 * 1000;
 const PRO_REVALIDATE_POPUP_MS = 60 * 60 * 1000;
 const PRO_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
+const PRO_RESTORE_RETRY_MS = 10 * 60 * 1000;
+const PRO_RESTORE_ATTEMPT_KEY = 'tsn_pro_restore_attempt';
+const PRO_TAKEN_OVER_KEY = 'tsn_pro_taken_over';
 const PRO_VOD_CHECK_MS = 30 * 60 * 1000;
 const SCHEDULE_CACHE_MS = 60 * 60 * 1000;
 
@@ -175,6 +178,55 @@ function isProUnlocked(license) {
   return Date.now() - last < PRO_GRACE_MS;
 }
 
+let lastProBindError = null;
+
+function noteProBindResult(result) {
+  lastProBindError = result?.ok
+    ? null
+    : (result?.error || getLastProBindingError() || null);
+  return lastProBindError;
+}
+
+async function getProRestoreAttempt() {
+  try {
+    const obj = await chrome.storage.local.get([PRO_RESTORE_ATTEMPT_KEY]);
+    return obj[PRO_RESTORE_ATTEMPT_KEY] || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function setProRestoreAttempt(keyHash, error) {
+  try {
+    await chrome.storage.local.set({
+      [PRO_RESTORE_ATTEMPT_KEY]: { keyHash: String(keyHash || ''), at: Date.now(), error: String(error || '') }
+    });
+  } catch (_) {}
+}
+
+async function clearProRestoreAttempt() {
+  try { await chrome.storage.local.remove([PRO_RESTORE_ATTEMPT_KEY]); } catch (_) {}
+}
+
+async function getProTakenOverMarker() {
+  try {
+    const obj = await chrome.storage.local.get([PRO_TAKEN_OVER_KEY]);
+    return obj[PRO_TAKEN_OVER_KEY] || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function setProTakenOverMarker() {
+  try {
+    await chrome.storage.local.set({ [PRO_TAKEN_OVER_KEY]: { at: Date.now() } });
+  } catch (_) {}
+}
+
+async function clearProTakenOverMarker() {
+  try { await chrome.storage.local.remove([PRO_TAKEN_OVER_KEY]); } catch (_) {}
+}
+
 async function getProStatus() {
   let license = await getProLicense();
   if (license?.key && Date.now() - Number(license.lastValidatedAt || 0) >= PRO_REVALIDATE_POPUP_MS) {
@@ -184,18 +236,57 @@ async function getProStatus() {
     } catch (_) {}
   }
   let driveBound = false;
+  let driveSignedIn = false;
+  let bindError = null;
+  let restored = false;
+  if (!(license?.key && isProUnlocked(license))) {
+    const authStatus = await getCloudDriveAuthStatus();
+    driveSignedIn = authStatus?.signedIn === true;
+    if (driveSignedIn) {
+      const restoreResult = await restoreProFromBinding();
+      if (restoreResult?.ok && restoreResult.restored) {
+        restored = true;
+        license = await getProLicense();
+      }
+    }
+  }
   if (license?.key && isProUnlocked(license)) {
+    const authStatus = await getCloudDriveAuthStatus();
+    driveSignedIn = authStatus?.signedIn === true;
+    const keyHash = await proKeyHash(license.key);
+    const deviceId = await getDeviceId();
     const binding = await readProBinding();
     driveBound = !!(binding?.keyHash && binding.deviceId
-      && binding.keyHash === await proKeyHash(license.key)
-      && binding.deviceId === await getDeviceId());
+      && binding.keyHash === keyHash
+      && binding.deviceId === deviceId);
+
+    if (!driveBound && driveSignedIn) {
+      const ensured = await ensureProBinding();
+      if (ensured?.ok) {
+        driveBound = true;
+      } else {
+        bindError = noteProBindResult(ensured);
+      }
+    }
+
+    if (driveBound) {
+      bindError = null;
+      lastProBindError = null;
+    } else if (driveSignedIn) {
+      bindError = bindError || lastProBindError || getLastProBindingError();
+    } else {
+      bindError = null;
+    }
   }
   return {
     unlocked: isProUnlocked(license),
     configured: !!PAYHIP_PRODUCT_SECRET,
     checkoutUrl: PAYHIP_CHECKOUT_URL || '',
     hasKey: !!license?.key,
-    driveBound
+    driveBound,
+    bindError,
+    driveSignedIn,
+    restored
   };
 }
 
@@ -255,7 +346,7 @@ async function activateProLicense(rawKey) {
   } else if (uses >= PRO_MAX_USES) {
     // Google Drive 綁定：序號已綁定目前登入的 Google 帳號時，視為本人換機，
     // 次數歸零重計並接管綁定；否則維持 limit（引導至自助重置頁）。
-    driveBinding = await readProBinding(true);
+    driveBinding = await readProBinding(true, { interactiveRetry: true });
     if (driveBinding?.keyHash !== keyHash) return { ok: false, error: 'limit' };
     await payhipZeroUses(key);
     await payhipAdjustUsage(key, +1);
@@ -273,39 +364,131 @@ async function activateProLicense(rawKey) {
   });
   // 已登入 Google Drive 時，把序號綁定寫入使用者自己的 Drive（appData）；
   // 未登入則略過，維持原有 Payhip 次數邏輯。
-  if (!driveBinding) driveBinding = await readProBinding();
-  await writeProBinding({
-    v: 1,
-    keyHash,
-    deviceId,
-    boundAt: driveBinding?.keyHash === keyHash ? (driveBinding.boundAt || Date.now()) : Date.now(),
-    updatedAt: Date.now()
-  });
+  let driveBound = false;
+  let bindError = null;
+  const driveAuth = await getCloudDriveAuthStatus();
+  if (driveAuth?.signedIn) {
+    if (!driveBinding) driveBinding = await readProBinding(false, { interactiveRetry: true });
+    let bindResult = await writeProBinding({
+      v: 2,
+      keyHash,
+      key,
+      deviceId,
+      boundAt: driveBinding?.keyHash === keyHash ? (driveBinding.boundAt || Date.now()) : Date.now(),
+      updatedAt: Date.now()
+    }, { interactiveRetry: true });
+    if (!bindResult.ok) {
+      bindResult = await ensureProBinding({ interactiveRetry: true });
+    }
+    driveBound = bindResult.ok === true;
+    bindError = noteProBindResult(bindResult);
+  } else {
+    lastProBindError = null;
+  }
+  await clearProTakenOverMarker();
+  await clearProRestoreAttempt();
   await pruneProOnlineIndex();
-  return { ok: true };
+  return { ok: true, driveBound, bindError: driveBound ? null : bindError };
 }
 
-async function ensureProBinding() {
+async function ensureProBinding(options = {}) {
   try {
     const license = await getProLicense();
-    if (!license?.key || !isProUnlocked(license)) return false;
+    if (!license?.key || !isProUnlocked(license)) {
+      return { ok: false, error: 'not_unlocked' };
+    }
     const keyHash = await proKeyHash(license.key);
-    const binding = await readProBinding(true);
+    const deviceId = await getDeviceId();
+    const binding = await readProBinding(true, options);
     if (binding) {
       // 已有綁定：同序號同裝置視為完成；其他情況（別組序號、已被接管）不自動覆寫，
       // 由啟用流程或重新驗證決定。
-      return binding.keyHash === keyHash && binding.deviceId === await getDeviceId();
+      if (binding.keyHash === keyHash && binding.deviceId === deviceId) {
+        if (binding.key !== license.key) {
+          // v1 綁定（只有雜湊）升級為 v2（補上序號，供換機自動還原）。
+          const upgraded = await writeProBinding({
+            v: 2,
+            keyHash,
+            key: license.key,
+            deviceId,
+            boundAt: binding.boundAt || Date.now(),
+            updatedAt: Date.now()
+          }, options);
+          noteProBindResult(upgraded);
+          return upgraded;
+        }
+        lastProBindError = null;
+        return { ok: true };
+      }
+      lastProBindError = 'binding_conflict';
+      return { ok: false, error: 'binding_conflict' };
     }
-    return writeProBinding({
-      v: 1,
+    const result = await writeProBinding({
+      v: 2,
       keyHash,
-      deviceId: await getDeviceId(),
+      key: license.key,
+      deviceId,
       boundAt: Date.now(),
       updatedAt: Date.now()
-    });
-  } catch (_) {
-    return false;
+    }, options);
+    noteProBindResult(result);
+    return result;
+  } catch (e) {
+    const error = String(e?.message || e);
+    lastProBindError = error;
+    return { ok: false, error };
   }
+}
+
+let proRestoreInFlight = null;
+
+// 已綁定 Google 帳號時自動還原 Pro：從使用者自己的 Drive appData 綁定檔讀回序號，
+// 走既有啟用流程（Payhip 驗證、同台電腦偵測、limit 接管語意完全相同），不用再輸入序號。
+async function restoreProFromBinding(options = {}) {
+  if (proRestoreInFlight) return proRestoreInFlight;
+  proRestoreInFlight = (async () => {
+    try {
+      const license = await getProLicense();
+      if (license?.key && isProUnlocked(license)) {
+        return { ok: false, error: 'already_unlocked' };
+      }
+      if (await getProTakenOverMarker()) {
+        return { ok: false, error: 'taken_over' };
+      }
+      const authStatus = await getCloudDriveAuthStatus();
+      if (authStatus?.signedIn !== true) {
+        return { ok: false, error: 'not_signed_in' };
+      }
+      const binding = await readProBinding(true, options);
+      if (!binding) {
+        return { ok: false, error: getLastProBindingError() || 'no_binding' };
+      }
+      const keyHash = String(binding.keyHash || '');
+      const attempt = await getProRestoreAttempt();
+      if (attempt?.keyHash === keyHash
+        && Date.now() - Number(attempt.at || 0) < PRO_RESTORE_RETRY_MS) {
+        return { ok: false, error: attempt.error || 'restore_throttled' };
+      }
+      if (!binding.key) {
+        await setProRestoreAttempt(keyHash, 'no_key_in_binding');
+        return { ok: false, error: 'no_key_in_binding' };
+      }
+      if (await proKeyHash(binding.key) !== keyHash) {
+        await setProRestoreAttempt(keyHash, 'binding_key_mismatch');
+        return { ok: false, error: 'binding_key_mismatch' };
+      }
+      const result = await activateProLicense(binding.key);
+      if (result.ok) {
+        await clearProRestoreAttempt();
+        return { ok: true, restored: true, driveBound: result.driveBound === true };
+      }
+      await setProRestoreAttempt(keyHash, result.error || 'restore_failed');
+      return { ok: false, error: result.error || 'restore_failed' };
+    } catch (e) {
+      return { ok: false, error: String(e?.message || e) };
+    }
+  })().finally(() => { proRestoreInFlight = null; });
+  return proRestoreInFlight;
 }
 
 async function deactivateProLicense() {
@@ -320,9 +503,13 @@ async function deactivateProLicense() {
   }
   await clearProLicense();
   if (license?.key) {
-    const binding = await readProBinding();
-    if (binding?.keyHash === await proKeyHash(license.key)) await deleteProBinding();
+    const binding = await readProBinding(true, { interactiveRetry: true });
+    if (binding?.keyHash === await proKeyHash(license.key)) {
+      await deleteProBinding({ interactiveRetry: true });
+    }
   }
+  await clearProRestoreAttempt();
+  await clearProTakenOverMarker();
   return { ok: true };
 }
 
@@ -833,6 +1020,7 @@ async function maybeRevalidateProLicense(force = false) {
     && binding.keyHash === await proKeyHash(license.key)
     && binding.deviceId !== await getDeviceId()) {
     await clearProLicense();
+    await setProTakenOverMarker();
     return;
   }
   const result = await payhipVerifyLicense(license.key);
@@ -4487,8 +4675,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg?.type === 'cloudDrive:signIn') {
       try {
         const status = await signInGoogleDrive();
-        await ensureProBinding();
+        // 登入完成立刻回覆，popup 的「登入中…」馬上結束；
+        // 自動還原/綁定在背景繼續，完成後廣播讓 popup 即時刷新。
         sendResponse({ ok: true, status });
+        (async () => {
+          try {
+            await clearProTakenOverMarker();
+            await clearProRestoreAttempt();
+            const restoreResult = await restoreProFromBinding({ interactiveRetry: true });
+            if (!restoreResult?.ok) await ensureProBinding();
+          } catch (_) {}
+          try {
+            await chrome.runtime.sendMessage({ type: 'pro:stateChanged' });
+          } catch (_) {}
+        })();
       } catch (e) {
         sendResponse({ ok: false, error: String(e?.message || e) });
       }
@@ -4587,6 +4787,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse(await deactivateProLicense());
       } catch (e) {
         sendResponse({ ok: false, error: String(e?.message || e) });
+      }
+      return;
+    }
+    if (msg?.type === 'pro:bindNow') {
+      try {
+        const result = await ensureProBinding({ interactiveRetry: true });
+        const status = await getProStatus();
+        const driveBound = status.driveBound === true;
+        sendResponse({
+          ok: driveBound,
+          driveBound,
+          bindError: driveBound
+            ? null
+            : (result?.error || status.bindError || lastProBindError || getLastProBindingError() || null)
+        });
+      } catch (e) {
+        sendResponse({ ok: false, driveBound: false, bindError: String(e?.message || e) });
       }
       return;
     }

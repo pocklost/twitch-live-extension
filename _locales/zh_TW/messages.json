@@ -1067,6 +1067,9 @@
   "proUnlockedStatus": {
     "message": "Pro 已解鎖，謝謝你的贊助！"
   },
+  "proAutoRestored": {
+    "message": "已用綁定的 Google 帳號自動啟用 Pro。"
+  },
   "proDriveBound": {
     "message": "已綁定 Google 帳號"
   },
@@ -1087,6 +1090,21 @@
   },
   "proBindSkippedNote": {
     "message": "未綁定帳號：請保管好序號，換電腦需用序號＋購買信箱重置。"
+  },
+  "proBindNowBtn": {
+    "message": "綁定 Google 帳號"
+  },
+  "proBindingNow": {
+    "message": "綁定中…"
+  },
+  "proBindFailed": {
+    "message": "綁定失敗：$DETAIL$",
+    "placeholders": {
+      "DETAIL": {
+        "content": "$1",
+        "example": "HTTP 403: Request had insufficient authentication scopes."
+      }
+    }
   },
   "proDeactivate": {
     "message": "停用"
@@ -1538,5 +1556,16 @@
   },
   "driveAuthCancelled": {
     "message": "已取消 Google 登入"
+  },
+  "googleSigningIn": {
+    "message": "登入中…"
+  },
+  "googleSignInFailed": {
+    "message": "登入失敗：$DETAIL$",
+    "placeholders": {
+      "DETAIL": {
+        "content": "$1"
+      }
+    }
   }
 }

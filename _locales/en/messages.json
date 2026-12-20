@@ -1067,6 +1067,9 @@
   "proUnlockedStatus": {
     "message": "Pro unlocked. Thank you for sponsoring!"
   },
+  "proAutoRestored": {
+    "message": "Pro was automatically activated with your bound Google account."
+  },
   "proDriveBound": {
     "message": "Bound to your Google account"
   },
@@ -1087,6 +1090,21 @@
   },
   "proBindSkippedNote": {
     "message": "Not bound to an account: keep your key safe — switching computers requires a reset with your key and purchase email."
+  },
+  "proBindNowBtn": {
+    "message": "Bind Google account"
+  },
+  "proBindingNow": {
+    "message": "Binding…"
+  },
+  "proBindFailed": {
+    "message": "Binding failed: $DETAIL$",
+    "placeholders": {
+      "DETAIL": {
+        "content": "$1",
+        "example": "HTTP 403: Request had insufficient authentication scopes."
+      }
+    }
   },
   "proDeactivate": {
     "message": "Deactivate"
@@ -1538,5 +1556,16 @@
   },
   "driveAuthCancelled": {
     "message": "Google sign-in was cancelled"
+  },
+  "googleSigningIn": {
+    "message": "Signing in…"
+  },
+  "googleSignInFailed": {
+    "message": "Sign-in failed: $DETAIL$",
+    "placeholders": {
+      "DETAIL": {
+        "content": "$1"
+      }
+    }
   }
 }

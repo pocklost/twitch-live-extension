@@ -423,12 +423,21 @@
   }
 
   ui.connect?.addEventListener('click', async () => {
+    const originalLabel = ui.connect.textContent;
     try {
+      ui.connect.disabled = true;
+      ui.connect.textContent = i18n('googleSigningIn');
       const res = await driveMessage('cloudDrive:signIn');
       auth = res.status || auth;
       await refreshAuth();
       await refreshList();
-    } catch (_) {}
+      if (typeof window.onDriveAuthChanged === 'function') window.onDriveAuthChanged();
+    } catch (e) {
+      if (ui.status) ui.status.textContent = i18n('googleSignInFailed', String(e?.message || e));
+    } finally {
+      ui.connect.disabled = false;
+      ui.connect.textContent = originalLabel;
+    }
   });
 
   ui.disconnect?.addEventListener('click', async () => {
@@ -439,6 +448,7 @@
       backups = [];
       lastBackup = null;
       renderStatus();
+      if (typeof window.onDriveAuthChanged === 'function') window.onDriveAuthChanged();
     } catch (_) {}
   });
 
@@ -473,6 +483,19 @@
   window.refreshDriveBackupI18n = function refreshDriveBackupI18n() {
     renderStatus();
     updateLayout();
+  };
+
+  // 讓 Pro 綁定閘門登入/綁定後即時同步備份區狀態。
+  window.refreshDriveAuthUI = async function refreshDriveAuthUI() {
+    try {
+      await refreshAuth();
+      if (isSignedIn()) {
+        await refreshList();
+      } else {
+        backups = [];
+        updateOpenListButton();
+      }
+    } catch (_) {}
   };
 
   if (document.readyState === 'loading') {

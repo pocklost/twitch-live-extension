@@ -1067,6 +1067,9 @@
   "proUnlockedStatus": {
     "message": "Pro 已解锁，谢谢你的赞助！"
   },
+  "proAutoRestored": {
+    "message": "已用绑定的 Google 账号自动启用 Pro。"
+  },
   "proDriveBound": {
     "message": "已绑定 Google 账号"
   },
@@ -1087,6 +1090,21 @@
   },
   "proBindSkippedNote": {
     "message": "未绑定账号：请保管好序号，换电脑需用序号＋购买邮箱重置。"
+  },
+  "proBindNowBtn": {
+    "message": "绑定 Google 账号"
+  },
+  "proBindingNow": {
+    "message": "绑定中…"
+  },
+  "proBindFailed": {
+    "message": "绑定失败：$DETAIL$",
+    "placeholders": {
+      "DETAIL": {
+        "content": "$1",
+        "example": "HTTP 403: Request had insufficient authentication scopes."
+      }
+    }
   },
   "proDeactivate": {
     "message": "停用"
@@ -1538,5 +1556,16 @@
   },
   "driveAuthCancelled": {
     "message": "已取消 Google 登录"
+  },
+  "googleSigningIn": {
+    "message": "登录中…"
+  },
+  "googleSignInFailed": {
+    "message": "登录失败：$DETAIL$",
+    "placeholders": {
+      "DETAIL": {
+        "content": "$1"
+      }
+    }
   }
 }
