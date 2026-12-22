@@ -926,8 +926,9 @@ function loadSettings() {
       type: 'updateTranslationSettings',
       settings: chatTranslationSettings
     });
-  });
+    });
 }
+
 
 function updateAllGlobalSettings() {
   const useKDisplayEl = document.getElementById('useKDisplay');
@@ -1421,6 +1422,32 @@ let scheduleLastRes = null;
 let scheduleShowUnreliable = false;
 let insightsSelectedId = '';
 let insightsWeeklyExpanded = false;
+let insightsRangeDays = 7;
+try {
+  chrome.storage.local.get(['tsn_insights_range'], (obj) => {
+    const saved = Number(obj?.tsn_insights_range);
+    if ([7, 14, 30, 90].includes(saved) && saved !== insightsRangeDays) {
+      insightsRangeDays = saved;
+      syncInsightsRangeSeg();
+      if (popupInsightsData) loadInsights();
+    }
+  });
+} catch (_) {}
+function syncInsightsRangeSeg() {
+  document.querySelectorAll('#insightsRangeSeg .schedule-subtab').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.range) === insightsRangeDays);
+  });
+}
+document.querySelectorAll('#insightsRangeSeg .schedule-subtab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const days = Number(btn.dataset.range);
+    if (![7, 14, 30, 90].includes(days) || days === insightsRangeDays) return;
+    insightsRangeDays = days;
+    syncInsightsRangeSeg();
+    try { chrome.storage.local.set({ tsn_insights_range: days }); } catch (_) {}
+    loadInsights();
+  });
+});
 let insightsCheckoutUrl = '';
 const PRO_RESET_URL = 'https://twitnot.qzz.io/reset';
 
@@ -1542,13 +1569,31 @@ function renderScheduleBody() {
       if (rel && rel.total >= 3) {
         const relText = document.createElement('span');
         relText.className = 'schedule-rel-text' + (rel.rate < 0.5 ? ' rel-low' : '');
-        relText.textContent = t('proScheduleReliability', [String(Math.round(rel.rate * 100))]);
+        relText.textContent = rel.adhered !== undefined
+          ? t('proScheduleReliabilitySample', [String(Math.round(rel.rate * 100)), String(rel.adhered), String(rel.total)])
+          : t('proScheduleReliability', [String(Math.round(rel.rate * 100))]);
         nameRow.appendChild(relText);
       }
       main.appendChild(nameRow);
       const sub = document.createElement('div');
       sub.className = 'schedule-sub';
-      sub.textContent = item.title || item.category || '';
+      const actualStartMs = item.live && item.actualStart ? Date.parse(item.actualStart) : NaN;
+      let delayText = '';
+      if (!Number.isNaN(actualStartMs)) {
+        const todayDelay = Math.round((actualStartMs - start.getTime()) / 60000);
+        delayText = Math.abs(todayDelay) <= 5
+          ? t('proScheduleDelayTodayOnTime')
+          : todayDelay > 5
+            ? t('proScheduleDelayTodayLate', [String(todayDelay)])
+            : t('proScheduleDelayTodayEarly', [String(Math.abs(todayDelay))]);
+      } else if (rel && rel.medianDelayMin !== null && rel.medianDelayMin !== undefined) {
+        delayText = Math.abs(rel.medianDelayMin) <= 5
+          ? t('proScheduleDelayOnTime')
+          : rel.medianDelayMin > 5
+            ? t('proScheduleDelayLate', [String(rel.medianDelayMin)])
+            : t('proScheduleDelayEarly', [String(Math.abs(rel.medianDelayMin))]);
+      }
+      sub.textContent = [item.title || item.category || '', delayText].filter(Boolean).join(' · ');
       if (sub.textContent) main.appendChild(sub);
       row.appendChild(main);
       if (item.live) row.classList.add('is-live');
@@ -1568,6 +1613,11 @@ function renderScheduleBody() {
         elapsed.textContent = formatElapsedLive(actualStart.getTime());
         side.appendChild(elapsed);
         ensureElapsedTicker();
+      } else if (item.lateMin > 0) {
+        const late = document.createElement('span');
+        late.className = 'schedule-late';
+        late.textContent = t('proScheduleLateNow', [String(item.lateMin)]);
+        side.appendChild(late);
       }
       row.appendChild(side);
       row.addEventListener('click', () => {
@@ -1616,9 +1666,12 @@ function renderScheduleTypical(body, typical) {
     name.textContent = item.name;
     nameRow.appendChild(name);
     main.appendChild(nameRow);
+    const fmtMin = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+    const patterns = Array.isArray(item.patterns) && item.patterns.length ? item.patterns : null;
     const sub = document.createElement('div');
     sub.className = 'schedule-sub';
     sub.textContent = t('proScheduleTypicalMeta', [formatSessionLength(item.avgMin), String(item.sessionsWeek)]);
+    sub.title = sub.textContent;
     main.appendChild(sub);
     row.appendChild(main);
     const side = document.createElement('div');
@@ -1626,12 +1679,41 @@ function renderScheduleTypical(body, typical) {
     if (item.live) row.classList.add('is-live');
     const time = document.createElement('span');
     time.className = 'schedule-time';
-    const h1 = item.hours[0];
-    const h2 = item.hours[1] ?? h1;
-    time.textContent = h1 === h2
-      ? `${String(h1).padStart(2, '0')}:00`
-      : `${String(h1).padStart(2, '0')}:00–${String(h2).padStart(2, '0')}:00`;
+    const nextPattern = patterns ? (patterns.find((p) => p.kind === item.nextKind) || patterns[0]) : null;
+    if (nextPattern) {
+      time.textContent = `${fmtMin(nextPattern.rangeStartMin)}–${fmtMin(nextPattern.rangeEndMin)}`;
+    } else {
+      const h1 = item.hours[0];
+      const h2 = item.hours[1] ?? h1;
+      time.textContent = h1 === h2
+        ? `${String(h1).padStart(2, '0')}:00`
+        : `${String(h1).padStart(2, '0')}:00–${String(h2).padStart(2, '0')}:00`;
+    }
     side.appendChild(time);
+    const stateEl = document.createElement('span');
+    stateEl.className = 'schedule-elapsed';
+    if (item.state === 'window') {
+      stateEl.textContent = t('proTypicalWindow');
+    } else if (item.state === 'maybeOff') {
+      stateEl.textContent = t('proTypicalMaybeOff');
+      stateEl.classList.add('schedule-maybe-off');
+    } else if (item.nextStartTs) {
+      const nextDate = new Date(item.nextStartTs);
+      const dayStart = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+      const dayDiff = Math.round((dayStart(nextDate) - dayStart(new Date())) / 86400000);
+      if (dayDiff >= 2) {
+        const dateText = nextDate.toLocaleDateString(uiLocaleTag(), { month: 'numeric', day: 'numeric' });
+        stateEl.textContent = `${dateText} · ${t('proTypicalInDays', [String(dayDiff)])}`;
+      } else if (dayDiff === 1) {
+        stateEl.textContent = t('proScheduleTomorrow');
+      } else {
+        const diffMin = Math.round((item.nextStartTs - Date.now()) / 60000);
+        stateEl.textContent = diffMin >= 60
+          ? t('proTypicalInHours', [String(Math.round(diffMin / 60))])
+          : t('proTypicalInMins', [String(Math.max(1, diffMin))]);
+      }
+    }
+    if (stateEl.textContent) side.appendChild(stateEl);
     row.appendChild(side);
     row.addEventListener('click', () => {
       chrome.tabs.create({ url: `https://www.twitch.tv/${item.id}` });
@@ -1665,22 +1747,64 @@ function smoothTrendPath(pts) {
 
 let trendExportData = null;
 
+function insightsBuckets(channel) {
+  const rangeDays = insightsRangeDays;
+  const bucketDays = rangeDays === 90 ? 7 : 1;
+  const bucketCount = Math.ceil(rangeDays / bucketDays);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const startDate = new Date(today);
+  startDate.setDate(startDate.getDate() - (rangeDays - 1));
+  const buckets = [];
+  for (let i = 0; i < bucketCount; i++) {
+    const date = new Date(startDate);
+    date.setDate(date.getDate() + i * bucketDays);
+    const endDate = new Date(date);
+    endDate.setDate(endDate.getDate() + bucketDays - 1);
+    buckets.push({ date, endDate, values: [], peak: 0, avg: 0, hours: 0 });
+  }
+  const series = Array.isArray(channel?.series) ? channel.series : [];
+  const nowHour = Math.floor(Date.now() / 3600000);
+  series.forEach((v, i) => {
+    if (v === null || v === undefined) return;
+    const bucketDate = new Date((nowHour - (series.length - 1 - i)) * 3600000);
+    bucketDate.setHours(0, 0, 0, 0);
+    const dayOffset = Math.round((bucketDate - startDate) / 86400000);
+    const idx = Math.floor(dayOffset / bucketDays);
+    if (idx >= 0 && idx < bucketCount) buckets[idx].values.push(v);
+  });
+  buckets.forEach((b) => {
+    b.peak = b.values.length ? Math.max(...b.values) : 0;
+    b.avg = b.values.length ? Math.round(b.values.reduce((a, x) => a + x, 0) / b.values.length) : 0;
+    b.hours = b.values.length;
+  });
+  return { buckets, bucketDays, rangeDays, startDate, endDate: today };
+}
+
+function insightsBucketLabel(bucket, idx, bucketCount) {
+  const rangeDays = insightsRangeDays;
+  if (rangeDays === 7) {
+    return idx === bucketCount - 1 ? t('proInsightsNow') : bucket.date.toLocaleDateString(uiLocaleTag(), { weekday: 'short' });
+  }
+  const step = rangeDays === 14 ? 2 : rangeDays === 30 ? 5 : 3;
+  if (idx % step !== 0 && idx !== bucketCount - 1) return '';
+  return bucket.date.toLocaleDateString(uiLocaleTag(), { month: 'numeric', day: 'numeric' });
+}
+
 function renderInsightsChart(channel) {
   const wrap = document.getElementById('insightsChart');
   const statsEl = document.getElementById('insightsStats');
   if (!wrap || !statsEl) return;
+  const { buckets: days, bucketDays, rangeDays, startDate, endDate } = insightsBuckets(channel || {});
   const rangeEl = document.getElementById('trendRange');
   if (rangeEl) {
     const fmtDate = (d) => t('proWeeklyDateFmt', [String(d.getMonth() + 1), String(d.getDate())]);
-    const endD = new Date();
-    const startD = new Date();
-    startD.setDate(startD.getDate() - 6);
-    rangeEl.textContent = `${fmtDate(startD)} – ${fmtDate(endD)}`;
+    rangeEl.textContent = `${fmtDate(startDate)} – ${fmtDate(endDate)}`;
   }
   wrap.textContent = '';
   statsEl.textContent = '';
   if (!channel) return;
-  const hasSeries = channel.series.some((v) => v !== null);
+  const hasSeries = Array.isArray(channel.series) && channel.series.some((v) => v !== null);
   if (hasSeries) {
     const W = 368;
     const H = 132;
@@ -1690,30 +1814,11 @@ function renderInsightsChart(channel) {
     const PAD_B = 8;
     const iw = W - PAD_L - PAD_R;
     const ih = H - PAD_T - PAD_B;
-    const nowHour = Math.floor(Date.now() / 3600000);
-    const dayKeyOf = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-    const days = [];
-    for (let offset = 6; offset >= 0; offset--) {
-      const date = new Date();
-      date.setDate(date.getDate() - offset);
-      days.push({ key: dayKeyOf(date), date, values: [] });
-    }
-    channel.series.forEach((v, i) => {
-      if (v === null) return;
-      const bucketDate = new Date((nowHour - (167 - i)) * 3600000);
-      const day = days.find((d) => d.key === dayKeyOf(bucketDate));
-      if (day) day.values.push(v);
-    });
-    days.forEach((d) => {
-      d.peak = d.values.length ? Math.max(...d.values) : 0;
-      d.avg = d.values.length ? Math.round(d.values.reduce((a, b) => a + b, 0) / d.values.length) : 0;
-      d.hours = d.values.length;
-    });
-    trendExportData = { channel, days, cells: null };
+    trendExportData = { channel, days, cells: null, rangeDays };
     const max = Math.max(channel.peak, 1);
     const magnitude = Math.pow(10, Math.floor(Math.log10(max)));
     const steps = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
-    const yMax = (steps.find((s) => s * magnitude >= max * 1.08) || 10) * magnitude;
+    const yMax = (steps.find((st) => st * magnitude >= max * 1.08) || 10) * magnitude;
     const y = (v) => PAD_T + ih - (v / yMax) * ih;
     const fmtK = (v) => {
       if (v < 10000) return v.toLocaleString();
@@ -1724,9 +1829,10 @@ function renderInsightsChart(channel) {
       if (lang.startsWith('zh')) return `${wan}萬`;
       return `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k`;
     };
-    const slot = iw / 7;
+    const slot = iw / days.length;
     const barW = Math.min(30, slot * 0.52);
     const cxOf = (dI) => PAD_L + slot * dI + slot / 2;
+    const showValueLabels = days.length <= 14;
 
     let svgInner = '';
     [0.25, 0.5, 0.75, 1].forEach((f) => {
@@ -1739,19 +1845,22 @@ function renderInsightsChart(channel) {
       const cx = cxOf(dI);
       if (d.peak > 0) {
         const by = y(d.peak);
-        svgInner += `<rect class="trend-bar" data-day="${dI}" x="${(cx - barW / 2).toFixed(1)}" y="${by.toFixed(1)}" width="${barW}" height="${(PAD_T + ih - by).toFixed(1)}" rx="5"/>`;
-        svgInner += `<text x="${cx}" y="${(by - 5).toFixed(1)}" text-anchor="middle" class="trend-bar-label">${fmtK(d.peak)}</text>`;
+        svgInner += `<rect class="trend-bar" data-day="${dI}" x="${(cx - barW / 2).toFixed(1)}" y="${by.toFixed(1)}" width="${barW}" height="${(PAD_T + ih - by).toFixed(1)}" rx="${Math.min(5, barW / 2)}"/>`;
+        if (showValueLabels) {
+          svgInner += `<text x="${cx}" y="${(by - 5).toFixed(1)}" text-anchor="middle" class="trend-bar-label">${fmtK(d.peak)}</text>`;
+        }
       } else {
         svgInner += `<rect class="trend-bar-empty" x="${(cx - barW / 2).toFixed(1)}" y="${PAD_T + ih - 4}" width="${barW}" height="4" rx="2"/>`;
       }
     });
-    const avgPts = days.map((d, dI) => d.peak > 0 ? { dI, px: cxOf(dI), py: y(d.avg) } : null).filter(Boolean);
+    const avgDays = days.filter((d) => d.peak > 0 && d.avg > 0);
+    const avgSpread = avgDays.length > 1 ? Math.max(...avgDays.map((d) => d.avg)) - Math.min(...avgDays.map((d) => d.avg)) : 0;
+    const avgPts = avgDays.length >= 3 || avgSpread > 0
+      ? days.map((d, dI) => (d.peak > 0 && d.avg > 0) ? { dI, px: cxOf(dI), py: y(d.avg) } : null).filter(Boolean)
+      : [];
     if (avgPts.length > 1) {
       svgInner += `<polyline points="${avgPts.map((p) => `${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(' ')}" class="trend-avg-line"/>`;
     }
-    avgPts.forEach((p) => {
-      svgInner += `<circle class="trend-avg-dot" data-day="${p.dI}" cx="${p.px.toFixed(1)}" cy="${p.py.toFixed(1)}" r="3"/>`;
-    });
 
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
@@ -1764,13 +1873,13 @@ function renderInsightsChart(channel) {
     tooltip.hidden = true;
     wrap.appendChild(tooltip);
     const bars = Array.from(svg.querySelectorAll('.trend-bar'));
-    const dots = Array.from(svg.querySelectorAll('.trend-avg-dot'));
     svg.addEventListener('mousemove', (e) => {
       const rect = svg.getBoundingClientRect();
       const px = ((e.clientX - rect.left) / rect.width) * W;
-      const dI = Math.max(0, Math.min(6, Math.floor((px - PAD_L) / slot)));
+      const dI = Math.max(0, Math.min(days.length - 1, Math.floor((px - PAD_L) / slot)));
       const d = days[dI];
-      const dateLabel = d.date.toLocaleDateString(uiLocaleTag(), { month: 'numeric', day: 'numeric' });
+      const fmtD = (dt) => dt.toLocaleDateString(uiLocaleTag(), { month: 'numeric', day: 'numeric' });
+      const dateLabel = bucketDays > 1 ? `${fmtD(d.date)} – ${fmtD(d.endDate)}` : fmtD(d.date);
       tooltip.textContent = d.peak > 0
         ? t('proInsightsDayTooltip', [dateLabel, d.peak.toLocaleString(), d.avg.toLocaleString(), String(d.hours)])
         : `${dateLabel} · ${t('proInsightsNoDataDay')}`;
@@ -1782,19 +1891,17 @@ function renderInsightsChart(channel) {
       tooltip.style.left = `${clampedX}px`;
       tooltip.style.top = `${(d.peak > 0 ? y(d.peak) : PAD_T + ih) / H * rect.height - 6}px`;
       bars.forEach((b) => b.classList.toggle('trend-bar-hover', Number(b.dataset.day) === dI));
-      dots.forEach((dot) => dot.setAttribute('r', Number(dot.dataset.day) === dI ? '4' : '3'));
     });
     svg.addEventListener('mouseleave', () => {
       tooltip.hidden = true;
       bars.forEach((b) => b.classList.remove('trend-bar-hover'));
-      dots.forEach((dot) => dot.setAttribute('r', '3'));
     });
 
     const dayRow = document.createElement('div');
     dayRow.className = 'trend-days';
     days.forEach((d, dI) => {
       const span = document.createElement('span');
-      span.textContent = dI === 6 ? t('proInsightsNow') : d.date.toLocaleDateString(uiLocaleTag(), { weekday: 'short' });
+      span.textContent = insightsBucketLabel(d, dI, days.length);
       dayRow.appendChild(span);
     });
     wrap.appendChild(dayRow);
@@ -1803,13 +1910,14 @@ function renderInsightsChart(channel) {
   const typical = channel.typicalHours?.length
     ? (channel.typicalHours.length === 1 ? fmtHour(channel.typicalHours[0]) : `${fmtHour(channel.typicalHours[0])}–${fmtHour(channel.typicalHours[channel.typicalHours.length - 1])}`)
     : '—';
+  const sessionsVal = channel.sessionsRange ?? channel.sessionsWeek;
   const cells = [
     [channel.peak ? channel.peak.toLocaleString(uiLocaleTag()) : '—', t('proInsightsPeak')],
     [channel.avg ? channel.avg.toLocaleString(uiLocaleTag()) : '—', t('proInsightsAvg')],
     [typical, t('proInsightsTypical')],
     [channel.avgSessionMin ? formatSessionLength(channel.avgSessionMin) : '—', t('proInsightsAvgSession')],
-    [channel.watchMin ? formatSessionLength(channel.watchMin) : '—', t('proInsightsWatchTotal')],
-    [channel.sessionsWeek ? String(channel.sessionsWeek) : '—', t('proInsightsSessionsWeek')]
+    [channel.watchMin ? formatSessionLength(channel.watchMin) : '—', t(rangeDays === 7 ? 'proInsightsWatchTotal' : 'proInsightsWatchRange')],
+    [sessionsVal ? String(sessionsVal) : '—', t(rangeDays === 7 ? 'proInsightsSessionsWeek' : 'proInsightsSessionsRange')]
   ];
   if (trendExportData && trendExportData.channel === channel) trendExportData.cells = cells;
   cells.forEach(([num, lbl]) => {
@@ -1821,6 +1929,7 @@ function renderInsightsChart(channel) {
     const lblEl = document.createElement('div');
     lblEl.className = 'lbl';
     lblEl.textContent = lbl;
+    lblEl.title = lbl;
     cell.appendChild(numEl);
     cell.appendChild(lblEl);
     statsEl.appendChild(cell);
@@ -1863,6 +1972,7 @@ function renderInsightsPlaceholder() {
       const lblEl = document.createElement('div');
       lblEl.className = 'lbl';
       lblEl.textContent = lbl;
+      lblEl.title = lbl;
       cell.appendChild(numEl);
       cell.appendChild(lblEl);
       statGrid.appendChild(cell);
@@ -1871,9 +1981,14 @@ function renderInsightsPlaceholder() {
   }
   const wrap = document.getElementById('insightsChart');
   if (wrap) {
-    const skelBars = [52, 40, 68, 80, 46, 58, 64].map((h, i) => {
-      const cx = 34 + (324 / 7) * i + (324 / 7) / 2;
-      return `<rect x="${(cx - 13).toFixed(1)}" y="${124 - h}" width="26" height="${h}" rx="5" fill="var(--bg-tertiary)"/>`;
+    const skelCount = insightsRangeDays === 90 ? 13 : insightsRangeDays;
+    const skelHeights = [52, 40, 68, 80, 46, 58, 64];
+    const skelSlot = 324 / skelCount;
+    const skelBarW = Math.min(26, skelSlot * 0.52);
+    const skelBars = Array.from({ length: skelCount }, (_, i) => {
+      const h = skelHeights[i % skelHeights.length];
+      const cx = 34 + skelSlot * i + skelSlot / 2;
+      return `<rect x="${(cx - skelBarW / 2).toFixed(1)}" y="${124 - h}" width="${skelBarW}" height="${h}" rx="${Math.min(5, skelBarW / 2)}" fill="var(--bg-tertiary)"/>`;
     }).join('');
     wrap.innerHTML = '<svg viewBox="0 0 368 132" xmlns="http://www.w3.org/2000/svg" role="img">'
       + skelBars
@@ -1881,16 +1996,12 @@ function renderInsightsPlaceholder() {
       + '</svg>';
     const days = document.createElement('div');
     days.className = 'trend-days';
-    for (let i = 6; i >= 0; i--) {
+    const { buckets } = insightsBuckets({});
+    buckets.forEach((b, i) => {
       const span = document.createElement('span');
-      if (i === 0) {
-        span.textContent = t('proInsightsNow');
-      } else {
-        const d = new Date(Date.now() - i * 86400000);
-        span.textContent = d.toLocaleDateString(uiLocaleTag(), { weekday: 'short' });
-      }
+      span.textContent = insightsBucketLabel(b, i, buckets.length);
       days.appendChild(span);
-    }
+    });
     wrap.appendChild(days);
   }
   const statsEl = document.getElementById('insightsStats');
@@ -1905,6 +2016,7 @@ function renderInsightsPlaceholder() {
       const lblEl = document.createElement('div');
       lblEl.className = 'lbl';
       lblEl.textContent = lbl;
+      lblEl.title = lbl;
       cell.appendChild(numEl);
       cell.appendChild(lblEl);
       statsEl.appendChild(cell);
@@ -1925,6 +2037,17 @@ function renderWeeklyReport() {
   };
   const rangeEl = document.getElementById('weeklyRange');
   if (rangeEl) rangeEl.textContent = `${fmtDate(report.weekStart)} – ${fmtDate(report.weekEnd)}`;
+  const deltaPill = document.getElementById('weeklyDelta');
+  if (deltaPill) {
+    if (report.totalWatchMin && report.prevTotalWatchMin > 0) {
+      const diff = Math.round(((report.totalWatchMin - report.prevTotalWatchMin) / report.prevTotalWatchMin) * 100);
+      deltaPill.className = `weekly-delta-pill ${diff >= 0 ? 'up' : 'down'}`;
+      deltaPill.textContent = diff >= 0 ? t('proWeeklyUp', [String(diff)]) : t('proWeeklyDown', [String(Math.abs(diff))]);
+      deltaPill.hidden = false;
+    } else {
+      deltaPill.hidden = true;
+    }
+  }
 
   if (!report.totalWatchMin) {
     const empty = document.createElement('div');
@@ -1936,30 +2059,23 @@ function renderWeeklyReport() {
 
   const statGrid = document.createElement('div');
   statGrid.className = 'stat-grid';
-  const makeStat = (numText, lblText, deltaEl) => {
+  const makeStat = (numText, lblText) => {
     const cell = document.createElement('div');
     cell.className = 'stat-cell';
     const numEl = document.createElement('div');
     numEl.className = 'num';
     numEl.textContent = numText;
-    if (deltaEl) numEl.appendChild(deltaEl);
     const lblEl = document.createElement('div');
     lblEl.className = 'lbl';
     lblEl.textContent = lblText;
+    lblEl.title = lblText;
     cell.appendChild(numEl);
     cell.appendChild(lblEl);
     return cell;
   };
-  let deltaEl = null;
-  if (report.prevTotalWatchMin > 0) {
-    const diff = Math.round(((report.totalWatchMin - report.prevTotalWatchMin) / report.prevTotalWatchMin) * 100);
-    deltaEl = document.createElement('span');
-    deltaEl.className = diff >= 0 ? 'weekly-up' : 'weekly-down';
-    deltaEl.textContent = diff >= 0 ? t('proWeeklyUp', [String(diff)]) : t('proWeeklyDown', [String(Math.abs(diff))]);
-  }
-  statGrid.appendChild(makeStat(formatSessionLength(report.totalWatchMin), t('proInsightsWatchTotal'), deltaEl));
-  statGrid.appendChild(makeStat(String(report.watchChannelCount || 0), t('proInsightsWatchChannels'), null));
-  statGrid.appendChild(makeStat(report.peakHour === null || report.peakHour === undefined ? '—' : `${String(report.peakHour).padStart(2, '0')}:00`, t('proWeeklyPeakHour'), null));
+  statGrid.appendChild(makeStat(formatSessionLength(report.totalWatchMin), t('proInsightsWatchTotal')));
+  statGrid.appendChild(makeStat(String(report.watchChannelCount || 0), t('proInsightsWatchChannels')));
+  statGrid.appendChild(makeStat(report.peakHour === null || report.peakHour === undefined ? '—' : `${String(report.peakHour).padStart(2, '0')}:00`, t('proWeeklyPeakHour')));
   body.appendChild(statGrid);
 
   const top = Array.isArray(weekly?.top) && weekly.top.length ? weekly.top : (Array.isArray(report.top) ? report.top : []);
@@ -2033,11 +2149,24 @@ async function exportWeeklyReportImage() {
   ctx.font = '700 34px "Segoe UI", "Microsoft JhengHei", sans-serif';
   ctx.textAlign = 'left';
   ctx.fillText(t('proWeeklyReport'), 36, 64);
+  const titleW = ctx.measureText(t('proWeeklyReport')).width;
   ctx.fillStyle = muted;
   ctx.font = '400 22px "Segoe UI", "Microsoft JhengHei", sans-serif';
-  ctx.textAlign = 'right';
-  ctx.fillText(`${fmtDate(report.weekStart)} – ${fmtDate(report.weekEnd)}`, W - 36, 64);
-  ctx.textAlign = 'left';
+  ctx.fillText(`${fmtDate(report.weekStart)} – ${fmtDate(report.weekEnd)}`, 36 + titleW + 16, 64);
+  if (report.prevTotalWatchMin > 0) {
+    const diff = Math.round(((report.totalWatchMin - report.prevTotalWatchMin) / report.prevTotalWatchMin) * 100);
+    const pillText = diff >= 0 ? t('proWeeklyUp', [String(diff)]) : t('proWeeklyDown', [String(Math.abs(diff))]);
+    ctx.font = '700 20px "Segoe UI", "Microsoft JhengHei", sans-serif';
+    const pillW = ctx.measureText(pillText).width + 28;
+    ctx.fillStyle = diff >= 0 ? 'rgba(0, 200, 83, 0.16)' : 'rgba(235, 4, 0, 0.16)';
+    ctx.beginPath();
+    ctx.roundRect(W - 36 - pillW, 34, pillW, 38, 19);
+    ctx.fill();
+    ctx.fillStyle = diff >= 0 ? '#00c853' : '#ff6b6b';
+    ctx.textAlign = 'center';
+    ctx.fillText(pillText, W - 36 - pillW / 2, 60);
+    ctx.textAlign = 'left';
+  }
 
   const cells = [
     [formatSessionLength(report.totalWatchMin), t('proInsightsWatchTotal')],
@@ -2058,12 +2187,6 @@ async function exportWeeklyReportImage() {
     ctx.font = '400 19px "Segoe UI", "Microsoft JhengHei", sans-serif';
     ctx.fillText(lab, x + 16, 158);
   });
-  if (report.prevTotalWatchMin > 0) {
-    const diff = Math.round(((report.totalWatchMin - report.prevTotalWatchMin) / report.prevTotalWatchMin) * 100);
-    ctx.fillStyle = diff >= 0 ? '#00c853' : '#eb0400';
-    ctx.font = '700 19px "Segoe UI", "Microsoft JhengHei", sans-serif';
-    ctx.fillText(diff >= 0 ? t('proWeeklyUp', [String(diff)]) : t('proWeeklyDown', [String(Math.abs(diff))]), 36 + 16, 196);
-  }
 
   const loadImg = (src) => new Promise((resolve) => {
     if (!src) { resolve(null); return; }
@@ -2111,26 +2234,24 @@ async function exportWeeklyReportImage() {
 
   const brandName = t('proReportBrandName');
   const brandUrl = 'twitnot.qzz.io';
-  ctx.fillStyle = muted;
-  ctx.font = '400 19px "Segoe UI", "Microsoft JhengHei", sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText(brandUrl, 36, H - 36);
   ctx.font = '700 22px "Segoe UI", "Microsoft JhengHei", sans-serif';
-  const nameW = ctx.measureText(brandName).width;
   const iconSize = 26;
-  const nameX = W - 36 - nameW;
   const iconImg = await loadImg(chrome.runtime.getURL('icons/icon128.png'));
   if (iconImg) {
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(nameX - iconSize - 8, H - 36 - 20, iconSize, iconSize, 6);
+    ctx.roundRect(36, H - 36 - 20, iconSize, iconSize, 6);
     ctx.clip();
-    ctx.drawImage(iconImg, nameX - iconSize - 8, H - 36 - 20, iconSize, iconSize);
+    ctx.drawImage(iconImg, 36, H - 36 - 20, iconSize, iconSize);
     ctx.restore();
   }
   ctx.fillStyle = text;
+  ctx.textAlign = 'left';
+  ctx.fillText(brandName, 36 + iconSize + 8, H - 36);
+  ctx.fillStyle = muted;
+  ctx.font = '400 19px "Segoe UI", "Microsoft JhengHei", sans-serif';
   ctx.textAlign = 'right';
-  ctx.fillText(brandName, W - 36, H - 36);
+  ctx.fillText(brandUrl, W - 36, H - 36);
   ctx.textAlign = 'left';
 
   const a = document.createElement('a');
@@ -2166,7 +2287,7 @@ async function exportTrendImage() {
   ctx.fillStyle = muted;
   ctx.font = '400 22px "Segoe UI", "Microsoft JhengHei", sans-serif';
   ctx.textAlign = 'right';
-  ctx.fillText(`${fmtDate(days[0].date)} – ${fmtDate(days[6].date)}`, W - 36, 64);
+  ctx.fillText(`${fmtDate(days[0].date)} – ${fmtDate(days[days.length - 1].endDate || days[days.length - 1].date)}`, W - 36, 64);
   ctx.textAlign = 'left';
 
   const loadImg = (src) => new Promise((resolve) => {
@@ -2235,7 +2356,7 @@ async function exportTrendImage() {
   ctx.lineTo(W - PAD_R, PAD_B);
   ctx.stroke();
 
-  const slot = iw / 7;
+  const slot = iw / days.length;
   const barW = Math.min(56, slot * 0.52);
   const cxOf = (dI) => PAD_L + slot * dI + slot / 2;
   days.forEach((d, dI) => {
@@ -2246,11 +2367,13 @@ async function exportTrendImage() {
       ctx.beginPath();
       ctx.roundRect(cx - barW / 2, by, barW, PAD_B - by, 8);
       ctx.fill();
-      ctx.fillStyle = text;
-      ctx.font = '400 19px "Segoe UI", "Microsoft JhengHei", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(fmtK(d.peak), cx, by - 10);
-      ctx.textAlign = 'left';
+      if (days.length <= 14) {
+        ctx.fillStyle = text;
+        ctx.font = '400 19px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(fmtK(d.peak), cx, by - 10);
+        ctx.textAlign = 'left';
+      }
     } else {
       ctx.fillStyle = dark ? '#26262b' : '#efeff1';
       ctx.beginPath();
@@ -2260,23 +2383,25 @@ async function exportTrendImage() {
     ctx.fillStyle = muted;
     ctx.font = '400 19px "Segoe UI", "Microsoft JhengHei", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(dI === 6 ? t('proInsightsNow') : d.date.toLocaleDateString(uiLocaleTag(), { weekday: 'short' }), cx, PAD_B + 30);
+    ctx.fillText(insightsBucketLabel(d, dI, days.length), cx, PAD_B + 30);
     ctx.textAlign = 'left';
   });
-  const avgPts = days.map((d, dI) => d.peak > 0 ? { px: cxOf(dI), py: y(d.avg) } : null).filter(Boolean);
+  const avgDays = days.filter((d) => d.peak > 0 && d.avg > 0);
+  const avgSpread = avgDays.length > 1 ? Math.max(...avgDays.map((d) => d.avg)) - Math.min(...avgDays.map((d) => d.avg)) : 0;
+  const avgPts = avgDays.length >= 3 || avgSpread > 0
+    ? days.map((d, dI) => (d.peak > 0 && d.avg > 0) ? { px: cxOf(dI), py: y(d.avg) } : null).filter(Boolean)
+    : [];
   if (avgPts.length > 1) {
-    ctx.strokeStyle = '#00c853';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = muted;
+    ctx.globalAlpha = 0.8;
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([8, 8]);
     ctx.beginPath();
     avgPts.forEach((pt, i) => { if (i === 0) ctx.moveTo(pt.px, pt.py); else ctx.lineTo(pt.px, pt.py); });
     ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
   }
-  avgPts.forEach((pt) => {
-    ctx.fillStyle = '#00c853';
-    ctx.beginPath();
-    ctx.arc(pt.px, pt.py, 5, 0, Math.PI * 2);
-    ctx.fill();
-  });
 
   const statCells = Array.isArray(cells) ? cells : [];
   const cellW = (W - 72 - 16) / 3;
@@ -2297,26 +2422,24 @@ async function exportTrendImage() {
 
   const brandName = t('proReportBrandName');
   const brandUrl = 'twitnot.qzz.io';
-  ctx.fillStyle = muted;
-  ctx.font = '400 19px "Segoe UI", "Microsoft JhengHei", sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText(brandUrl, 36, H - 36);
   ctx.font = '700 22px "Segoe UI", "Microsoft JhengHei", sans-serif';
-  const nameW = ctx.measureText(brandName).width;
   const iconSize = 26;
-  const nameX = W - 36 - nameW;
   const iconImg = await loadImg(chrome.runtime.getURL('icons/icon128.png'));
   if (iconImg) {
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(nameX - iconSize - 8, H - 36 - 20, iconSize, iconSize, 6);
+    ctx.roundRect(36, H - 36 - 20, iconSize, iconSize, 6);
     ctx.clip();
-    ctx.drawImage(iconImg, nameX - iconSize - 8, H - 36 - 20, iconSize, iconSize);
+    ctx.drawImage(iconImg, 36, H - 36 - 20, iconSize, iconSize);
     ctx.restore();
   }
   ctx.fillStyle = text;
+  ctx.textAlign = 'left';
+  ctx.fillText(brandName, 36 + iconSize + 8, H - 36);
+  ctx.fillStyle = muted;
+  ctx.font = '400 19px "Segoe UI", "Microsoft JhengHei", sans-serif';
   ctx.textAlign = 'right';
-  ctx.fillText(brandName, W - 36, H - 36);
+  ctx.fillText(brandUrl, W - 36, H - 36);
   ctx.textAlign = 'left';
 
   const a = document.createElement('a');
@@ -2421,6 +2544,42 @@ function renderInsightsPicker(filterText) {
       meta.appendChild(document.createTextNode(channel.peak.toLocaleString()));
     }
     row.appendChild(meta);
+    const del = document.createElement('span');
+    del.className = 'picker-row-delete';
+    del.title = t('deleteStats');
+    del.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>';
+    del.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      showConfirmDialog(t('deleteStatsConfirm').replace('$1', channel.name), async () => {
+      const res = await chrome.runtime.sendMessage({ type: 'insights:deleteChannel', id: channel.id }).catch(() => null);
+      if (res?.ok) {
+        if (!channel.tracked) {
+          if (popupInsightsData?.channels) {
+            popupInsightsData.channels = popupInsightsData.channels.filter((c) => c.id !== channel.id);
+          }
+          renderInsightsPicker(document.getElementById('insightsPickerSearch')?.value || '');
+          if (insightsSelectedId === channel.id) {
+            const next = popupInsightsData?.channels?.[0];
+            insightsSelectedId = next?.id || '';
+            if (next) { updateInsightsChannelButton(next); renderInsightsChart(next); }
+          }
+          return;
+        }
+        channel.series = (channel.series || []).map((d) => ({ ...d, peak: 0, avg: 0, hours: 0 }));
+        channel.peak = 0;
+        channel.avg = 0;
+        channel.typicalHours = [];
+        channel.avgSessionMin = null;
+        channel.sessionsWeek = 0;
+        channel.sessionsRange = 0;
+        channel.watchMin = 0;
+        channel.lastStart = null;
+        renderInsightsPicker(document.getElementById('insightsPickerSearch')?.value || '');
+        if (insightsSelectedId === channel.id) renderInsightsChart(channel);
+      }
+      });
+    });
+    row.appendChild(del);
     row.addEventListener('click', () => {
       insightsSelectedId = channel.id;
       closeInsightsPicker();
@@ -2446,7 +2605,7 @@ function updateInsightsChannelButton(channel) {
 }
 
 function loadInsights() {
-  chrome.runtime.sendMessage({ type: 'insights:get' }, (insRes) => {
+  chrome.runtime.sendMessage({ type: 'insights:get', rangeDays: insightsRangeDays }, (insRes) => {
     if (chrome.runtime.lastError || !insRes?.ok) {
       renderInsightsPlaceholder();
       return;
@@ -3254,25 +3413,8 @@ async function renderStreamList(streams, settings) {
       
       await updateLiveStreamItems(streamList, existingItems, allLiveStreams, settings);
       
-      if (favLive.length > 0 && otherLive.length > 0) {
-        const existingSep = streamList.querySelector('.fav-separator');
-        if (!existingSep) {
-        const sep = document.createElement('li');
-        sep.className = 'fav-separator';
-        sep.style.cssText = 'height:8px';
-          const firstOtherItem = streamList.querySelector(`[data-username="${getStreamItemKey(otherLive[0])}"]`);
-          if (firstOtherItem) {
-            streamList.insertBefore(sep, firstOtherItem);
-          } else {
-        streamList.appendChild(sep);
-      }
-        }
-      } else {
-        const existingSep = streamList.querySelector('.fav-separator');
-        if (existingSep) {
-          existingSep.remove();
-        }
-      }
+      const existingSep = streamList.querySelector('.fav-separator');
+      if (existingSep) existingSep.remove();
 
       const existingOfflineSection = streamList.querySelector('.offline-section');
       if (existingOfflineSection) existingOfflineSection.remove();
@@ -4143,10 +4285,7 @@ function renderChannelsList() {
               html += createChannelHTML(channel);
             });
             
-            if (favChannels.length > 0 && otherChannels.length > 0) {
-              html += '<div style="grid-column:1 / -1; height:8px;"></div>';
-            }
-            
+
             otherChannels.forEach(channel => {
               html += createChannelHTML(channel);
             });
@@ -4284,11 +4423,6 @@ function renderChannelsList() {
       if (favItems.length === 0) return;
       while (list.firstChild) list.removeChild(list.firstChild);
       favItems.forEach(it => list.appendChild(it));
-      if (otherItems.length > 0) {
-        const sep = document.createElement('div');
-        sep.style.cssText = 'grid-column:1 / -1; height:8px;';
-        list.appendChild(sep);
-      }
       otherItems.forEach(it => list.appendChild(it));
       items.forEach(it => {
         const btn = it.querySelector('.btn-fav .fav-icon');

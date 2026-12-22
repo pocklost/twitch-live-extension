@@ -1320,6 +1320,27 @@
   "proInsightsSessionsWeek": {
     "message": "本周开播次数"
   },
+  "proInsightsSessions": {
+    "message": "开播次数"
+  },
+  "proInsightsRange7": {
+    "message": "7 天"
+  },
+  "proInsightsRange14": {
+    "message": "14 天"
+  },
+  "proInsightsRange30": {
+    "message": "30 天"
+  },
+  "proInsightsRange90": {
+    "message": "90 天"
+  },
+  "proInsightsWatchRange": {
+    "message": "期间观看"
+  },
+  "proInsightsSessionsRange": {
+    "message": "期间开播次数"
+  },
   "proInsightsAudioTime": {
     "message": "背景播放"
   },
@@ -1572,7 +1593,7 @@
     "message": "检查绑定中…"
   },
   "proWeeklyReport": {
-    "message": "每周观看周报"
+    "message": "观看周报"
   },
   "proWeeklyExport": {
     "message": "导出周报图片"
@@ -1744,5 +1765,53 @@
   },
   "proDeactivateBackupHint": {
     "message": "请先按「显示」或「复制序列号」备份序列号"
+  },
+  "proScheduleReliabilitySample": {
+    "message": "准时率 $1%（$2/$3 场）"
+  },
+  "proScheduleDelayLate": {
+    "message": "通常晚 $1 分"
+  },
+  "proScheduleDelayEarly": {
+    "message": "通常早 $1 分"
+  },
+  "proScheduleDelayOnTime": {
+    "message": "通常准时"
+  },
+  "proScheduleLateNow": {
+    "message": "已晚 $1 分"
+  },
+  "proTypicalInHours": {
+    "message": "约 $1 小时后"
+  },
+  "proTypicalInMins": {
+    "message": "约 $1 分后"
+  },
+  "proTypicalWindow": {
+    "message": "通常时间中"
+  },
+  "proTypicalMaybeOff": {
+    "message": "今天可能不开了"
+  },
+  "proTypicalInDays": {
+    "message": "$1 天后"
+  },
+  "proScheduleDelayTodayLate": {
+    "message": "今天晚 $1 分"
+  },
+  "proScheduleDelayTodayEarly": {
+    "message": "今天早 $1 分"
+  },
+  "proScheduleDelayTodayOnTime": {
+    "message": "今天准时"
+  },
+  "proSyncNeedLogin": {
+    "message": "登录 Google 后可用"
+  },
+  "deleteStats": {
+    "message": "删除统计记录"
+  },
+  "deleteStatsConfirm": {
+    "message": "确定删除 $1 的全部统计记录？无法恢复。"
   }
 }

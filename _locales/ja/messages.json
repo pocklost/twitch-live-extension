@@ -718,7 +718,7 @@
     }
   },
   "noFileSelected": {
-    "message": "読み込みする書類を選択してください",
+    "message": "インポートするファイルを選択してください",
     "description": "No file selected error"
   },
   "importConfirm": {
@@ -1149,7 +1149,7 @@
     "message": "接続に失敗しました。しばらくしてから再度お試しください。"
   },
   "proNotConfigured": {
-    "message": "認証認証はまだ設定されていません。"
+    "message": "認証はまだ設定されていません。"
   },
   "vodNewNotification": {
     "message": "$1 が新しい VOD を投稿しました",
@@ -1319,6 +1319,27 @@
   },
   "proInsightsSessionsWeek": {
     "message": "今週の配信回数"
+  },
+  "proInsightsSessions": {
+    "message": "配信回数"
+  },
+  "proInsightsRange7": {
+    "message": "7日"
+  },
+  "proInsightsRange14": {
+    "message": "14日"
+  },
+  "proInsightsRange30": {
+    "message": "30日"
+  },
+  "proInsightsRange90": {
+    "message": "90日"
+  },
+  "proInsightsWatchRange": {
+    "message": "期間の視聴"
+  },
+  "proInsightsSessionsRange": {
+    "message": "期間の配信回数"
   },
   "proInsightsAudioTime": {
     "message": "裏側再生"
@@ -1572,7 +1593,7 @@
     "message": "バインド確認中…"
   },
   "proWeeklyReport": {
-    "message": "週間視聴レポート"
+    "message": "視聴レポート"
   },
   "proWeeklyExport": {
     "message": "レポート画像を保存"
@@ -1581,7 +1602,7 @@
     "message": "今週の視聴"
   },
   "proWeeklyUp": {
-    "message": "▲ 先週より $PCT$% 多い",
+    "message": "▲ 先週比 $PCT$%",
     "placeholders": {
       "PCT": {
         "content": "$1"
@@ -1589,7 +1610,7 @@
     }
   },
   "proWeeklyDown": {
-    "message": "▼ 先週より $PCT$% 少ない",
+    "message": "▼ 先週比 $PCT$%",
     "placeholders": {
       "PCT": {
         "content": "$1"
@@ -1744,5 +1765,53 @@
   },
   "proDeactivateBackupHint": {
     "message": "先に「表示」または「キーをコピー」を押してキーを控えてください"
+  },
+  "proScheduleReliabilitySample": {
+    "message": "定時率 $1%（$2/$3回）"
+  },
+  "proScheduleDelayLate": {
+    "message": "通常$1分遅れ"
+  },
+  "proScheduleDelayEarly": {
+    "message": "通常$1分早い"
+  },
+  "proScheduleDelayOnTime": {
+    "message": "通常定時"
+  },
+  "proScheduleLateNow": {
+    "message": "$1分遅れ"
+  },
+  "proTypicalInHours": {
+    "message": "約$1時間後"
+  },
+  "proTypicalInMins": {
+    "message": "約$1分後"
+  },
+  "proTypicalWindow": {
+    "message": "通常時間中"
+  },
+  "proTypicalMaybeOff": {
+    "message": "今日は休みかも"
+  },
+  "proTypicalInDays": {
+    "message": "$1日後"
+  },
+  "proScheduleDelayTodayLate": {
+    "message": "今日$1分遅れ"
+  },
+  "proScheduleDelayTodayEarly": {
+    "message": "今日$1分早い"
+  },
+  "proScheduleDelayTodayOnTime": {
+    "message": "今日は定時"
+  },
+  "proSyncNeedLogin": {
+    "message": "Googleにログインすると利用できます"
+  },
+  "deleteStats": {
+    "message": "統計記録を削除"
+  },
+  "deleteStatsConfirm": {
+    "message": "$1 の統計記録をすべて削除しますか？元に戻せません。"
   }
 }

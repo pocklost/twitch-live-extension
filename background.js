@@ -577,8 +577,8 @@ async function pruneProOnlineIndex() {
 }
 
 // ---- 數據洞察：觀眾數歷史、開播場次、觀看統計（僅存本機） ----
-const INSIGHTS_HISTORY_MS = 7 * 24 * 60 * 60 * 1000;
-const INSIGHTS_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+const INSIGHTS_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+const INSIGHTS_SESSION_MS = 90 * 24 * 60 * 60 * 1000;
 
 function insightsWeekKey(date = new Date()) {
   const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
@@ -639,7 +639,7 @@ async function recordInsights(liveMap, { twitchOk = true, kickOk = true } = {}) 
       if (open) open.end = now;
     });
 
-    const historyCutoff = Math.floor((now - INSIGHTS_HISTORY_MS) / 3600000);
+    const historyCutoff = Math.floor((now - INSIGHTS_RETENTION_MS) / 3600000);
     Object.keys(history).forEach((id) => {
       Object.keys(history[id]).forEach((h) => {
         if (Number(h) < historyCutoff) delete history[id][h];
@@ -686,7 +686,7 @@ async function recordInsights(liveMap, { twitchOk = true, kickOk = true } = {}) 
     } catch (_) {}
 
     const weekKeys = Object.keys(watchStats).sort();
-    while (weekKeys.length > 4) delete watchStats[weekKeys.shift()];
+    while (weekKeys.length > 14) delete watchStats[weekKeys.shift()];
 
     await tracker.write({
       [STORAGE.viewerHistory]: history,
@@ -771,6 +771,43 @@ function computePatternHours(sessionsForId) {
   const offset = (ts) => (minuteOfDay(ts) - best.startMin + 1440) % 1440;
   const hours = [...new Set(best.list.slice().sort((a, b) => offset(a) - offset(b)).map((ts) => new Date(ts).getHours()))];
   return hours;
+}
+
+// Strict pattern range for one day-kind ('all' | 'weekday' | 'weekend').
+// Returns null unless the evidence is clear: enough distinct days and a
+// 90-minute cluster holding at least 3 starts. Weekend uses a 14-day
+// window because a 5-day window holds at most 2 weekend days.
+function computePatternRange(sessionsForId, kind) {
+  const starts = (sessionsForId || []).map((x) => x?.start).filter(Boolean);
+  if (starts.length < 3) return null;
+  const now = Date.now();
+  if (Math.max(...starts) < now - 7 * 24 * 60 * 60 * 1000) return null;
+  const dayKey = (ts) => { const d = new Date(ts); return d.getFullYear() * 372 + d.getMonth() * 31 + d.getDate(); };
+  const minuteOfDay = (ts) => { const d = new Date(ts); return d.getHours() * 60 + d.getMinutes(); };
+  const isWeekend = (ts) => { const d = new Date(ts).getDay(); return d === 0 || d === 6; };
+  const windowMs = (kind === 'weekend' ? 14 : 5) * 24 * 60 * 60 * 1000;
+  const recent = starts.filter((ts) => ts >= now - windowMs
+    && (kind === 'all' || (kind === 'weekend') === isWeekend(ts)));
+  if (new Set(recent.map(dayKey)).size < 3) return null;
+  let best = null;
+  recent.forEach((ts) => {
+    const startMin = minuteOfDay(ts);
+    const inWindow = recent.filter((x) => {
+      const m = minuteOfDay(x);
+      return startMin + 90 >= 1440 ? (m >= startMin || m <= (startMin + 90) % 1440) : (m >= startMin && m <= startMin + 90);
+    });
+    if (inWindow.length < 3) return;
+    const latestInWindow = Math.max(...inWindow);
+    if (!best || inWindow.length > best.list.length || (inWindow.length === best.list.length && latestInWindow > best.latest)) {
+      best = { list: inWindow, latest: latestInWindow, startMin };
+    }
+  });
+  if (!best) return null;
+  const offsets = best.list.map((ts) => (minuteOfDay(ts) - best.startMin + 1440) % 1440);
+  const rangeStartMin = (best.startMin + Math.min(...offsets)) % 1440;
+  const rangeEndMin = (best.startMin + Math.max(...offsets)) % 1440;
+  const hours = [...new Set(best.list.slice().sort((a, b) => ((minuteOfDay(a) - best.startMin + 1440) % 1440) - ((minuteOfDay(b) - best.startMin + 1440) % 1440)).map((ts) => new Date(ts).getHours()))];
+  return { kind, rangeStartMin, rangeEndMin, hours, count: best.list.length };
 }
 
 function computeWeekdayPattern(sessionsForId) {
@@ -904,7 +941,18 @@ function formatPatternText(hours) {
   return tsnI18n('proPatternEstimate', [range]);
 }
 
-async function buildInsights() {
+function isoWeekMondayMs(weekKey) {
+  const m = /^(\d{4})-W(\d{2})$/.exec(String(weekKey || ''));
+  if (!m) return null;
+  const jan4 = Date.UTC(Number(m[1]), 0, 4);
+  const day = new Date(jan4).getUTCDay() || 7;
+  const firstMonday = jan4 - (day - 1) * 86400000;
+  return firstMonday + (Number(m[2]) - 1) * 7 * 86400000;
+}
+
+async function buildInsights(rangeDays = 7) {
+  const range = [7, 14, 30, 90].includes(rangeDays) ? rangeDays : 7;
+  const rangeMs = range * 24 * 60 * 60 * 1000;
   const obj = await tracker.read([STORAGE.viewerHistory, STORAGE.streamSessions, STORAGE.watchStats, STORAGE.cachedStreams, STORAGE.channels, STORAGE.kickChannels]);
   const history = obj[STORAGE.viewerHistory] || {};
   const sessions = obj[STORAGE.streamSessions] || {};
@@ -988,7 +1036,7 @@ async function buildInsights() {
     let peak = 0;
     let sum = 0;
     let count = 0;
-    for (let h = nowHour - 167; h <= nowHour; h++) {
+    for (let h = nowHour - (range * 24 - 1); h <= nowHour; h++) {
       const v = buckets[String(h)];
       if (v === undefined) {
         series.push(null);
@@ -1002,11 +1050,12 @@ async function buildInsights() {
     const list = id.startsWith('kick:')
       ? (sessions[id] || [])
       : mergeSessions(sessions[id] || [], vodMap[id] || []);
-    const closed = list.filter((x) => x.end && x.end > x.start);
+    const closed = list.filter((x) => x.end && x.end > x.start && x.start >= now - rangeMs);
     const avgSessionMin = closed.length
       ? Math.round(closed.reduce((acc, x) => acc + (x.end - x.start), 0) / closed.length / 60000)
       : null;
-    const sessionsWeek = list.filter((x) => x.start >= now - INSIGHTS_HISTORY_MS).length;
+    const sessionsWeek = list.filter((x) => x.start >= now - 7 * 24 * 60 * 60 * 1000).length;
+    const sessionsRange = list.filter((x) => x.start >= now - rangeMs).length;
     channels.push({
       id,
       name: nameById[id] || id.replace(/^kick:/, ''),
@@ -1014,6 +1063,7 @@ async function buildInsights() {
       live: id in liveById,
       viewers: liveById[id] || 0,
       platform: id.startsWith('kick:') ? 'kick' : 'twitch',
+      tracked: id.startsWith('kick:') ? kickSlugs.includes(id.slice(5)) : channelLogins.includes(id),
       peak,
       avg: count ? Math.round(sum / count) : 0,
       series,
@@ -1026,8 +1076,13 @@ async function buildInsights() {
         vodCache.fetchedFresh.has(id) || list.some((x) => x?.start && x.start >= now - 14 * 24 * 60 * 60 * 1000)
       ),
       avgSessionMin,
-      watchMin: watchMinOf(week[id]),
+      watchMin: range <= 7 ? watchMinOf(week[id]) : Object.entries(watchStats).reduce((acc, [wk, wv]) => {
+        const monday = isoWeekMondayMs(wk);
+        if (monday === null || monday > now || monday + 7 * 86400000 <= now - rangeMs) return acc;
+        return acc + watchMinOf(wv?.[id]);
+      }, 0),
       sessionsWeek,
+      sessionsRange,
       lastStart: list.length ? Math.max(...list.map((x) => x.start)) : null
     });
   });
@@ -1060,6 +1115,7 @@ async function buildInsights() {
     return d.getTime();
   })();
   return {
+    rangeDays: range,
     channels: channels.slice(0, 300),
     weekly: {
       top: weeklyTop,
@@ -1320,7 +1376,7 @@ async function runDriveSync(force = false) {
         const remoteSec = remoteSections.favorites;
         const localFavEmpty = !local.data.channels.length && !local.data.kickChannels.length && !Object.keys(local.data.favorites).length;
         const remoteFavHasData = !!(remoteSec?.data && ((remoteSec.data.channels || []).length || (remoteSec.data.kickChannels || []).length || Object.keys(remoteSec.data.favorites || {}).length));
-        if (remoteSec && remoteSec.data && (Number(remoteSec.updatedAt || 0) > local.updatedAt || (localFavEmpty && remoteFavHasData))) {
+        if (remoteSec && remoteSec.data && (Number(remoteSec.updatedAt || 0) > local.updatedAt || (localFavEmpty && remoteFavHasData) || (!state.lastSyncAt && remoteFavHasData))) {
           applied[STORAGE.channels] = Array.isArray(remoteSec.data.channels) ? remoteSec.data.channels : [];
           applied[STORAGE.kickChannels] = Array.isArray(remoteSec.data.kickChannels) ? remoteSec.data.kickChannels : [];
           if (remoteSec.data.favorites && typeof remoteSec.data.favorites === 'object') applied.tsn_favorites = remoteSec.data.favorites;
@@ -1343,7 +1399,7 @@ async function runDriveSync(force = false) {
         const remoteSec = remoteSections.settings;
         const localSettingsEmpty = !Object.keys(syncableSettings).length && !Object.keys(local.data.notificationSettings).length;
         const remoteSettingsHasData = !!(remoteSec?.data && Object.keys(remoteSec.data.settings || remoteSec.data).length);
-        if (remoteSec && remoteSec.data && (Number(remoteSec.updatedAt || 0) > local.updatedAt || (localSettingsEmpty && remoteSettingsHasData))) {
+        if (remoteSec && remoteSec.data && (Number(remoteSec.updatedAt || 0) > local.updatedAt || (localSettingsEmpty && remoteSettingsHasData) || (!state.lastSyncAt && remoteSettingsHasData))) {
           const remoteSettings = remoteSec.data.settings && typeof remoteSec.data.settings === 'object' ? remoteSec.data.settings : remoteSec.data;
           applied[STORAGE.settings] = { ...remoteSettings, proSyncEnabled, proSyncFavorites, proSyncSettings, proSyncStats };
           if (remoteSec.data.notificationSettings && typeof remoteSec.data.notificationSettings === 'object') applied[STORAGE.notificationSettings] = remoteSec.data.notificationSettings;
@@ -1675,13 +1731,23 @@ function computeScheduleReliability(segments, sessionsForId, trusted) {
   if (!coversWindow) return null;
   const tolerance = 60 * 60 * 1000;
   let adhered = 0;
+  const delays = [];
   past.forEach((seg) => {
     const start = new Date(seg.start).getTime();
     const end = new Date(seg.end).getTime();
-    const hit = (sessionsForId || []).some((x) => x?.start && x?.end && x.start <= end + tolerance && x.end >= start - tolerance);
-    if (hit) adhered++;
+    const hits = (sessionsForId || []).filter((x) => x?.start && x?.end && x.start <= end + tolerance && x.end >= start - tolerance);
+    if (hits.length) {
+      adhered++;
+      const nearest = hits.reduce((a, b) => (Math.abs(b.start - start) < Math.abs(a.start - start) ? b : a));
+      delays.push((nearest.start - start) / 60000);
+    }
   });
-  return { rate: adhered / past.length, total: past.length };
+  let medianDelayMin = null;
+  if (delays.length >= 5) {
+    const sorted = delays.slice().sort((a, b) => a - b);
+    medianDelayMin = Math.round(sorted[Math.floor(sorted.length / 2)]);
+  }
+  return { rate: adhered / past.length, total: past.length, adhered, medianDelayMin };
 }
 
 let scheduleRefreshInFlight = null;
@@ -1783,17 +1849,23 @@ async function buildScheduleUpcoming(showUnreliable) {
   });
   const now = Date.now();
   const items = [];
+  const reliableScheduleIds = new Set();
   let unreliableCount = 0;
   logins.forEach((login) => {
     const segments = scheduleMap[login] || [];
     if (!segments.length) return;
     const list = mergeSessions(sessions[login] || [], vodCache.map[login] || []);
-    const trusted = vodCache.fetchedFresh.has(login) || list.some((x) => x?.start && x.start >= now - 14 * 24 * 60 * 60 * 1000);
-    const reliability = computeScheduleReliability(segments, list, trusted);
+    // Reliability verdict needs a VOD baseline: without VOD records there is
+    // no ground truth for whether past segments actually streamed (local
+    // tracking misses everything while the browser is closed), so no verdict.
+    const vodList = vodCache.map[login] || [];
+    const trusted = vodCache.fetchedFresh.has(login) && vodList.length > 0;
+    const reliability = computeScheduleReliability(segments, vodList, trusted);
     // Strict: no verdict (insufficient VOD/session evidence) also hides the
     // channel by default; only verified-punctual schedules show.
     const unverified = !reliability || reliability.rate < 0.5;
     if (unverified) unreliableCount++;
+    if (!unverified) reliableScheduleIds.add(login);
     if (unverified && !showUnreliable) return;
     const todayKey = new Date(now).toDateString();
     const streamedTodayEnded = !liveSet.has(login) && list.some((x) => x?.start && x?.end && x.end <= now && new Date(x.start).toDateString() === todayKey);
@@ -1810,6 +1882,7 @@ async function buildScheduleUpcoming(showUnreliable) {
         name: nameById[login] || login,
         avatar: avatarById[login] || '',
         live: isLiveNow && (start <= now || startsToday),
+        lateMin: !isLiveNow && start < now && end > now ? Math.round((now - start) / 60000) : 0,
         actualStart: isLiveNow ? (liveStartMap[login] || '') : '',
         reliability,
         start: seg.start,
@@ -1821,37 +1894,82 @@ async function buildScheduleUpcoming(showUnreliable) {
   });
   items.sort((a, b) => new Date(a.start) - new Date(b.start));
   const typical = [];
+  const patternNext = (pattern) => {
+    // Next occurrence of the pattern window (start), matching its day-kind.
+    for (let add = 0; add < 8; add++) {
+      const d = new Date(now + add * 86400000);
+      const weekend = d.getDay() === 0 || d.getDay() === 6;
+      if (pattern.kind !== 'all' && (pattern.kind === 'weekend') !== weekend) continue;
+      const startTs = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(pattern.rangeStartMin / 60), pattern.rangeStartMin % 60).getTime();
+      const endTs = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(pattern.rangeEndMin / 60), pattern.rangeEndMin % 60).getTime()
+        + (pattern.rangeEndMin < pattern.rangeStartMin ? 86400000 : 0);
+      if (endTs > now) return { startTs, endTs, isToday: add === 0 };
+    }
+    return null;
+  };
   logins.forEach((login) => {
-    const list = mergeSessions(sessions[login] || [], vodCache.map[login] || []);
-    const hours = computePatternHours(list);
-    if (!hours) return;
+    if (reliableScheduleIds.has(login)) return;
+    // No VOD baseline, no prediction: typical-start is computed from VOD
+    // records only. Locally tracked sessions alone never qualify a channel.
+    const vodList = vodCache.map[login] || [];
+    if (vodList.length < 3) return;
+    const list = vodList;
+    const weekday = computePatternRange(list, 'weekday');
+    const weekend = computePatternRange(list, 'weekend');
+    let patterns = [];
+    if (weekday && weekend) {
+      const startDiff = Math.abs(weekday.rangeStartMin - weekend.rangeStartMin);
+      patterns = startDiff <= 30
+        ? [computePatternRange(list, 'all') || weekday]
+        : [weekday, weekend];
+    } else if (weekday || weekend) {
+      patterns = [weekday || weekend];
+    } else {
+      const all = computePatternRange(list, 'all');
+      if (all) patterns = [all];
+    }
+    if (!patterns.length) return;
     const durations = list.filter((x) => x?.start && x?.end && x.end > x.start).map((x) => x.end - x.start);
     const avgMin = durations.length ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length / 60000) : 0;
     const weekAgo = now - 7 * 24 * 60 * 60 * 1000;
     const sessionsWeek = list.filter((x) => x?.start && x.start >= weekAgo).length;
     if (!sessionsWeek) return;
     if (liveSet.has(login)) return;
+    const todayKey = new Date(now).toDateString();
+    const streamedToday = mergeSessions(sessions[login] || [], vodList)
+      .some((x) => x?.start && new Date(x.start).toDateString() === todayKey);
+    let next = null;
+    patterns.forEach((pattern) => {
+      const occ = patternNext(pattern);
+      if (occ && (!next || occ.startTs < next.occ.startTs)) next = { pattern, occ };
+    });
+    if (!next) return;
+    let state = 'upcoming';
+    if (next.occ.isToday && now >= next.occ.startTs && now <= next.occ.endTs) state = 'window';
+    const todayWeekend = [0, 6].includes(new Date(now).getDay());
+    const todayPattern = patterns.find((p) => p.kind === 'all' || (p.kind === 'weekend') === todayWeekend);
+    if (state === 'upcoming' && todayPattern && todayPattern.count >= 4 && !streamedToday) {
+      const d = new Date(now);
+      const todayEnd = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(todayPattern.rangeEndMin / 60), todayPattern.rangeEndMin % 60).getTime()
+        + (todayPattern.rangeEndMin < todayPattern.rangeStartMin ? 86400000 : 0);
+      if (now > todayEnd + 3600000) state = 'maybeOff';
+    }
     typical.push({
       id: login,
       name: nameById[login] || login,
       avatar: avatarById[login] || '',
-      live: liveSet.has(login),
-      hours,
+      live: false,
+      hours: next.pattern.hours,
+      patterns,
+      nextKind: next.pattern.kind,
+      nextStartTs: next.occ.startTs,
+      state,
       avgMin,
       sessionsWeek,
       sessionCount: list.length
     });
   });
-  const nextTypicalStart = (hours) => {
-    const base = new Date(now);
-    let best = Infinity;
-    hours.forEach((h) => {
-      const candidate = new Date(base.getFullYear(), base.getMonth(), base.getDate(), h, 0, 0, 0).getTime();
-      best = Math.min(best, candidate > now ? candidate : candidate + 86400000);
-    });
-    return best;
-  };
-  typical.sort((a, b) => (b.live - a.live) || (nextTypicalStart(a.hours) - nextTypicalStart(b.hours)));
+  typical.sort((a, b) => a.nextStartTs - b.nextStartTs);
   return { items: items.slice(0, 120), unreliableCount, typical };
 }
 
@@ -4167,6 +4285,31 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   };
 
   (async () => {
+    if (msg?.type === 'insights:deleteChannel') {
+      try {
+        const id = String(msg.id || '').toLowerCase();
+        if (!id) { sendResponse({ ok: false }); return; }
+        const obj = await tracker.read([STORAGE.viewerHistory, STORAGE.streamSessions, STORAGE.vodSessions, STORAGE.watchStats]);
+        const history = obj[STORAGE.viewerHistory] || {};
+        const sessions = obj[STORAGE.streamSessions] || {};
+        const vodSessions = obj[STORAGE.vodSessions] || {};
+        const watchStats = obj[STORAGE.watchStats] || {};
+        delete history[id];
+        delete sessions[id];
+        delete vodSessions[id];
+        Object.values(watchStats).forEach((week) => { if (week && typeof week === 'object') delete week[id]; });
+        await tracker.write({
+          [STORAGE.viewerHistory]: history,
+          [STORAGE.streamSessions]: sessions,
+          [STORAGE.vodSessions]: vodSessions,
+          [STORAGE.watchStats]: watchStats
+        });
+        sendResponse({ ok: true });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e?.message || e) });
+      }
+      return;
+    }
     if (msg?.type === 'streams:list') {
       try {
         const cached = await tracker.read([STORAGE.cachedStreams, STORAGE.cachedAt, STORAGE.settings, STORAGE.accessToken, STORAGE.tokenExpiry]);
@@ -5380,7 +5523,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       try {
         const license = await getProLicense();
         const unlocked = isProUnlocked(license);
-        sendResponse({ ok: true, unlocked, ...(await buildInsights()) });
+        sendResponse({ ok: true, unlocked, ...(await buildInsights(msg.rangeDays)) });
       } catch (e) {
         sendResponse({ ok: false, error: String(e?.message || e) });
       }

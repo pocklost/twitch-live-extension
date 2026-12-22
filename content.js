@@ -145,6 +145,10 @@ const sharedChatSourceState = {
   roomIdByLogin: new Map(),
   loginByRoomId: new Map(),
   sourceRoomByUserLogin: new Map(),
+  seenSourceRooms: new Set(),
+  displayNameByKey: new Map(),
+  lastPath: '',
+  roomResolveInflight: new Set(),
   ircTapInstalled: false,
   isMutating: false,
   colorPalette: ['#9146FF', '#E91E63', '#00BCD4', '#FF9800', '#4CAF50', '#FF5722', '#9C27B0', '#3F51B5'],
@@ -190,6 +194,7 @@ const sharedChatSource = {
       if (typeof payload !== 'string') return;
       this.parseIrcPayload(payload);
     });
+    window.dispatchEvent(new CustomEvent('__tsn_shared_irc_ready'));
   },
 
   parseIrcPayload(payload) {
@@ -200,6 +205,11 @@ const sharedChatSource = {
       if (!parsed) continue;
       if (!parsed.userLogin || !parsed.sourceRoomId) continue;
       sharedChatSourceState.sourceRoomByUserLogin.set(parsed.userLogin, parsed.sourceRoomId);
+      sharedChatSourceState.seenSourceRooms.add(parsed.sourceRoomId);
+      if (sharedChatSourceState.seenSourceRooms.size >= 2) sharedChatSourceState.ready = true;
+      if (!sharedChatSourceState.loginByRoomId.has(parsed.sourceRoomId)) {
+        this.resolveLoginForRoomId(parsed.sourceRoomId);
+      }
       if (sharedChatSourceState.sourceRoomByUserLogin.size > 8000) {
         const oldest = sharedChatSourceState.sourceRoomByUserLogin.keys().next().value;
         if (oldest) sharedChatSourceState.sourceRoomByUserLogin.delete(oldest);
@@ -310,13 +320,17 @@ const sharedChatSource = {
 
   refreshSharedChannelsFromHeader() {
     const next = new Set();
-    const buttons = document.querySelectorAll('.stream-chat-header [aria-haspopup="dialog"][role="button"][aria-label]');
+    const buttons = document.querySelectorAll('[aria-haspopup="dialog"][role="button"][aria-label]');
+    let participantCount = 0;
     for (const btn of buttons) {
       const label = btn.getAttribute('aria-label') || '';
+      const display = this.extractParticipantDisplayName(label);
+      if (!display) continue;
+      participantCount++;
       const login = this.extractChannelNameFromAvatarLabel(label);
-      if (!login) continue;
-      const lower = login.toLowerCase();
+      const lower = (login || display).toLowerCase();
       next.add(lower);
+      sharedChatSourceState.displayNameByKey.set(lower, display);
 
       const headerIcon =
         this.extractImageUrlFromElement(btn.querySelector('img')) ||
@@ -329,7 +343,10 @@ const sharedChatSource = {
       this.updateRoomMappingForLogin(lower);
     }
     sharedChatSourceState.sharedChannels = next;
-    sharedChatSourceState.ready = next.size >= 2;
+    sharedChatSourceState.ready = participantCount >= 2
+      || next.size >= 2
+      || sharedChatSourceState.seenSourceRooms.size >= 2
+      || (next.size >= 1 && sharedChatSourceState.seenSourceRooms.size >= 1);
   },
 
   processBacklog(limit = 60) {
@@ -434,6 +451,19 @@ const sharedChatSource = {
     return (parts[0] || '').toLowerCase();
   },
 
+  extractParticipantDisplayName(label) {
+    const raw = String(label || '').trim();
+    const match = raw.match(/(?:共享聊天室參與者|shared chat participant|共同チャットの参加者|공유 채팅 참여자)\s+(.+)$/i);
+    return match ? match[1].trim() : null;
+  },
+
+  extractSentFromChannel(messageNode) {
+    const btn = messageNode.querySelector('.chat-line__username-container button[aria-label], button[data-a-target="chat-message-username"], .chat-author__display-name');
+    const label = btn?.getAttribute?.('aria-label') || btn?.getAttribute?.('title') || '';
+    const match = String(label).match(/Sent from\s+(.+)$/i);
+    return match ? match[1].trim() : null;
+  },
+
   extractChannelNameFromAvatarLabel(label) {
     const trimmed = String(label || '').trim();
     if (!trimmed) return null;
@@ -491,10 +521,12 @@ const sharedChatSource = {
   },
 
   findAvatarFromHeader(channelName) {
-    const avatarContainers = document.querySelectorAll('.stream-chat-header [aria-haspopup="dialog"][role="button"]');
+    const avatarContainers = document.querySelectorAll('[aria-haspopup="dialog"][role="button"][aria-label]');
     for (const container of avatarContainers) {
       const label = container.getAttribute('aria-label') || '';
-      if (this.extractChannelNameFromAvatarLabel(label) !== channelName.toLowerCase()) continue;
+      const display = this.extractParticipantDisplayName(label);
+      if (this.extractChannelNameFromAvatarLabel(label) !== channelName.toLowerCase()
+        && (display || '').toLowerCase() !== channelName.toLowerCase()) continue;
       const img = container.querySelector('img');
       const imgUrl = this.extractImageUrlFromElement(img);
       if (imgUrl) return imgUrl;
@@ -596,6 +628,34 @@ const sharedChatSource = {
     return task;
   },
 
+  async resolveLoginForRoomId(roomId) {
+    const id = String(roomId || '');
+    if (!id || sharedChatSourceState.roomResolveInflight.has(id)) return;
+    sharedChatSourceState.roomResolveInflight.add(id);
+    try {
+      const response = await fetch(SHARED_CHAT_GQL_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Client-ID': SHARED_CHAT_GQL_CLIENT_ID },
+        body: JSON.stringify({
+          query: 'query SharedChatUserById($id: ID!) { user(id: $id) { login profileImageURL(width: 70) } }',
+          variables: { id }
+        })
+      });
+      if (!response.ok) return;
+      const data = await response.json();
+      const user = data?.data?.user;
+      if (!user?.login) return;
+      const login = String(user.login).toLowerCase();
+      sharedChatSourceState.loginByRoomId.set(id, login);
+      sharedChatSourceState.roomIdByLogin.set(login, id);
+      if (user.profileImageURL) this.getStreamerInfo(login).icon = user.profileImageURL;
+      this.processBacklog(60);
+    } catch (_) {
+    } finally {
+      sharedChatSourceState.roomResolveInflight.delete(id);
+    }
+  },
+
   getStreamerInfo(name) {
     const lowerName = name.toLowerCase();
     if (!sharedChatSourceState.iconCache.has(lowerName)) {
@@ -618,6 +678,13 @@ const sharedChatSource = {
 
       const cachedSource = sharedChatSourceState.userSourceCache.get(userLogin);
       if (cachedSource) return cachedSource;
+    }
+
+    const sentFrom = this.extractSentFromChannel(messageNode);
+    if (sentFrom) {
+      const key = sentFrom.toLowerCase();
+      sharedChatSourceState.displayNameByKey.set(key, sentFrom);
+      return key;
     }
 
     const byRoom = messageNode.getAttribute('data-room');
@@ -677,7 +744,7 @@ const sharedChatSource = {
     const host = this.findBadgeHost(messageNode) || messageNode;
     host.insertBefore(badge, host.firstChild);
 
-    badge.title = `Source: ${streamerName}`;
+    badge.title = `Source: ${sharedChatSourceState.displayNameByKey.get(streamerName.toLowerCase()) || streamerName}`;
     let iconUrl = null;
     try { const u = new URL(info.icon); if (u.protocol === 'https:') iconUrl = u.href; } catch (_) {}
     if (iconUrl) {
@@ -705,6 +772,7 @@ const sharedChatSource = {
   async identifyMessage(messageNode) {
     if (!messageNode || !sharedChatSourceState.enabled) return;
     if (!sharedChatSourceState.ready) return;
+    if (messageNode.dataset.tsnSourceTagged && messageNode.querySelector('.tsn-source-badge')) return;
     const streamerName =
       messageNode.dataset.tsnSourceTagged ||
       this.getStreamerNameFromMessage(messageNode);
@@ -770,6 +838,13 @@ const sharedChatSource = {
     if (!sharedChatSourceState.refreshTimer) {
       sharedChatSourceState.refreshTimer = setInterval(() => {
         if (!sharedChatSourceState.enabled) return;
+        if (sharedChatSourceState.lastPath !== location.pathname) {
+          sharedChatSourceState.lastPath = location.pathname;
+          sharedChatSourceState.seenSourceRooms.clear();
+          sharedChatSourceState.sourceRoomByUserLogin.clear();
+          sharedChatSourceState.userSourceCache.clear();
+          sharedChatSourceState.ready = false;
+        }
         this.refreshSharedChannelsFromHeader();
         const nextContainer = this.findChatContainer();
         if (nextContainer && nextContainer !== sharedChatSourceState.chatContainer) {
@@ -778,6 +853,7 @@ const sharedChatSource = {
         }
         this.repairMissingBadges(40);
         this.repairMissingIcons(40);
+        if (sharedChatSourceState.ready) this.processBacklog(40);
       }, 1500);
     }
 
@@ -866,14 +942,15 @@ const translatorState = {
   watcher: null,
   originalTexts: new Map(),
   translatedElements: new Map(),
-  maxCacheSize: 500,
+  maxCacheSize: 3000,
   maxTranslatedElements: 150,
   maxOriginalTexts: 150,
-  cacheTTL: 3600000,
+  cacheTTL: 86400000,
   cacheLoaded: false,
   bootstrapped: false,
   customPrefix: '',
   messageQueue: [],
+  providerByText: new Map(),
   queuedElements: new Set(),
   queueProcessing: false,
   mutationDebounceTimer: null,
@@ -1170,7 +1247,10 @@ const translationService = {
       translatorState.cache.delete(key);
       return null;
     }
-        return entry.v;
+    translatorState.cache.delete(key);
+    translatorState.cache.set(key, entry);
+    if (entry.p) translatorState.providerByText.set(text, entry.p);
+    return entry.v;
   },
 
   setCached(text, targetLang, provider, value) {
@@ -1179,7 +1259,7 @@ const translationService = {
       const firstKey = translatorState.cache.keys().next().value;
       if (firstKey) translatorState.cache.delete(firstKey);
     }
-    translatorState.cache.set(key, { v: value, ts: Date.now() });
+    translatorState.cache.set(key, { v: value, ts: Date.now(), p: translatorState.providerByText.get(text) || provider });
     this.scheduleCachePersist();
   },
 
@@ -1259,13 +1339,30 @@ const translationService = {
       }
 
       if (textUtils.hasEmoji(text)) {
-        needEmoji.push(text);
+        if (!needEmoji.includes(text)) needEmoji.push(text);
       } else if (!needNetwork.includes(text)) {
         needNetwork.push(text);
       }
     }
 
-    const apiBatches = this.splitTextsIntoApiBatches(needNetwork);
+    const waitingOnInflight = [];
+    const freshNetwork = [];
+    for (const text of needNetwork) {
+      const key = this.cacheKey(text, targetLang, provider);
+      if (translatorState.inflight.has(key)) {
+        waitingOnInflight.push(
+          translatorState.inflight.get(key).then((value) => results.set(text, value ?? text)).catch(() => results.set(text, text))
+        );
+      } else {
+        freshNetwork.push(text);
+      }
+    }
+    const apiBatches = this.splitTextsIntoApiBatches(freshNetwork);
+    const batchResolvers = new Map();
+    for (const text of freshNetwork) {
+      const key = this.cacheKey(text, targetLang, provider);
+      translatorState.inflight.set(key, new Promise((resolve) => batchResolvers.set(text, resolve)));
+    }
     await this.mapWithConcurrency(apiBatches, async (batch) => {
       const inflightKey = `batch:${provider}:${targetLang}:${batch.join(BATCH_TEXT_SEPARATOR)}`;
       let translated;
@@ -1284,14 +1381,17 @@ const translationService = {
         const value = translated[index] ?? text;
         this.setCached(text, targetLang, provider, value);
         results.set(text, value);
+        batchResolvers.get(text)?.(value);
+        translatorState.inflight.delete(this.cacheKey(text, targetLang, provider));
       });
     }, 3);
+    await Promise.all(waitingOnInflight);
 
-    for (const text of needEmoji) {
-      if (results.has(text)) continue;
+    await this.mapWithConcurrency(needEmoji, async (text) => {
+      if (results.has(text)) return;
       const value = await this.translateText(text, targetLang, provider);
       results.set(text, value);
-    }
+    }, 6);
 
     return results;
   },
@@ -1468,6 +1568,7 @@ const translationService = {
   },
 
   async translateChunk(chunk, targetLang, provider = 'microsoft') {
+    if (provider !== 'microsoft' && provider !== 'google') provider = 'microsoft';
     if (provider === 'microsoft') {
       if (this._microsoftAuthBroken) {
         return await this.translateChunkGoogle(chunk, targetLang);
@@ -1522,6 +1623,7 @@ const translationService = {
         throw new Error('Invalid Microsoft translation response format');
       }
 
+      chunks.forEach((chunk) => translatorState.providerByText.set(chunk, 'microsoft'));
       return data.map((item) => item?.translations?.[0]?.text ?? '');
     } catch (error) {
       if (error.name === 'AbortError') {
@@ -1557,6 +1659,7 @@ const translationService = {
         throw new Error('Invalid translation response format');
       }
       
+      translatorState.providerByText.set(chunk, 'google');
       return data[0].map(item => item[0]).join('');
     } catch (error) {
       if (error.name === 'AbortError') {
@@ -1826,7 +1929,9 @@ const messageProcessor = {
       element.style.display = 'inline';
       
       const prefix = getTranslationPrefix(targetLang);
+      const actualProvider = translatorState.providerByText.get(originalText) || translatorState.provider;
       element.textContent = `${prefix} ${translation}`;
+      element.dataset.tsnProvider = actualProvider;
       element.dataset.tsnOriginal = originalText;
       element.dataset.tsnTranslation = translation;
       element.dataset.tsnTargetLang = targetLang;
@@ -2070,7 +2175,10 @@ const messageQueue = {
     translatorState.queueProcessing = true;
 
     while (translatorState.enabled && !document.hidden && translatorState.messageQueue.length > 0) {
-      const batch = translatorState.messageQueue.splice(0, TRANSLATION_QUEUE_BATCH);
+      const batch = translatorState.messageQueue.splice(
+        Math.max(0, translatorState.messageQueue.length - TRANSLATION_QUEUE_BATCH),
+        TRANSLATION_QUEUE_BATCH
+      );
       batch.forEach((el) => translatorState.queuedElements.delete(el));
       await messageProcessor.processMessages(
         batch,

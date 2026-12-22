@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extensionName__",
-  "version": "1.4.8",
+  "version": "1.4.9",
   "description": "__MSG_extensionDescription__",
   "default_locale": "en",
   "icons": {
@@ -45,6 +45,16 @@
     "https://oauth2.googleapis.com/*"
   ],
   "content_scripts": [
+    {
+      "matches": [
+        "https://www.twitch.tv/*"
+      ],
+      "js": [
+        "irc-tap.page.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
     {
       "matches": [
         "https://www.twitch.tv/*"

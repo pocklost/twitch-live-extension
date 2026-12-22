@@ -1669,8 +1669,6 @@
       .insights-card { background: var(--bg-secondary); border: 1px solid var(--border-light); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
       .pro-tag { color: var(--primary, #9146ff); font-weight: 700; font-size: 10px; border: 1px solid var(--primary, #9146ff); border-radius: 4px; padding: 1px 4px; margin-left: 6px; vertical-align: 2px; }
       .weekly-big { font-size: 24px; font-weight: 700; }
-      .weekly-up { color: #00c853; font-size: 11px; margin-left: 6px; font-weight: 700; }
-      .weekly-down { color: #eb0400; font-size: 11px; margin-left: 6px; font-weight: 700; }
       .weekly-grid { display: flex; gap: 8px; margin: 10px 0; }
       .weekly-cell { flex: 1; text-align: center; background: var(--bg-tertiary); border-radius: 10px; padding: 10px 4px; }
       .weekly-num { font-size: 17px; font-weight: 700; }
@@ -1714,8 +1712,14 @@
       .export-icon-btn { width: 30px; height: 30px; flex: none; border-radius: 8px; background: var(--bg-tertiary); border: 1px solid var(--border-light); color: var(--text-secondary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
       .export-icon-btn:hover { color: var(--text-primary, inherit); }
       .weekly-title-row { display: flex; align-items: center; gap: 8px; }
+      .weekly-title-row > span:first-child { white-space: nowrap; flex-shrink: 0; }
+      .weekly-title-row .export-icon-btn { flex-shrink: 0; }
       .weekly-title-row .export-icon-btn { margin-left: auto; }
-      .weekly-range { font-size: 12px; color: var(--text-muted); font-weight: 400; white-space: nowrap; }
+      .weekly-range { font-size: 12px; color: var(--text-muted); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+      .weekly-delta-pill { margin-left: auto; flex-shrink: 0; font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+      .weekly-delta-pill.up { background: rgba(0, 200, 83, 0.14); color: #00c853; }
+      .weekly-delta-pill.down { background: rgba(235, 4, 0, 0.14); color: #ff6b6b; }
+      #weeklyDelta:not([hidden]) + .export-icon-btn { margin-left: 0; }
       .insights-card-title { font-size: 14px; font-weight: 700; margin-bottom: 10px; }
       .insights-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
       .insights-record-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 2px 2px 12px; }
@@ -1771,7 +1775,7 @@
       .confirm-cancel { flex: 1; border: 1px solid var(--border-light); background: var(--bg-tertiary); color: var(--text-primary); font-size: 13px; font-weight: 600; padding: 9px 0; border-radius: 999px; cursor: pointer; }
       .confirm-delete { flex: 1; border: none; background: #e9193c; color: #fff; font-size: 13px; font-weight: 700; padding: 9px 0; border-radius: 999px; cursor: pointer; }
       .picker-overlay[hidden] { display: none; }
-      .picker-card { background: var(--bg-secondary); border: 1px solid var(--border-light); border-radius: 20px; width: 100%; max-height: 78vh; display: flex; flex-direction: column; box-shadow: var(--shadow-medium); overflow: hidden; }
+      .picker-card { background: var(--bg-secondary); border: 1px solid var(--border-light); border-radius: 20px; width: 100%; max-height: min(62vh, 398px); display: flex; flex-direction: column; box-shadow: var(--shadow-medium); overflow: hidden; }
       .picker-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 10px; }
       .picker-title { font-size: 15px; font-weight: 700; }
       .picker-close { width: 28px; height: 28px; border-radius: 50%; border: none; background: var(--bg-tertiary); color: var(--text-primary); font-size: 15px; cursor: pointer; line-height: 1; }
@@ -1802,8 +1806,7 @@
       .trend-bar-hover { opacity: 1; }
       .trend-bar-empty { fill: var(--bg-tertiary); }
       .trend-bar-label { font-size: 10px; font-weight: 700; fill: var(--text-secondary); }
-      .trend-avg-line { fill: none; stroke: #f5c518; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-      .trend-avg-dot { fill: #f5c518; stroke: var(--bg-secondary); stroke-width: 1.5; }
+      .trend-avg-line { fill: none; stroke: var(--text-muted); stroke-width: 1.5; stroke-dasharray: 4 4; stroke-linecap: round; stroke-linejoin: round; opacity: 0.8; }
       .schedule-container { height: calc(100vh - 50px); overflow-y: auto; padding: 12px; box-sizing: border-box; overflow-x: hidden; }
       #overviewStats .insights-container { height: auto; overflow: visible; padding: 0; }
       #overviewStats { padding-top: 14px; }
@@ -1834,6 +1837,8 @@
       .schedule-side { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 1px; line-height: 1.35; }
       .schedule-time { font-size: 13px; font-weight: 700; color: var(--text-primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
       .schedule-elapsed { font-size: 11.5px; color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .schedule-late { font-size: 11.5px; font-weight: 700; color: #e8a13a; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .schedule-maybe-off { color: var(--text-muted); }
       .schedule-row.is-live { border-color: #e9193c; }
       .schedule-toggle { background: none; border: none; color: var(--text-muted); font-size: 11.5px; cursor: pointer; padding: 2px 0; margin-left: auto; }
       .schedule-toggle:hover { color: var(--text-secondary); }
@@ -1845,11 +1850,12 @@
       .trend-hover-dot { fill: var(--primary); stroke: var(--bg-secondary); stroke-width: 2; }
       .trend-tooltip { position: absolute; transform: translate(-50%, -100%); background: var(--text-primary); color: var(--bg-primary); font-size: 11px; font-weight: 600; border-radius: 7px; padding: 4px 8px; white-space: nowrap; pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,0.18); }
       .trend-days { display: flex; margin-top: 5px; padding-left: 9.2%; }
+      .insights-range-seg { margin: 10px 0; }
       .trend-days span { flex: 1; text-align: center; font-size: 10px; color: var(--text-muted); }
       .stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
-      .stat-cell { background: var(--bg-tertiary); border-radius: 10px; padding: 8px 10px; }
+      .stat-cell { background: var(--bg-tertiary); border-radius: 10px; padding: 8px 10px; min-width: 0; }
       .stat-cell .num { font-size: 15px; font-weight: 700; }
-      .stat-cell .lbl { font-size: 11px; color: var(--text-secondary); }
+      .stat-cell .lbl { font-size: 11px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
       .settings-section {
         margin-bottom: 14px;
@@ -3436,6 +3442,8 @@
 
       /* ===== v36: separator dot removed; KICK badge ===== */
       .fav-separator { list-style: none; }
+      .picker-row-delete { display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; border-radius:8px; color:var(--text-muted); flex:none; }
+      .picker-row-delete:hover { color:#ef4444; background:rgba(239,68,68,.12); }
       .kick-badge {
         flex-shrink: 0;
         font-size: 9px; font-weight: 800; letter-spacing: 0.4px;
@@ -3650,10 +3658,16 @@
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
               </button>
               <div class="chart-wrap" id="insightsChart"></div>
+              <div class="schedule-subtabs insights-range-seg" id="insightsRangeSeg">
+                <button type="button" class="schedule-subtab active" data-range="7" data-i18n="proInsightsRange7">7 days</button>
+                <button type="button" class="schedule-subtab" data-range="14" data-i18n="proInsightsRange14">14 days</button>
+                <button type="button" class="schedule-subtab" data-range="30" data-i18n="proInsightsRange30">30 days</button>
+                <button type="button" class="schedule-subtab" data-range="90" data-i18n="proInsightsRange90">90 days</button>
+              </div>
               <div class="stat-grid" id="insightsStats"></div>
             </div>
             <div class="insights-card" id="weeklyReportCard">
-              <div class="insights-card-title weekly-title-row"><span data-i18n="proWeeklyReport">Weekly report</span><span class="weekly-range" id="weeklyRange"></span><button type="button" class="export-icon-btn" id="weeklyExportBtn" data-i18n-title="proWeeklyExport"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button></div>
+              <div class="insights-card-title weekly-title-row"><span data-i18n="proWeeklyReport">Weekly report</span><span class="weekly-range" id="weeklyRange"></span><span class="weekly-delta-pill" id="weeklyDelta" hidden></span><button type="button" class="export-icon-btn" id="weeklyExportBtn" data-i18n-title="proWeeklyExport"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button></div>
               <div id="weeklyReportBody"></div>
             </div>
             <div class="insights-delete-row"><button type="button" class="insights-delete-btn" id="insightsDeleteBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M10 11v6M14 11v6"/></svg><span data-i18n="proInsightsDelete">Delete records</span></button></div>
@@ -3932,7 +3946,7 @@
                     </label>
                     <label class="option">
                       <span data-i18n="chatTranslationProvider">Translation Provider</span>
-                      <select id="translationProvider" class="text-input" style="width: 200px; margin-left: 8px;">
+                      <select id="translationProvider" class="text-input" style="width: 212px; margin-left: 8px;">
                         <option value="microsoft" selected>Microsoft Translator</option>
                         <option value="google">Google Translate</option>
                       </select>
@@ -4257,6 +4271,7 @@
                           <span id="driveOpenListBtnLabel" data-i18n="driveOpenBackupList">View backups</span>
                         </button>
                       </div>
+                    </div>
                       <div class="sync-panel" id="syncPanel">
                         <div class="sync-panel__head">
                           <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg><span class="sync-panel__title" data-i18n="proSyncTitle">Auto sync</span><span class="pro-badge" id="proBadgeSync">PRO</span>
@@ -4287,7 +4302,6 @@
                           <button type="button" class="drive-btn drive-btn--ghost" id="syncNowBtn"><span data-i18n="proSyncNow">Sync now</span></button>
                         </div>
                       </div>
-                    </div>
                   </div>
                 </div>
                 </div>

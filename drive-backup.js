@@ -423,7 +423,8 @@
       if (syncUi.favorites) syncUi.favorites.checked = opts.favorites !== false;
       if (syncUi.settings) syncUi.settings.checked = opts.settings !== false;
       if (syncUi.stats) syncUi.stats.checked = opts.stats !== false;
-      const locked = res.unlocked !== true;
+      const signedIn = isSignedIn();
+      const locked = res.unlocked !== true || !signedIn;
       const mainOff = opts.enabled !== true;
       document.getElementById('syncPanel')?.classList.toggle('sync-locked', locked);
       if (locked) {
@@ -439,7 +440,9 @@
       });
       document.querySelector('.sync-sub')?.classList.toggle('sync-sub-off', locked || mainOff);
       syncUi.status.classList.toggle('sync-error', !!res.lastError && !locked);
-      if (locked) {
+      if (!signedIn) {
+        syncUi.status.textContent = i18n('proSyncNeedLogin');
+      } else if (locked) {
         syncUi.status.textContent = i18n('proSyncLocked');
       } else if (res.lastError) {
         syncUi.status.textContent = i18n('proSyncFailed', String(res.lastError));
