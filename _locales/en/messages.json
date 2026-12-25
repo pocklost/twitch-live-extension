@@ -1522,7 +1522,7 @@
     "message": "Schedule"
   },
   "proScheduleOfficialTab": {
-    "message": "Streamer schedule"
+    "message": "Schedule"
   },
   "proScheduleTypicalTab": {
     "message": "Typical start"
@@ -1813,5 +1813,80 @@
   },
   "deleteStatsConfirm": {
     "message": "Delete all stats for $1? This cannot be undone."
+  },
+  "proFollowerTotal": {
+    "message": "Followers"
+  },
+  "proFollowerDelta": {
+    "message": "Follower change"
+  },
+  "proFollowerCollecting": {
+    "message": "Collecting"
+  },
+  "proClipsWeekly": {
+    "message": "Missed clips this week"
+  },
+  "proClipsWeeklyTab": {
+    "message": "Clips weekly"
+  },
+  "proClipsEmpty": {
+    "message": "No popular clips this week yet"
+  },
+  "proClipsViews": {
+    "message": "$COUNT$ views",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "selectLiveChannels": {
+    "message": "Live"
+  },
+  "selectFavoriteChannels": {
+    "message": "My Favorites"
+  },
+  "invertSelection": {
+    "message": "Invert"
+  },
+  "channelSelectedCount": {
+    "message": "$1 / $2 selected",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "channelSelectedItems": {
+    "message": "$1 selected",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "batchNotificationsOff": {
+    "message": "Turn off"
+  },
+  "batchNotificationsOn": {
+    "message": "Turn on"
+  },
+  "channelFilterAll": {
+    "message": "All"
+  },
+  "channelSelectMode": {
+    "message": "Select"
+  },
+  "channelSelectDone": {
+    "message": "Done"
+  },
+  "channelTurnOnNotifications": {
+    "message": "Turn on notifications"
+  },
+  "channelTurnOffNotifications": {
+    "message": "Turn off notifications"
   }
 }

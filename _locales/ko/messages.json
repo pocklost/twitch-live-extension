@@ -1813,5 +1813,80 @@
   },
   "deleteStatsConfirm": {
     "message": "$1의 통계 기록을 모두 삭제할까요? 되돌릴 수 없습니다."
+  },
+  "proFollowerTotal": {
+    "message": "팔로워 수"
+  },
+  "proFollowerDelta": {
+    "message": "팔로워 변화"
+  },
+  "proFollowerCollecting": {
+    "message": "수집 중"
+  },
+  "proClipsWeekly": {
+    "message": "놓친 클립 주간 리포트"
+  },
+  "proClipsWeeklyTab": {
+    "message": "클립 주간"
+  },
+  "proClipsEmpty": {
+    "message": "이번 주 인기 클립이 아직 없습니다"
+  },
+  "proClipsViews": {
+    "message": "조회수 $COUNT$회",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "selectLiveChannels": {
+    "message": "라이브"
+  },
+  "selectFavoriteChannels": {
+    "message": "내 즐겨찾기"
+  },
+  "invertSelection": {
+    "message": "반전"
+  },
+  "channelSelectedCount": {
+    "message": "$1 / $2 선택됨",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "channelSelectedItems": {
+    "message": "$1개 선택됨",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "batchNotificationsOff": {
+    "message": "알림 끄기"
+  },
+  "batchNotificationsOn": {
+    "message": "알림 켜기"
+  },
+  "channelFilterAll": {
+    "message": "전체"
+  },
+  "channelSelectMode": {
+    "message": "선택"
+  },
+  "channelSelectDone": {
+    "message": "완료"
+  },
+  "channelTurnOnNotifications": {
+    "message": "알림 켜기"
+  },
+  "channelTurnOffNotifications": {
+    "message": "알림 끄기"
   }
 }

@@ -1813,5 +1813,80 @@
   },
   "deleteStatsConfirm": {
     "message": "$1 の統計記録をすべて削除しますか？元に戻せません。"
+  },
+  "proFollowerTotal": {
+    "message": "フォロワー数"
+  },
+  "proFollowerDelta": {
+    "message": "フォロワー増減"
+  },
+  "proFollowerCollecting": {
+    "message": "蓄積中"
+  },
+  "proClipsWeekly": {
+    "message": "見逃しクリップ週報"
+  },
+  "proClipsWeeklyTab": {
+    "message": "クリップ週報"
+  },
+  "proClipsEmpty": {
+    "message": "今週の人気クリップはまだありません"
+  },
+  "proClipsViews": {
+    "message": "$COUNT$ 回視聴",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "selectLiveChannels": {
+    "message": "配信中"
+  },
+  "selectFavoriteChannels": {
+    "message": "マイお気に入り"
+  },
+  "invertSelection": {
+    "message": "反転"
+  },
+  "channelSelectedCount": {
+    "message": "$1 / $2 選択中",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "channelSelectedItems": {
+    "message": "$1 件選択中",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "batchNotificationsOff": {
+    "message": "通知オフ"
+  },
+  "batchNotificationsOn": {
+    "message": "通知オン"
+  },
+  "channelFilterAll": {
+    "message": "すべて"
+  },
+  "channelSelectMode": {
+    "message": "選択"
+  },
+  "channelSelectDone": {
+    "message": "完了"
+  },
+  "channelTurnOnNotifications": {
+    "message": "通知をオン"
+  },
+  "channelTurnOffNotifications": {
+    "message": "通知をオフ"
   }
 }

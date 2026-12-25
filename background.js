@@ -48,6 +48,8 @@ const STORAGE = {
   streamSessions: 'tsn_stream_sessions',
   vodSessions: 'tsn_vod_sessions',
   watchStats: 'tsn_watch_stats',
+  followerHistory: 'tsn_follower_history',
+  clipsCache: 'tsn_clips_cache',
   audioTick: 'tsn_audio_tick'
 };
 
@@ -264,7 +266,6 @@ async function getProStatus() {
       && binding.deviceId === deviceId);
 
     if (driveBound && driveSignedIn && !binding.key) {
-      // v1 綁定（只有雜湊、沒有序號）升級為 v2，換機/重登才能自動還原。
       await ensureProBinding();
     }
     if (!driveBound && driveSignedIn) {
@@ -295,7 +296,6 @@ async function getProStatus() {
     driveSignedIn,
     bindingExists,
     restored,
-    // 綁定檢查（自動還原）還在跑時告知 popup 先維持檢查中，不要先跳序號欄。
     restorePending: proRestorePending === true || !!proRestoreInFlight || proRestoreTransient === true
   };
 }
@@ -333,10 +333,6 @@ async function activateProLicense(rawKey) {
   const deviceId = await getDeviceId();
   const accountHash = await getAccountHash();
 
-  // 同台電腦偵測（只靠 Payhip 與本機資訊）：
-  // 1) 本機/同步儲存裡有這組序號的啟用紀錄；2) Google 帳號雜湊與紀錄相同；
-  // 3) Payhip 回傳的購買 email 與目前 Chrome 登入帳號相同。
-  // 任一成立就視為同台電腦：次數自動歸零重計，不擋。
   const buyerEmail = String(result.data?.buyer_email || '').trim().toLowerCase();
   const googleEmail = await getProfileEmail();
   const sameRecord = existing?.key === key && existing?.counted === true;
@@ -354,8 +350,6 @@ async function activateProLicense(rawKey) {
       await payhipAdjustUsage(key, +1);
     }
   } else if (uses >= PRO_MAX_USES) {
-    // Google Drive 綁定：序號已綁定目前登入的 Google 帳號時，視為本人換機，
-    // 次數歸零重計並接管綁定；否則維持 limit（引導至自助重置頁）。
     driveBinding = await readProBinding(true, { interactiveRetry: true });
     if (driveBinding?.keyHash !== keyHash) return { ok: false, error: 'limit' };
     await payhipZeroUses(key);
@@ -372,8 +366,6 @@ async function activateProLicense(rawKey) {
     activatedAt: existing?.key === key ? (existing.activatedAt || Date.now()) : Date.now(),
     lastValidatedAt: Date.now()
   });
-  // 已登入 Google Drive 時，把序號綁定寫入使用者自己的 Drive（appData）；
-  // 未登入則略過，維持原有 Payhip 次數邏輯。
   let driveBound = false;
   let bindError = null;
   const driveAuth = await getCloudDriveAuthStatus();
@@ -411,11 +403,8 @@ async function ensureProBinding(options = {}) {
     const deviceId = await getDeviceId();
     const binding = await readProBinding(true, options);
     if (binding) {
-      // 已有綁定：同序號同裝置視為完成；其他情況（別組序號、已被接管）不自動覆寫，
-      // 由啟用流程或重新驗證決定。
       if (binding.keyHash === keyHash && binding.deviceId === deviceId) {
         if (binding.key !== license.key) {
-          // v1 綁定（只有雜湊）升級為 v2（補上序號，供換機自動還原）。
           const upgraded = await writeProBinding({
             v: 2,
             keyHash,
@@ -464,8 +453,6 @@ function scheduleProRestoreRetry() {
   }, 4000);
 }
 
-// 已綁定 Google 帳號時自動還原 Pro：從使用者自己的 Drive appData 綁定檔讀回序號，
-// 走既有啟用流程（Payhip 驗證、同台電腦偵測、limit 接管語意完全相同），不用再輸入序號。
 async function restoreProFromBinding(options = {}) {
   if (proRestoreInFlight) return proRestoreInFlight;
   proRestoreInFlight = (async () => {
@@ -484,7 +471,6 @@ async function restoreProFromBinding(options = {}) {
       }
       let bindingRead = await readProBindingDetailed(true, options);
       if (bindingRead.error) {
-        // 讀取失敗不等于沒有綁定：等一下重讀一次，避免誤跳序號輸入。
         await new Promise((resolve) => setTimeout(resolve, 2500));
         bindingRead = await readProBindingDetailed(true, { interactiveRetry: true });
       }
@@ -538,14 +524,11 @@ async function deactivateProLicense() {
     }
   }
   await clearProLicense();
-  // 停用與取消連結都不刪綁定檔：下次登入綁定帳號可自動還原 Pro。
   await clearProRestoreAttempt();
   await clearProTakenOverMarker();
   return { ok: true };
 }
 
-// Pro 設定或解鎖狀態改變時，讓已在播但尚未正確處理的實況重新進入判斷：
-// 被新設定擋下的、或這場還沒通知過的，從已通知索引移除，下一輪 poll 重新評估。
 async function pruneProOnlineIndex() {
   try {
     const license = await getProLicense();
@@ -576,7 +559,6 @@ async function pruneProOnlineIndex() {
   }
 }
 
-// ---- 數據洞察：觀眾數歷史、開播場次、觀看統計（僅存本機） ----
 const INSIGHTS_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 const INSIGHTS_SESSION_MS = 90 * 24 * 60 * 60 * 1000;
 
@@ -589,8 +571,6 @@ function insightsWeekKey(date = new Date()) {
   return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
 }
 
-// 觀看入帳時標記該頻道進行中的直播場次為「有看」，供錯過開播判定；
-// 同時累計每小時觀看量，供週報「最常看時段」。
 function creditWatchHour(watchStats, weekKey, delta) {
   if (!watchStats[weekKey]) watchStats[weekKey] = {};
   if (!watchStats[weekKey]._hours) watchStats[weekKey]._hours = {};
@@ -745,14 +725,11 @@ function computePatternHours(sessionsForId) {
   if (starts.length < 3) return null;
   const now = Date.now();
   if (Math.max(...starts) < now - 7 * 24 * 60 * 60 * 1000) return null;
-  // Strict pattern: streamed on at least 3 distinct days within the last 5 days,
-  // and those recent starts cluster within a 90-minute window.
   const dayKey = (ts) => { const d = new Date(ts); return d.getFullYear() * 372 + d.getMonth() * 31 + d.getDate(); };
   const minuteOfDay = (ts) => { const d = new Date(ts); return d.getHours() * 60 + d.getMinutes(); };
   const recent = starts.filter((ts) => ts >= now - 5 * 24 * 60 * 60 * 1000);
   const recentDays = new Set(recent.map(dayKey));
   if (recentDays.size < 3) return null;
-  // Find the 90-minute window holding the most recent starts (ties: latest window).
   let best = null;
   recent.forEach((ts) => {
     const startMin = minuteOfDay(ts);
@@ -767,16 +744,11 @@ function computePatternHours(sessionsForId) {
     }
   });
   if (!best) return null;
-  // Display only the hours inside the qualifying cluster, in window order.
   const offset = (ts) => (minuteOfDay(ts) - best.startMin + 1440) % 1440;
   const hours = [...new Set(best.list.slice().sort((a, b) => offset(a) - offset(b)).map((ts) => new Date(ts).getHours()))];
   return hours;
 }
 
-// Strict pattern range for one day-kind ('all' | 'weekday' | 'weekend').
-// Returns null unless the evidence is clear: enough distinct days and a
-// 90-minute cluster holding at least 3 starts. Weekend uses a 14-day
-// window because a 5-day window holds at most 2 weekend days.
 function computePatternRange(sessionsForId, kind) {
   const starts = (sessionsForId || []).map((x) => x?.start).filter(Boolean);
   if (starts.length < 3) return null;
@@ -924,6 +896,143 @@ async function getVodSessionsMap(logins) {
   return map;
 }
 
+
+const CLIPS_CACHE_MS = 6 * 60 * 60 * 1000;
+const CLIPS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const CLIPS_CACHE_VERSION = 8;
+function isClipWithinWindow(clip, now = Date.now()) {
+  const createdMs = Date.parse(clip?.createdAt || clip?.created_at || '');
+  return Number.isFinite(createdMs) && createdMs >= now - CLIPS_WINDOW_MS;
+}
+function followerDayKey(ts = Date.now()) {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+async function fetchFollowerTotal(login, accessToken) {
+  const userId = await getTwitchUserIdCached(login, accessToken);
+  if (userId) {
+    const res = await fetchWithTimeout(`${TWITCH_API_BASE}/channels/followers?broadcaster_id=${userId}&first=1`, {
+      headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
+    }).catch(() => null);
+    if (res?.status === 429) { await noteRateLimit(res); return null; }
+    if (res?.ok) {
+      const data = await res.json().catch(() => null);
+      if (Number.isFinite(Number(data?.total))) return Number(data.total);
+    }
+  }
+  const res = await fetchWithTimeout('https://gql.twitch.tv/gql', {
+    method: 'POST',
+    headers: { 'Client-ID': TWITCH_GQL_CLIENT_ID, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      operationName: 'GetFollowerTotal',
+      variables: { login },
+      query: 'query GetFollowerTotal($login: String!) { user(login: $login) { followers { totalCount } } }'
+    })
+  }).catch(() => null);
+  if (!res?.ok) return null;
+  const json = await res.json().catch(() => null);
+  const total = json?.data?.user?.followers?.totalCount;
+  return Number.isFinite(Number(total)) ? Number(total) : null;
+}
+async function fetchWeeklyClips(login, accessToken) {
+  const userId = await getTwitchUserIdCached(login, accessToken);
+  if (!userId) return null;
+  const now = Date.now();
+  const startedAt = new Date(now - CLIPS_WINDOW_MS).toISOString();
+  const endedAt = new Date(now).toISOString();
+  const res = await fetchWithTimeout(`${TWITCH_API_BASE}/clips?broadcaster_id=${userId}&first=20&started_at=${encodeURIComponent(startedAt)}&ended_at=${encodeURIComponent(endedAt)}`, {
+    headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
+  }).catch(() => null);
+  if (res?.status === 429) { await noteRateLimit(res); return null; }
+  if (!res?.ok) return null;
+  const data = await res.json().catch(() => null);
+  return (data?.data || []).map((clip) => ({
+    id: String(clip?.id || ''),
+    title: String(clip?.title || ''),
+    url: String(clip?.url || ''),
+    thumbnail: String(clip?.thumbnail_url || ''),
+    views: Number(clip?.view_count || 0),
+    duration: Math.round(Number(clip?.duration || 0)),
+    createdAt: String(clip?.created_at || ''),
+    login
+  })).filter((clip) => clip.url && isClipWithinWindow(clip, now));
+}
+let insightsExtrasInFlight = null;
+function refreshInsightsExtrasInBackground(logins, includeClips = true) {
+  if (insightsExtrasInFlight || !logins.length) return;
+  insightsExtrasInFlight = (async () => {
+    const today = followerDayKey();
+    const now = Date.now();
+    const obj = await tracker.read([STORAGE.followerHistory, STORAGE.clipsCache]);
+    const followerHistory = obj[STORAGE.followerHistory] || {};
+    const clipsCache = obj[STORAGE.clipsCache] || {};
+    let clipsCacheDirty = false;
+    Object.keys(clipsCache).forEach((login) => {
+      if (clipsCache[login]?.v !== CLIPS_CACHE_VERSION) {
+        delete clipsCache[login];
+        clipsCacheDirty = true;
+        return;
+      }
+      const kept = (clipsCache[login].clips || []).filter((clip) => isClipWithinWindow(clip, now));
+      if (kept.length !== (clipsCache[login].clips || []).length) {
+        clipsCache[login].clips = kept;
+        clipsCacheDirty = true;
+      }
+    });
+    const needFollowers = logins.filter((login) => followerHistory[login]?.days?.[today] === undefined);
+    const needClips = includeClips ? logins.filter((login) => !clipsCache[login] || clipsCache[login].v !== CLIPS_CACHE_VERSION || now - Number(clipsCache[login].ts || 0) > CLIPS_CACHE_MS) : [];
+    if ((!needFollowers.length && !needClips.length) || (await isRateLimited())) {
+      if (clipsCacheDirty) await tracker.write({ [STORAGE.clipsCache]: clipsCache });
+      return;
+    }
+    const accessToken = await tracker.ensureAccessToken({ interactive: false }).catch(() => null);
+    if (!accessToken) {
+      if (clipsCacheDirty) await tracker.write({ [STORAGE.clipsCache]: clipsCache });
+      return;
+    }
+    for (let i = 0; i < needFollowers.length; i += 5) {
+      const batch = needFollowers.slice(i, i + 5);
+      const totals = await Promise.all(batch.map((login) => fetchFollowerTotal(login, accessToken)));
+      batch.forEach((login, idx) => {
+        if (totals[idx] === null) return;
+        if (!followerHistory[login]) followerHistory[login] = { days: {} };
+        followerHistory[login].days[today] = totals[idx];
+        const cutoff = followerDayKey(now - 90 * 24 * 60 * 60 * 1000);
+        Object.keys(followerHistory[login].days).forEach((day) => {
+          if (day < cutoff) delete followerHistory[login].days[day];
+        });
+      });
+      if (await isRateLimited()) break;
+    }
+    for (let i = 0; i < needClips.length; i += 5) {
+      const batch = needClips.slice(i, i + 5);
+      const results = await Promise.all(batch.map((login) => fetchWeeklyClips(login, accessToken)));
+      batch.forEach((login, idx) => {
+        if (results[idx]) clipsCache[login] = { ts: now, v: CLIPS_CACHE_VERSION, clips: results[idx] };
+      });
+      if (await isRateLimited()) break;
+    }
+    await tracker.write({ [STORAGE.followerHistory]: followerHistory, [STORAGE.clipsCache]: clipsCache });
+    try {
+      const p = chrome.runtime.sendMessage({ type: 'insights:update' });
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (_) {}
+  })().catch(() => {}).finally(() => { insightsExtrasInFlight = null; });
+}
+function followerSummary(historyEntry, rangeDays) {
+  const days = historyEntry?.days || {};
+  const keys = Object.keys(days).sort();
+  if (!keys.length) return { followerTotal: null, followerDelta: null, followerDays: 0 };
+  const latest = days[keys[keys.length - 1]];
+  const cutoff = followerDayKey(Date.now() - rangeDays * 24 * 60 * 60 * 1000);
+  const baseKey = keys.filter((day) => day <= cutoff).pop() || (keys.length > 1 ? keys[0] : null);
+  return {
+    followerTotal: latest,
+    followerDelta: baseKey && baseKey !== keys[keys.length - 1] ? latest - days[baseKey] : null,
+    followerDays: keys.length
+  };
+}
+
 function mergeSessions(tracked, vodSessions) {
   const merged = [...(vodSessions || [])];
   (tracked || []).forEach((session) => {
@@ -953,7 +1062,9 @@ function isoWeekMondayMs(weekKey) {
 async function buildInsights(rangeDays = 7) {
   const range = [7, 14, 30, 90].includes(rangeDays) ? rangeDays : 7;
   const rangeMs = range * 24 * 60 * 60 * 1000;
-  const obj = await tracker.read([STORAGE.viewerHistory, STORAGE.streamSessions, STORAGE.watchStats, STORAGE.cachedStreams, STORAGE.channels, STORAGE.kickChannels]);
+  const obj = await tracker.read([STORAGE.viewerHistory, STORAGE.streamSessions, STORAGE.watchStats, STORAGE.cachedStreams, STORAGE.channels, STORAGE.kickChannels, STORAGE.followerHistory, STORAGE.clipsCache]);
+  const followerHistory = obj[STORAGE.followerHistory] || {};
+  const clipsCache = obj[STORAGE.clipsCache] || {};
   const history = obj[STORAGE.viewerHistory] || {};
   const sessions = obj[STORAGE.streamSessions] || {};
   const watchStats = obj[STORAGE.watchStats] || {};
@@ -975,6 +1086,7 @@ async function buildInsights(rangeDays = 7) {
   const vodCache = await readVodSessionsCache(vodLogins);
   const vodMap = vodCache.map;
   if (vodCache.hasStale) refreshVodSessionsInBackground(vodLogins);
+  refreshInsightsExtrasInBackground(channelLogins);
   const scheduleMap = await readScheduleSegmentsCache(vodLogins);
   const cached = Array.isArray(obj[STORAGE.cachedStreams]) ? obj[STORAGE.cachedStreams] : [];
   const nameById = {};
@@ -995,8 +1107,6 @@ async function buildInsights(rangeDays = 7) {
   try {
     const accessToken = await tracker.ensureAccessToken({ interactive: false }).catch(() => null);
     if (accessToken && channelLogins.length) {
-      // 頭像/名稱只是補齊資訊：網路慢時不擋數據回覆，逾時先用快取渲染，
-      // 背景抓完會寫入 userInfoCache，下次開啟即完整。
       const fetchPromise = tracker.getUserIds(channelLogins, accessToken).catch(() => ({}));
       userInfos = await Promise.race([
         fetchPromise,
@@ -1083,6 +1193,7 @@ async function buildInsights(rangeDays = 7) {
       }, 0),
       sessionsWeek,
       sessionsRange,
+      ...(id.startsWith('kick:') ? { followerTotal: null, followerDelta: null, followerDays: 0 } : followerSummary(followerHistory[id], range)),
       lastStart: list.length ? Math.max(...list.map((x) => x.start)) : null
     });
   });
@@ -1097,7 +1208,6 @@ async function buildInsights(rangeDays = 7) {
   const totalWatchMin = Object.entries(week).filter(([id]) => !id.startsWith('_')).reduce((acc, [, v]) => acc + watchMinOf(v), 0);
   const watchChannelCount = Object.entries(week).filter(([id, v]) => !id.startsWith('_') && watchMinOf(v) > 0).length;
 
-  // 每週觀看週報：本週 vs 上週、最常看時段。
   const prevWeekKey = insightsWeekKey(new Date(now - 7 * 24 * 60 * 60 * 1000));
   const prevWeek = watchStats[prevWeekKey] || {};
   const prevTotalWatchMin = Object.entries(prevWeek).filter(([id]) => !id.startsWith('_')).reduce((acc, [, v]) => acc + watchMinOf(v), 0);
@@ -1122,6 +1232,11 @@ async function buildInsights(rangeDays = 7) {
       totalWatchMin,
       watchChannelCount
     },
+    clips: channelLogins.flatMap((login) => (clipsCache[login]?.v === CLIPS_CACHE_VERSION ? (clipsCache[login].clips || []).filter((clip) => isClipWithinWindow(clip)) : []).map((clip) => ({
+      ...clip,
+      name: nameById[login] || login,
+      avatar: avatarById[login] || ''
+    }))).sort((a, b) => b.views - a.views).slice(0, 100),
     report: {
       weekStart,
       weekEnd: weekStart + 7 * 24 * 60 * 60 * 1000 - 1,
@@ -1134,8 +1249,6 @@ async function buildInsights(rangeDays = 7) {
   };
 }
 
-// ===== Drive 自動同步（Pro）=====
-// 同步檔放在 Drive appDataFolder；收藏/設定以更新時間新者為準，統計以最大值合併。
 const SYNC_FILE_NAME = 'twitch-live-sync.json';
 const SYNC_STATE_KEY = 'tsn_sync_state';
 let syncInFlight = null;
@@ -1517,7 +1630,6 @@ async function maybeRevalidateProLicense(force = false) {
   } else if (result.state === 'disabled' || result.state === 'invalid') {
     await saveProLicense({ ...license, enabled: false, lastValidatedAt: Date.now() });
   }
-  // network 失敗時不動，讓寬限期自然處理
   })().finally(() => { proRevalidateInFlight = null; });
   return proRevalidateInFlight;
 }
@@ -1560,7 +1672,6 @@ function isInQuietHours(settings, date = new Date()) {
   return days.includes(startDay);
 }
 
-// 回傳 'allow' 或 'defer'；defer 表示這輪不通知、也不寫入已通知索引，下一輪重新判斷
 function proDecisionFor(stream, settings, id, lastNotifiedAt = 0) {
   const always = Array.isArray(settings?.proAlwaysNotify) ? settings.proAlwaysNotify : [];
   const never = Array.isArray(settings?.proNeverNotify) ? settings.proNeverNotify : [];
@@ -1718,9 +1829,6 @@ function computeScheduleReliability(segments, sessionsForId, trusted) {
   if (!trusted) return null;
   const now = Date.now();
   const past = (segments || []).filter((seg) => new Date(seg.end).getTime() <= now);
-  // Strict verdict: at least 5 past segments spread over at least 3 distinct days,
-  // and session data must cover the whole 14-day window (a session at or before
-  // the window start, or fewer than 20 VODs meaning the fetch saw them all).
   if (past.length < 5) return null;
   const dayKey = (ts) => { const d = new Date(ts); return d.getFullYear() * 372 + d.getMonth() * 31 + d.getDate(); };
   const segmentDays = new Set(past.map((seg) => dayKey(new Date(seg.start).getTime())));
@@ -1855,14 +1963,9 @@ async function buildScheduleUpcoming(showUnreliable) {
     const segments = scheduleMap[login] || [];
     if (!segments.length) return;
     const list = mergeSessions(sessions[login] || [], vodCache.map[login] || []);
-    // Reliability verdict needs a VOD baseline: without VOD records there is
-    // no ground truth for whether past segments actually streamed (local
-    // tracking misses everything while the browser is closed), so no verdict.
     const vodList = vodCache.map[login] || [];
     const trusted = vodCache.fetchedFresh.has(login) && vodList.length > 0;
     const reliability = computeScheduleReliability(segments, vodList, trusted);
-    // Strict: no verdict (insufficient VOD/session evidence) also hides the
-    // channel by default; only verified-punctual schedules show.
     const unverified = !reliability || reliability.rate < 0.5;
     if (unverified) unreliableCount++;
     if (!unverified) reliableScheduleIds.add(login);
@@ -1875,7 +1978,6 @@ async function buildScheduleUpcoming(showUnreliable) {
       const isLiveNow = liveSet.has(login);
       const startsToday = new Date(start).toDateString() === todayKey;
       if (Number.isNaN(start) || end <= now && !(isLiveNow && (start <= now || startsToday))) return;
-      // Already streamed today and finished: today's later segments no longer apply.
       if (streamedTodayEnded && startsToday) return;
       items.push({
         id: login,
@@ -1895,7 +1997,6 @@ async function buildScheduleUpcoming(showUnreliable) {
   items.sort((a, b) => new Date(a.start) - new Date(b.start));
   const typical = [];
   const patternNext = (pattern) => {
-    // Next occurrence of the pattern window (start), matching its day-kind.
     for (let add = 0; add < 8; add++) {
       const d = new Date(now + add * 86400000);
       const weekend = d.getDay() === 0 || d.getDay() === 6;
@@ -1909,8 +2010,6 @@ async function buildScheduleUpcoming(showUnreliable) {
   };
   logins.forEach((login) => {
     if (reliableScheduleIds.has(login)) return;
-    // No VOD baseline, no prediction: typical-start is computed from VOD
-    // records only. Locally tracked sessions alone never qualify a channel.
     const vodList = vodCache.map[login] || [];
     if (vodList.length < 3) return;
     const list = vodList;
@@ -2234,7 +2333,7 @@ class StreamStateManager {
     const data = await this.read([STORAGE.accessToken, STORAGE.tokenExpiry]);
     const token = data[STORAGE.accessToken];
     const expiry = data[STORAGE.tokenExpiry];
-    
+
     if (token && expiry && Date.now() < expiry) {
       return token;
     }
@@ -2318,11 +2417,11 @@ class StreamStateManager {
   async authorizeUser(options = {}) {
     const { source = 'manual' } = options;
     debugLog('Starting OAuth authorization...');
-    
+
     if (TWITCH_CLIENT_ID === 'YOUR_CLIENT_ID_HERE') {
       throw new Error('Please configure your Twitch Client ID in background.js');
     }
-    
+
     const oauthState = crypto.randomUUID();
     const authUrl = `${TWITCH_OAUTH_BASE}?` + new URLSearchParams({
       client_id: TWITCH_CLIENT_ID,
@@ -2331,7 +2430,7 @@ class StreamStateManager {
       scope: 'user:read:email user:read:follows',
       state: oauthState
     });
-    
+
     try {
       const win = await chrome.windows.create({ url: authUrl, type: 'popup', width: 600, height: 800, focused: true });
       const windowId = win.id;
@@ -2414,12 +2513,12 @@ class StreamStateManager {
 
   async fetchStatuses(usernames) {
     if (!usernames || usernames.length === 0) return {};
-    
+
     if (TWITCH_CLIENT_ID === 'YOUR_CLIENT_ID_HERE') {
       console.error('Twitch Client ID not configured! Please set your Client ID in background.js');
       throw new Error('Twitch Client ID not configured');
     }
-    
+
     try {
       const accessToken = await this.ensureAccessToken({ interactive: true, source: 'auto' });
       if (!accessToken) {
@@ -2428,7 +2527,7 @@ class StreamStateManager {
         throw err;
       }
       const lower = Array.from(new Set(usernames.map((u) => u.toLowerCase())));
-      
+
       const userIds = await this.getUserIds(lower, accessToken);
       if (Object.keys(userIds).length === 0) {
         console.warn('No valid user IDs found for the requested usernames');
@@ -2438,24 +2537,24 @@ class StreamStateManager {
         }
         return result;
       }
-      
+
       const userIdArray = Object.values(userIds).map(user => user.id);
       const batchSize = 100;
       const result = {};
-      
+
       for (const login of lower) {
         result[login] = undefined;
       }
-      
+
       for (let i = 0; i < userIdArray.length; i += batchSize) {
         const batch = userIdArray.slice(i, i + batchSize);
         debugLog(`Fetching streams for batch ${Math.floor(i / batchSize) + 1}, user IDs: ${batch.join(', ')}`);
-        
+
         const url = new URL(`${TWITCH_API_BASE}/streams`);
         batch.forEach(userId => {
           url.searchParams.append('user_id', userId);
         });
-        
+
         const response = await fetchWithRetry(url.toString(), {
           headers: {
             'Authorization': `Bearer ${accessToken}`,
@@ -2477,10 +2576,10 @@ class StreamStateManager {
           console.error(`Twitch API failed for batch ${Math.floor(i / batchSize) + 1}: ${response.status} ${response.statusText}`, errorText);
           throw new Error(`Twitch API failed for batch ${Math.floor(i / batchSize) + 1}: ${response.status} - ${errorText}`);
         }
-        
+
         const data = await response.json();
         const streams = data.data || [];
-        
+
         for (const stream of streams) {
           const login = stream.user_login.toLowerCase();
           if (lower.includes(login)) {
@@ -2496,19 +2595,19 @@ class StreamStateManager {
               viewers: stream.viewer_count,
               created_at: stream.started_at
             };
-            
+
             await this.updateLastStreamTime(login, stream.started_at);
           }
         }
-        
+
         if (i + batchSize < userIdArray.length) {
           await new Promise(resolve => setTimeout(resolve, 100));
         }
       }
-      
+
       debugLog('Twitch API success:', result);
       return result;
-      
+
     } catch (error) {
       console.error('Twitch API error:', error);
       throw error;
@@ -2612,7 +2711,7 @@ class StreamStateManager {
       }
 
       debugLog('Getting followed channels with token:', accessToken ? 'present' : 'missing');
-      
+
       let userId = null;
       try {
         const cachedId = await chrome.storage.local.get(['tsn_twitch_user_id']);
@@ -2624,7 +2723,7 @@ class StreamStateManager {
           'Client-Id': TWITCH_CLIENT_ID
         }
       }, 'get user info', { maxAttempts: 2, timeoutMs: 8000 });
-      
+
       if (userResponse) debugLog('User info response status:', userResponse.status);
 
       if (userResponse && !userResponse.ok) {
@@ -2641,7 +2740,7 @@ class StreamStateManager {
         console.error('User info error:', errorText);
         throw new Error(`Failed to get user info: ${userResponse.status} - ${errorText}`);
       }
-      
+
       if (!userId) {
         const userData = await userResponse.json();
         if (!userData.data || userData.data.length === 0) {
@@ -2651,25 +2750,25 @@ class StreamStateManager {
         try { await chrome.storage.local.set({ tsn_twitch_user_id: userId }); } catch (_) {}
       }
       debugLog('Current user ID:', userId);
-      
+
       let allFollowedChannels = [];
       let cursor = null;
       let page = 1;
       const maxPages = 20;
-      
+
       do {
         const followUrl = `${TWITCH_API_BASE}/channels/followed?user_id=${userId}&first=100${cursor ? `&after=${cursor}` : ''}`;
         debugLog(`Fetching followed channels page ${page} from:`, followUrl);
-        
+
         const followResponse = await fetchWithRetry(followUrl, {
           headers: {
             'Authorization': `Bearer ${accessToken}`,
             'Client-Id': TWITCH_CLIENT_ID
           }
         }, `get followed channels page ${page}`, { maxAttempts: 2, timeoutMs: 8000 });
-        
+
         debugLog(`Followed channels page ${page} response status:`, followResponse.status);
-        
+
         if (!followResponse.ok) {
           if (followResponse.status === 429) {
             await noteRateLimit(followResponse);
@@ -2681,39 +2780,39 @@ class StreamStateManager {
           console.error(`Failed to get followed channels page ${page}: ${followResponse.status} ${followResponse.statusText}`, errorText);
           throw new Error(`Failed to get followed channels page ${page}: ${followResponse.status} - ${errorText}`);
         }
-        
+
         const followData = await followResponse.json();
         debugLog(`Follow data page ${page} response:`, followData);
-        
+
         const pageChannels = followData.data || [];
         allFollowedChannels = allFollowedChannels.concat(pageChannels);
-        
+
         debugLog(`Page ${page}: Found ${pageChannels.length} channels, total so far: ${allFollowedChannels.length}`);
-        
+
         cursor = followData.pagination?.cursor;
         page++;
-        
+
         if (cursor && page <= maxPages) {
           await new Promise(resolve => setTimeout(resolve, 100));
         }
-        
+
       } while (cursor && page <= maxPages);
-      
+
       debugLog(`Found total ${allFollowedChannels.length} followed channels across ${page - 1} pages`);
       debugLog('All followed channels data:', allFollowedChannels);
-      
+
       const result = allFollowedChannels.map(channel => {
         const login = channel.broadcaster_login || channel.login;
         const followedAt = channel.followed_at;
         const displayName = channel.broadcaster_name || channel.display_name || login;
-        
+
         debugLog('Processing channel:', {
           login: login,
           followedAt: followedAt,
           displayName: displayName,
           fullChannel: channel
         });
-        
+
         if (!login) {
           console.warn('Channel missing login:', channel);
         }
@@ -2723,10 +2822,10 @@ class StreamStateManager {
           displayName: displayName
         } : null;
       }).filter(Boolean);
-      
+
       debugLog('Processed followed channels with dates:', result);
       return result;
-      
+
     } catch (error) {
       const isNetworkError = error?.retriable || error?.code === 'rate_limited' || /network request failed/i.test(String(error?.message || ''));
       if (fallbackOnNetworkError && isNetworkError) {
@@ -2745,45 +2844,45 @@ class StreamStateManager {
   async getChannelVods(username, accessToken, limit = 20, after = null) {
     try {
       debugLog(`Getting VODs for channel: ${username}`);
-      
+
       const userResponse = await fetchWithTimeout(`${TWITCH_API_BASE}/users?login=${username}`, {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
           'Client-Id': TWITCH_CLIENT_ID
         }
       });
-      
+
       if (!userResponse.ok) {
         if (userResponse.status === 401) {
           await this.handleUnauthorizedToken('token_invalid');
         }
         throw new Error(`Failed to get user info: ${userResponse.status}`);
       }
-      
+
       const userData = await userResponse.json();
       if (!userData.data || userData.data.length === 0) {
         throw new Error('User not found');
       }
-      
+
       const userId = userData.data[0].id;
       debugLog(`User ID for ${username}: ${userId}`);
-      
+
       const vodsUrl = `${TWITCH_API_BASE}/videos?user_id=${userId}&type=archive&first=${limit}${after ? `&after=${after}` : ''}`;
       debugLog(`Fetching VODs from: ${vodsUrl}`);
-      
+
       const vodsResponse = await fetchWithTimeout(vodsUrl, {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
           'Client-Id': TWITCH_CLIENT_ID
         }
       });
-      
+
       if (!vodsResponse.ok) {
         const errorText = await vodsResponse.text();
         console.error(`Failed to get VODs: ${vodsResponse.status} ${vodsResponse.statusText}`, errorText);
         throw new Error(`Failed to get VODs: ${vodsResponse.status} - ${errorText}`);
       }
-      
+
       const vodsData = await vodsResponse.json();
       debugLog(`Found ${vodsData.data?.length || 0} VODs for ${username}`);
       const items = vodsData.data || [];
@@ -2871,7 +2970,7 @@ class StreamStateManager {
         user_login: v.user_login || username
       }));
       return { items: enriched, cursor: vodsData.pagination?.cursor || null };
-      
+
     } catch (error) {
       console.error(`Error getting VODs for ${username}:`, error);
       throw error;
@@ -2893,12 +2992,12 @@ class StreamStateManager {
   async startCountdown(pollIntervalMinutes) {
     const pollIntervalSeconds = pollIntervalMinutes * 60;
     const startTime = Date.now();
-    
+
     await this.write({
       [STORAGE.countdownStartTime]: startTime,
       [STORAGE.pollInterval]: pollIntervalSeconds
     });
-    
+
     debugLog(`Countdown started: ${pollIntervalSeconds} seconds from now`);
   }
 
@@ -2906,14 +3005,14 @@ class StreamStateManager {
     const data = await this.read([STORAGE.countdownStartTime, STORAGE.pollInterval]);
     const startTime = data[STORAGE.countdownStartTime];
     const pollInterval = data[STORAGE.pollInterval];
-    
+
     if (!startTime || !pollInterval) {
       return 0;
     }
-    
+
     const elapsed = Math.floor((Date.now() - startTime) / 1000);
     const remaining = Math.max(0, pollInterval - elapsed);
-    
+
     return remaining;
   }
 
@@ -2922,7 +3021,7 @@ class StreamStateManager {
     const settings = settingsObj[STORAGE.settings] || {};
     const notificationSettings = settingsObj[STORAGE.notificationSettings] || {};
     const channels = settingsObj[STORAGE.channels] || [];
-    
+
     if (settings.muteNotifications) {
       const currentlyLiveIds = Object.keys(liveMap).filter((id) => liveMap[id] && liveMap[id].channel);
       const newIndex = {};
@@ -2931,26 +3030,26 @@ class StreamStateManager {
       await this.write({ [STORAGE.onlineIndex]: newIndex, [STORAGE.lastNotifiedAt]: lastNotifiedAt || {} });
       return;
     }
-    
+
     const { [STORAGE.onlineIndex]: prevIndex, [STORAGE.lastNotifiedAt]: lastNotifiedAt } = await this.read([
       STORAGE.onlineIndex,
       STORAGE.lastNotifiedAt
     ]);
     const previous = prevIndex || {};
     const lastTimes = lastNotifiedAt || {};
-    
+
     const currentlyLive = Object.keys(liveMap).filter(login => liveMap[login] && liveMap[login].channel);
     debugLog('Currently live users:', currentlyLive);
     debugLog('Previous live users:', Object.keys(previous));
     debugLog('Auto-follow enabled:', settings.autoFollow);
     debugLog('Notification settings:', notificationSettings);
-    
+
     const trackedChannels = new Set([
       ...(channels || []),
       ...Object.keys(notificationSettings)
     ]);
     debugLog('Tracked channels:', Array.from(trackedChannels));
-    
+
     for (const login of currentlyLive) {
       if (!trackedChannels.has(login)) {
         debugLog(`Skipping ${login} - not in tracked channels`);
@@ -2959,14 +3058,14 @@ class StreamStateManager {
       if (!previous[login]) {
         const s = liveMap[login];
         const last = lastTimes[login] || 0;
-        
+
         let shouldNotify = false;
-        
+
         debugLog(`Checking notification for ${login}:`, {
           notificationSettings: notificationSettings[login],
           allNotificationSettings: notificationSettings
         });
-        
+
         if (notificationSettings[login] === true) {
           shouldNotify = true;
           debugLog(`Notification enabled for ${login} (explicitly enabled)`);
@@ -2977,7 +3076,7 @@ class StreamStateManager {
           shouldNotify = false;
           debugLog(`Notification disabled for ${login} (default - no setting)`);
         }
-        
+
         if (Date.now() - last > 15 * 60 * 1000) {
           if (shouldNotify) {
             debugLog(`Sending notification for ${login}: ${s.channel.display_name}`);
@@ -3072,7 +3171,6 @@ class StreamStateManager {
       if (isKick) {
         const slugLower = id.slice('kick:'.length).toLowerCase();
         const kickKey = `kick:${slugLower}`;
-        // 同名 Twitch 也正直播：只發 Twitch 通知，不發 Kick
         if (twitchLiveBySlugLower.has(slugLower)) continue;
 
         if (notificationSettings[kickKey] !== true) continue;
@@ -3100,7 +3198,6 @@ class StreamStateManager {
         continue;
       }
 
-      // Twitch 通知
       const login = id;
       const shouldNotify = notificationSettings[login] === true;
       if (!shouldNotify) continue;
@@ -3151,7 +3248,7 @@ async function handleVodRequest(msg, sendResponse) {
     if (!accessToken) {
       throw new Error('Not authorized');
     }
-    
+
     debugLog('Getting VODs for username:', msg.username);
     const { items, cursor } = await tracker.getChannelVods(msg.username, accessToken, msg.limit || 20, msg.after || null);
     debugLog('VODs retrieved successfully:', items.length, 'cursor:', cursor);
@@ -3238,7 +3335,6 @@ async function fetchKickChannelInfos(slugs) {
 
 function getKickStartedAt(channelInfo) {
   const stream = channelInfo?.stream || {};
-  // Kick's payload naming can vary; keep a few fallbacks.
   const val =
     stream.started_at ||
     stream.startedAt ||
@@ -3249,7 +3345,6 @@ function getKickStartedAt(channelInfo) {
     null;
 
   if (typeof val === 'number' && Number.isFinite(val)) {
-    // Heuristic: treat small values as seconds.
     const ms = val < 1e12 ? val * 1000 : val;
     return new Date(ms).toISOString();
   }
@@ -3257,7 +3352,6 @@ function getKickStartedAt(channelInfo) {
   return val;
 }
 
-/** 角標 / 統計用：同名（不分大小寫）同時開台只算 Twitch 直播一格 */
 function countDedupedLiveOnline(twitchLiveMap, kickLiveMap) {
   const twitchLiveLogins = new Set();
   let n = 0;
@@ -3302,7 +3396,6 @@ async function fetchKickStatuses(slugs, { concurrency = 8 } = {}) {
           info?.user?.profile_image_url ||
           stream?.user?.profile_image_url ||
           null,
-        // Kick 直播封面/縮圖：Kick 的欄位命名可能會變動，盡量用多種常見欄位嘗試。
         thumbnail_url:
           info.thumbnail_url ||
           info.thumbnailUrl ||
@@ -3348,46 +3441,46 @@ function performPollAndBroadcast() {
 async function performPollOnce() {
   const settingsObj = await tracker.read([STORAGE.settings]);
   const settings = settingsObj[STORAGE.settings] || {};
-  
+
   const pollInterval = clampPollMinutes(settings.pollMinutes);
   await tracker.startCountdown(pollInterval);
-  
+
   let channelsData = await tracker.getChannelsWithData();
   let channels = channelsData.map(c => typeof c === 'string' ? c : c.username);
   debugLog('Background poll: checking channels:', channels);
-  
+
   if (settings.autoFollow) {
     try {
       debugLog('Starting auto-follow process...');
       debugLog('Current settings:', settings);
-      
+
       const accessToken = await tracker.getAccessToken();
       if (!accessToken) {
         debugLog('No access token available, skipping auto-follow. User needs to authorize manually.');
       } else {
         debugLog('Access token obtained, fetching followed channels...');
-        
+
         const followedChannels = await tracker.getFollowedChannels(accessToken);
         debugLog('Followed channels:', followedChannels);
-        
+
         const followedUsernames = followedChannels.map(channel => channel.username);
-        
+
         const allChannels = [...new Set([...channels, ...followedUsernames])];
         debugLog(`Auto-follow: Found ${followedChannels.length} followed channels, total: ${allChannels.length}`);
         debugLog('All channels after merge:', allChannels);
-        
+
         const newChannels = followedUsernames.filter(channel => !channels.includes(channel));
         const removedChannels = channels.filter(channel => !followedUsernames.includes(channel));
         debugLog('New channels to add:', newChannels);
         debugLog('Channels to remove (unfollowed):', removedChannels);
-        
+
         if (newChannels.length > 0 || removedChannels.length > 0) {
           const existingChannelsData = await tracker.getChannelsWithData();
           const existingChannels = existingChannelsData.map(c => typeof c === 'string' ? c : c.username);
-          
+
           const notificationData = await tracker.read([STORAGE.notificationSettings]);
           const existingNotificationSettings = notificationData[STORAGE.notificationSettings] || {};
-          
+
           const updatedNotificationSettings = { ...existingNotificationSettings };
           newChannels.forEach(channel => {
             if (updatedNotificationSettings[channel] === undefined) {
@@ -3395,18 +3488,18 @@ async function performPollOnce() {
               debugLog(`Setting default notification disabled for new channel: ${channel}`);
             }
           });
-          
+
           removedChannels.forEach(channel => {
             if (updatedNotificationSettings[channel] !== undefined) {
               delete updatedNotificationSettings[channel];
               debugLog(`Removed notification settings for unfollowed channel: ${channel}`);
             }
           });
-          
+
           await tracker.setChannelsWithData(followedChannels);
-          
+
           await tracker.write({ [STORAGE.notificationSettings]: updatedNotificationSettings });
-          
+
           channelsData = followedChannels;
           channels = followedUsernames;
           debugLog(`Updated channels list: added ${newChannels.length} channels, removed ${removedChannels.length} channels`);
@@ -3421,13 +3514,10 @@ async function performPollOnce() {
   } else {
     debugLog('Auto-follow is disabled');
   }
-  
-  // Kick channels are stored separately from Twitch.
+
   const kickStored = await chrome.storage.local.get([STORAGE.kickChannels]);
   const kickChannelsAll = Array.isArray(kickStored[STORAGE.kickChannels]) ? kickStored[STORAGE.kickChannels] : [];
 
-  // 兼容舊版 Kick 設定：若 notificationSettings 中缺少 kick:${slug}，預設補上 true
-  // 以避免升級後 Kick 通知完全失效。
   try {
     const notificationData = await tracker.read([STORAGE.notificationSettings]);
     const existingNotificationSettings = notificationData[STORAGE.notificationSettings] || {};
@@ -3446,8 +3536,6 @@ async function performPollOnce() {
       await tracker.write({ [STORAGE.notificationSettings]: nextNotificationSettings });
     }
   } catch (_) {}
-  // 實況列表：popup 會依同名（不分大小寫）去重，有 Twitch 只顯示 Twitch。
-  // 通知：同名同時開台只走 Twitch，見 notifyNewLivesCombined。
   const kickChannelsForUI = kickChannelsAll;
   const kickChannelsForNotifications = kickChannelsAll;
 
@@ -3484,7 +3572,7 @@ async function performPollOnce() {
   const onlineCount = countDedupedLiveOnline(twitchLiveMap || {}, kickLiveMapForUI);
   debugLog('Background poll: combined online count:', onlineCount);
   debugLog('Total channels being checked (twitch + kick(UI)):', (channels || []).length + (kickChannelsForUI || []).length);
-  
+
   if (twitchLiveMap !== null || channels.length === 0) {
     await recordInsights(liveMapCombinedForNotifications, {
       twitchOk: twitchLiveMap !== null,
@@ -3546,7 +3634,7 @@ async function performPollOnce() {
   });
 
   const payload = [...twitchPayload, ...kickPayload];
-  
+
   await tracker.write({
     [STORAGE.cachedStreams]: payload,
     [STORAGE.cachedAt]: keepCachedAt || Date.now()
@@ -3615,7 +3703,7 @@ async function refreshLocaleOverride() {
   try {
     const obj = await tracker.read([STORAGE.settings]);
     await tsnLoadLocaleOverride(obj[STORAGE.settings]?.language);
-  } catch (_) { /* keep native locale */ }
+  } catch (_) {   }
 }
 refreshLocaleOverride();
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -3628,11 +3716,11 @@ chrome.runtime.onInstalled.addListener(async () => {
   const settings = settingsObj[STORAGE.settings] || {};
   const period = clampPollMinutes(settings.pollMinutes);
   debugLog('Poll period set to:', period, 'minutes');
-  
+
   await chrome.alarms.clear('tsn_poll_v1');
   chrome.alarms.create('tsn_poll_v1', { periodInMinutes: period });
   debugLog('Created polling alarm with period:', period, 'minutes');
-  
+
   await tracker.startCountdown(period);
 
   const twitchChannels = await tracker.getChannels();
@@ -3657,18 +3745,18 @@ chrome.runtime.onStartup.addListener(async () => {
   const settings = settingsObj[STORAGE.settings] || {};
   const period = clampPollMinutes(settings.pollMinutes);
   debugLog('Startup poll period set to:', period, 'minutes');
-  
+
   await chrome.alarms.clear('tsn_poll_v1');
   chrome.alarms.create('tsn_poll_v1', { periodInMinutes: period });
   debugLog('Created startup polling alarm with period:', period, 'minutes');
-  
+
   await tracker.startCountdown(period);
 
   const twitchChannels = await tracker.getChannels();
   const kickData = await chrome.storage.local.get([STORAGE.kickChannels]);
   const kickChannels = Array.isArray(kickData[STORAGE.kickChannels]) ? kickData[STORAGE.kickChannels] : [];
   debugLog('Startup: channels found:', { twitch: twitchChannels, kick: kickChannels });
-  
+
   setTimeout(() => {
     debugLog('Performing immediate startup poll...');
     performPollAndBroadcast();
@@ -4333,7 +4421,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
 
-        // 僅剩 Kick、無 Twitch 時，舊邏輯需 hasTwitchChannels 才會從 API 補列表，cached 會一直為空。
         if (payload.length === 0 && hasKickChannels && !hasTwitchChannels) {
           payload = storedKickChannels.map((slug) => ({
             username: slug,
@@ -4476,11 +4563,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             blockReason = validation.reason || 'token_invalid';
           }
         }
-        
+
         if (token && expiry && (expiry - Date.now()) < (7 * 24 * 60 * 60 * 1000)) {
           debugLog('Token will expire soon, but still valid for now');
         }
-        
+
         sendResponse({
           authorized,
           blockedUntil,
@@ -4523,7 +4610,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg?.type === 'notification:save') {
       try {
         debugLog('Saving notification setting:', msg);
-        
+
         if (msg.settings) {
           debugLog('Saving full notification settings:', msg.settings);
           await tracker.write({ [STORAGE.notificationSettings]: msg.settings });
@@ -4544,10 +4631,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg?.type === 'notification:checkChannel') {
       try {
         debugLog('Checking channel status for immediate notification:', msg.channelId);
-        
+
         const settingsObj = await tracker.read([STORAGE.settings]);
         const settings = settingsObj[STORAGE.settings] || {};
-        
+
         if (settings.muteNotifications) {
           debugLog('Notifications are globally muted, skipping immediate notification');
           sendResponse({ isLive: false, muted: true });
@@ -4556,7 +4643,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
         const channelId = String(msg.channelId || '');
 
-        // ---- Kick immediate ----
         if (channelId.startsWith('kick:')) {
           const slugLower = channelId.slice('kick:'.length).toLowerCase();
           const kickId = `kick:${slugLower}`;
@@ -4571,7 +4657,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               isTwitchLive = !!(liveTwitchMap[slugLower] && liveTwitchMap[slugLower].channel);
             } catch (_) {}
 
-            // 同名 Twitch 也正直播：不發 Kick 立即通知（只走 Twitch 通知）
             const kickProLicense = await getProLicense();
             const kickProDeferred = isProUnlocked(kickProLicense) && proDecisionFor(liveKickMap[kickId], settings, kickId).decision !== 'allow';
             if (!isTwitchLive && !kickProDeferred) {
@@ -4598,16 +4683,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
 
-        // ---- Twitch immediate (existing) ----
         const liveMap = await tracker.fetchStatuses([channelId]);
         const isLive = liveMap[channelId] && liveMap[channelId].channel;
-        
+
         const twitchProLicense = await getProLicense();
         const twitchProDeferred = isLive && isProUnlocked(twitchProLicense) && proDecisionFor(liveMap[channelId], settings, channelId).decision !== 'allow';
         if (isLive && !twitchProDeferred) {
           const stream = liveMap[channelId];
           debugLog(`Sending immediate notification for ${channelId}: ${stream.channel.display_name}`);
-          
+
           chrome.notifications.create(`immediate_${channelId}_${Date.now()}`, {
             type: 'basic',
             iconUrl: 'icons/icon128.png',
@@ -4615,13 +4699,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             title: tsnI18n('streamLiveNotification', [stream.channel.display_name]),
             message: `${stream.channel.status} — ${stream.game}`
           });
-          
+
           const lastTimes = await tracker.read([STORAGE.lastNotifiedAt]);
           const updatedLastTimes = lastTimes[STORAGE.lastNotifiedAt] || {};
           updatedLastTimes[channelId] = Date.now();
           await tracker.write({ [STORAGE.lastNotifiedAt]: updatedLastTimes });
         }
-        
+
         sendResponse({ isLive });
       } catch (e) {
         console.error('Error checking channel status:', e);
@@ -4642,9 +4726,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       try {
         const existingData = await tracker.read([STORAGE.settings]);
         const existingSettings = existingData[STORAGE.settings] || {};
-        
+
         const next = Object.assign({}, existingSettings, msg.settings || {});
-        
+
         next.pollMinutes = Math.max(1, Number(next.pollMinutes || 1));
         if (!['auto', 'light', 'dark'].includes(next.themeMode)) {
           next.themeMode = 'auto';
@@ -4692,8 +4776,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         ));
         next.proVodKeywordFilter = next.proVodKeywordFilter === true;
         next.proInsightsRecord = next.proInsightsRecord !== false;
-        
-        
+
+
         if (next.translationEnabled === undefined) {
           next.translationEnabled = false;
         }
@@ -4706,16 +4790,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (!next.customPrefix) {
           next.customPrefix = '';
         }
-        
+
         await tracker.write({ [STORAGE.settings]: next });
         const proFieldsChanged = ['proKeywords', 'proKeywordsEnabled', 'proQuietEnabled', 'proQuietStart', 'proQuietEnd', 'proViewerThreshold', 'proThresholdEnabled', 'proAlwaysNotify', 'proNeverNotify', 'proVodNotify', 'proExcludeKeywords', 'proExcludeEnabled', 'proNotifyMode', 'proCooldownEnabled', 'proCooldownMin', 'proQuietDays', 'proVodKeywordFilter']
           .some((k) => JSON.stringify(existingSettings[k]) !== JSON.stringify(next[k]));
         if (proFieldsChanged) await pruneProOnlineIndex();
         await chrome.alarms.clear('tsn_poll_v1');
         chrome.alarms.create('tsn_poll_v1', { periodInMinutes: next.pollMinutes });
-        
+
         await tracker.startCountdown(next.pollMinutes);
-        
+
         sendResponse({ ok: true, settings: next });
       } catch (e) {
         console.error('Error saving settings:', e);
@@ -4724,7 +4808,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     }
 
-    // ---------------- Kick channel management ----------------
     if (msg?.type === 'kick:channels:list') {
       try {
         const channels = await tracker.getKickChannels();
@@ -4749,7 +4832,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const actuallyNew = normalized.filter((s) => !current.includes(s));
         const next = await tracker.setKickChannels([...current, ...normalized]);
 
-        // 新增 Kick 頻道：若通知設定尚不存在，預設開啟開台通知。
         if (actuallyNew.length > 0) {
           const notificationData = await tracker.read([STORAGE.notificationSettings]);
           const existingNotificationSettings = notificationData[STORAGE.notificationSettings] || {};
@@ -4786,7 +4868,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const next = current.filter((c) => c !== slug);
         await tracker.setKickChannels(next);
 
-        // 移除 Kick 通知設定
         const notificationData = await tracker.read([STORAGE.notificationSettings]);
         const existingNotificationSettings = notificationData[STORAGE.notificationSettings] || {};
         const key = `kick:${slug}`;
@@ -4795,7 +4876,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           await tracker.write({ [STORAGE.notificationSettings]: existingNotificationSettings });
         }
 
-        // Optimistic UI update from cache.
         const cache = await tracker.read([STORAGE.cachedStreams]);
         const cachedPayload = Array.isArray(cache[STORAGE.cachedStreams]) ? cache[STORAGE.cachedStreams] : [];
         const filtered = cachedPayload.filter(
@@ -4819,7 +4899,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       try {
         await tracker.setKickChannels([]);
 
-        // 移除所有 Kick 通知設定
         const notificationData = await tracker.read([STORAGE.notificationSettings]);
         const existingNotificationSettings = notificationData[STORAGE.notificationSettings] || {};
         const updatedNotificationSettings = { ...existingNotificationSettings };
@@ -4849,23 +4928,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg?.type === 'streams:add') {
       const settingsObj = await tracker.read([STORAGE.settings]);
       const settings = settingsObj[STORAGE.settings] || {};
-      
+
       if (settings.autoFollow) {
         sendResponse({ error: '自動抓取已啟用，無法手動添加頻道' });
         return;
       }
-      
+
       const currentChannels = await tracker.getChannels();
       const newUsernames = msg.usernames || [];
-      
+
       const actuallyNewChannels = newUsernames.filter(username => !currentChannels.includes(username.toLowerCase()));
-      
+
       const next = await tracker.setChannels([...newUsernames].concat(currentChannels));
-      
+
       if (actuallyNewChannels.length > 0) {
         const notificationData = await tracker.read([STORAGE.notificationSettings]);
         const existingNotificationSettings = notificationData[STORAGE.notificationSettings] || {};
-        
+
         const updatedNotificationSettings = { ...existingNotificationSettings };
         actuallyNewChannels.forEach(channel => {
           if (updatedNotificationSettings[channel.toLowerCase()] === undefined) {
@@ -4873,10 +4952,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             debugLog(`Setting default notification enabled for manually added channel: ${channel}`);
           }
         });
-        
+
         await tracker.write({ [STORAGE.notificationSettings]: updatedNotificationSettings });
       }
-      
+
       sendResponse({ ok: true, channels: next });
       setTimeout(() => {
         performPollAndBroadcast();
@@ -4887,23 +4966,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg?.type === 'streams:save') {
       const settingsObj = await tracker.read([STORAGE.settings]);
       const settings = settingsObj[STORAGE.settings] || {};
-      
+
       if (settings.autoFollow) {
         sendResponse({ error: '自動抓取已啟用，無法手動管理頻道' });
         return;
       }
-      
+
       const currentChannels = await tracker.getChannels();
       const newUsernames = msg.usernames || [];
-      
+
       const actuallyNewChannels = newUsernames.filter(username => !currentChannels.includes(username.toLowerCase()));
-      
+
       const next = await tracker.setChannels(newUsernames);
-      
+
       if (actuallyNewChannels.length > 0) {
         const notificationData = await tracker.read([STORAGE.notificationSettings]);
         const existingNotificationSettings = notificationData[STORAGE.notificationSettings] || {};
-        
+
         const updatedNotificationSettings = { ...existingNotificationSettings };
         actuallyNewChannels.forEach(channel => {
           if (updatedNotificationSettings[channel.toLowerCase()] === undefined) {
@@ -4911,10 +4990,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             debugLog(`Setting default notification enabled for saved channel: ${channel}`);
           }
         });
-        
+
         await tracker.write({ [STORAGE.notificationSettings]: updatedNotificationSettings });
       }
-      
+
       sendResponse({ ok: true, channels: next });
       setTimeout(() => {
         performPollAndBroadcast();
@@ -4926,15 +5005,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const { channels } = msg.payload || {};
       const currentChannels = await tracker.getChannels();
       const newChannels = Array.isArray(channels) ? channels : [];
-      
+
       const actuallyNewChannels = newChannels.filter(channel => !currentChannels.includes(channel.toLowerCase()));
-      
+
       const next = await tracker.setChannels(newChannels);
-      
+
       if (actuallyNewChannels.length > 0) {
         const notificationData = await tracker.read([STORAGE.notificationSettings]);
         const existingNotificationSettings = notificationData[STORAGE.notificationSettings] || {};
-        
+
         const updatedNotificationSettings = { ...existingNotificationSettings };
         actuallyNewChannels.forEach(channel => {
           if (updatedNotificationSettings[channel.toLowerCase()] === undefined) {
@@ -4942,10 +5021,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             debugLog(`Setting default notification enabled for saved channel: ${channel}`);
           }
         });
-        
+
         await tracker.write({ [STORAGE.notificationSettings]: updatedNotificationSettings });
       }
-      
+
       sendResponse({ ok: true, channels: next });
       performPollAndBroadcast();
       return;
@@ -4953,23 +5032,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg?.type === 'streams:remove') {
       const settingsObj = await tracker.read([STORAGE.settings]);
       const settings = settingsObj[STORAGE.settings] || {};
-      
+
       if (settings.autoFollow) {
         sendResponse({ error: '自動抓取已啟用，無法手動移除頻道' });
         return;
       }
-      
+
       const existing = await tracker.getChannels();
       const next = existing.filter((c) => c !== msg.username?.toLowerCase());
       await tracker.setChannels(next);
-      
+
       const notificationData = await tracker.read([STORAGE.notificationSettings]);
       const notificationSettings = notificationData[STORAGE.notificationSettings] || {};
       if (notificationSettings[msg.username]) {
         delete notificationSettings[msg.username];
         await tracker.write({ [STORAGE.notificationSettings]: notificationSettings });
       }
-      
+
       sendResponse({ ok: true, channels: next });
       setTimeout(() => {
         performPollAndBroadcast();
@@ -4988,12 +5067,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg?.type === 'streams:deleteAll') {
       const settingsObj = await tracker.read([STORAGE.settings]);
       const settings = settingsObj[STORAGE.settings] || {};
-      
+
       if (settings.autoFollow) {
         sendResponse({ error: '自動抓取已啟用，無法手動刪除頻道' });
         return;
       }
-      
+
       const kickData = await chrome.storage.local.get([STORAGE.kickChannels]);
       const kickSlugs = Array.isArray(kickData[STORAGE.kickChannels]) ? kickData[STORAGE.kickChannels] : [];
       const prevNotifData = await tracker.read([STORAGE.notificationSettings]);
@@ -5046,26 +5125,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           throw new Error('No access token available. Please authorize first.');
         }
         debugLog('Access token obtained for test, fetching followed channels...');
-        
+
         const followedChannels = await tracker.getFollowedChannels(accessToken, { fallbackOnNetworkError: false });
         debugLog('Test - Followed channels:', followedChannels);
-        
+
         const followedUsernames = followedChannels.map(channel => channel.username);
-        
+
         const currentChannels = await tracker.getChannels();
         debugLog('Test - Current channels:', currentChannels);
-        
+
         const newChannels = followedUsernames.filter(channel => !currentChannels.includes(channel));
         const removedChannels = currentChannels.filter(channel => !followedUsernames.includes(channel));
-        
+
         debugLog('Test - Followed channels:', followedChannels);
         debugLog('Test - New channels to add:', newChannels);
         debugLog('Test - Channels to remove (unfollowed):', removedChannels);
-        
+
         if (newChannels.length > 0 || removedChannels.length > 0) {
           const notificationData = await tracker.read([STORAGE.notificationSettings]);
           const existingNotificationSettings = notificationData[STORAGE.notificationSettings] || {};
-          
+
           const updatedNotificationSettings = { ...existingNotificationSettings };
           newChannels.forEach(channel => {
             if (updatedNotificationSettings[channel] === undefined) {
@@ -5073,23 +5152,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               debugLog(`Test - Setting default notification disabled for new channel: ${channel}`);
             }
           });
-          
+
           removedChannels.forEach(channel => {
             if (updatedNotificationSettings[channel] !== undefined) {
               delete updatedNotificationSettings[channel];
               debugLog(`Test - Removed notification settings for unfollowed channel: ${channel}`);
             }
           });
-          
+
           await tracker.setChannels(followedUsernames);
-          
+
           await tracker.write({ [STORAGE.notificationSettings]: updatedNotificationSettings });
-          
+
           setTimeout(() => {
             performPollAndBroadcast();
           }, 500);
         }
-        
+
         sendResponse({ ok: true, count: followedChannels.length, newCount: newChannels.length, removedCount: removedChannels.length });
       } catch (e) {
         console.error('Test auto-follow error:', e);
@@ -5103,28 +5182,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (!accessToken) {
           throw new Error('Not authorized');
         }
-        
+
         const userResponse = await fetchWithTimeout(`${TWITCH_API_BASE}/users`, {
           headers: {
             'Authorization': `Bearer ${accessToken}`,
             'Client-Id': TWITCH_CLIENT_ID
           }
         });
-        
+
         if (!userResponse.ok) {
           if (userResponse.status === 401) {
             await tracker.handleUnauthorizedToken('token_invalid');
           }
           throw new Error(`Failed to get user info: ${userResponse.status}`);
         }
-        
+
         const userData = await userResponse.json();
         if (!userData.data || userData.data.length === 0) {
           throw new Error('No user data found');
         }
-        
+
         const userInfo = userData.data[0];
-        sendResponse({ 
+        sendResponse({
           userInfo: {
             id: userInfo.id,
             login: userInfo.login,
@@ -5288,8 +5367,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg?.type === 'cloudDrive:signIn') {
       try {
         const status = await signInGoogleDrive();
-        // 先清還原節流標記並標記檢查中，再回覆：popup 隨後查狀態時
-        // 不會因節流誤判未綁定而先跳序號欄。還原本身在背景繼續。
         proRestorePending = true;
         try {
           await clearProTakenOverMarker();
@@ -5301,7 +5378,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const restoreResult = await restoreProFromBinding({ interactiveRetry: true });
             if (!restoreResult?.ok) await ensureProBinding();
           } catch (_) {}
-          // 登入後立即同步：先下載雲端合併，再備份，避免舊資料覆蓋雲端。
           try { await runDriveSync(true); } catch (_) {}
           proRestorePending = false;
           try {
@@ -5315,7 +5391,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     if (msg?.type === 'cloudDrive:revoke') {
       try {
-        // Google 綁定的 Pro：取消連結時一併停用 Pro（序號使用次數歸還、綁定檔刪除）。
         const licenseBeforeRevoke = await getProLicense();
         if (licenseBeforeRevoke?.key) {
           const bindingBeforeRevoke = await readProBinding(true, { interactiveRetry: false });
@@ -5519,6 +5594,25 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       return;
     }
+    if (msg?.type === 'followers:get') {
+      try {
+        const logins = [...new Set((Array.isArray(msg.logins) ? msg.logins : [])
+          .map((login) => String(login || '').toLowerCase())
+          .filter((login) => /^[a-z0-9_]{1,30}$/.test(login)))].slice(0, 200);
+        refreshInsightsExtrasInBackground(logins, false);
+        const obj = await tracker.read([STORAGE.followerHistory]);
+        const followerHistory = obj[STORAGE.followerHistory] || {};
+        const followers = {};
+        logins.forEach((login) => {
+          const summary = followerSummary(followerHistory[login], 7);
+          followers[login] = { total: summary.followerTotal, delta: summary.followerDelta };
+        });
+        sendResponse({ ok: true, followers });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e?.message || e) });
+      }
+      return;
+    }
     if (msg?.type === 'insights:get') {
       try {
         const license = await getProLicense();
@@ -5531,7 +5625,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     if (msg?.type === 'insights:clear') {
       try {
-        await chrome.storage.local.remove([STORAGE.viewerHistory, STORAGE.streamSessions, STORAGE.vodSessions, STORAGE.watchStats, STORAGE.audioTick]);
+        await chrome.storage.local.remove([STORAGE.viewerHistory, STORAGE.streamSessions, STORAGE.vodSessions, STORAGE.watchStats, STORAGE.audioTick, STORAGE.followerHistory]);
         watchTickByTab.clear();
         sendResponse({ ok: true });
       } catch (e) {

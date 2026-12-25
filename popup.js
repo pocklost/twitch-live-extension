@@ -559,6 +559,7 @@ function initAudioBarControls() {
 
 function switchTab(tabName) {
   document.body.dataset.activeTab = tabName;
+  if (tabName !== 'channels' && document.body.classList.contains('ch-selecting') && typeof setChannelSelectMode === 'function') setChannelSelectMode(false);
   const belowBar = document.getElementById('belowSearchBar');
   if (belowBar) belowBar.style.display = tabName === 'settings' ? 'none' : '';
   document.querySelectorAll('.tab-content').forEach(content => {
@@ -1137,6 +1138,7 @@ function renderProSummary(s) {
 const BIND_GATE_IDS = {
   insights: { gate: 'insightsBindGate', signin: 'insightsBindSignInBtn', skip: 'insightsBindSkip', keyRow: 'insightsKeyRow', note: 'insightsBindNote', cta: 'insightsUnlockCta' },
   schedule: { gate: 'scheduleBindGate', signin: 'scheduleBindSignInBtn', skip: 'scheduleBindSkip', keyRow: 'scheduleKeyRow', note: 'scheduleBindNote', cta: 'scheduleUnlockCta' },
+  clips: { gate: 'clipsBindGate', signin: 'clipsBindSignInBtn', skip: 'clipsBindSkip', keyRow: 'clipsKeyRow', note: 'clipsBindNote', cta: 'clipsUnlockCta' },
   pro: { gate: 'proBindGate', signin: 'proBindSignInBtn', skip: 'proBindSkip', keyRow: 'proLicenseRow', note: 'proBindNote', cta: null }
 };
 const bindGateSkipped = {};
@@ -1398,6 +1400,23 @@ function fillProSchedules(root) {
   });
 }
 
+function fillProFollowers(root) {
+  const spans = Array.from((root || document).querySelectorAll('[data-pro-follower]'));
+  if (!spans.length) return;
+  const logins = [...new Set(spans.map((span) => span.getAttribute('data-pro-follower')).filter(Boolean))];
+  chrome.runtime.sendMessage({ type: 'followers:get', logins }, (res) => {
+    if (chrome.runtime.lastError || !res?.ok) return;
+    const followers = res.followers || {};
+    spans.forEach((span) => {
+      const info = followers[span.getAttribute('data-pro-follower')];
+      if (!info) return;
+      span.textContent = '';
+      if (info.total === null || info.total === undefined) return;
+      span.textContent = `${t('proFollowerTotal')} ${Number(info.total).toLocaleString(uiLocaleTag())}`;
+    });
+  });
+}
+
 // ---- 數據洞察分頁 ----
 let popupInsightsData = null;
 
@@ -1478,6 +1497,8 @@ async function loadScheduleTab() {
   if (overlay) overlay.hidden = unlocked;
   const insightsOverlayEl2 = document.getElementById('insightsOverlay');
   if (insightsOverlayEl2) insightsOverlayEl2.hidden = true;
+  const clipsOverlayEl2 = document.getElementById('clipsOverlay');
+  if (clipsOverlayEl2) clipsOverlayEl2.hidden = true;
   if (container) {
     container.classList.toggle('schedule-noscroll', !unlocked);
     if (!unlocked) container.scrollTop = 0;
@@ -1725,6 +1746,8 @@ function renderScheduleTypical(body, typical) {
 document.getElementById('scheduleSubOfficial')?.addEventListener('click', () => showOverviewSubTab('official'));
 
 document.getElementById('scheduleSubTypical')?.addEventListener('click', () => showOverviewSubTab('typical'));
+
+document.getElementById('scheduleSubClips')?.addEventListener('click', () => showOverviewSubTab('clips'));
 
 function smoothTrendPath(pts) {
   if (pts.length < 3) {
@@ -2119,6 +2142,146 @@ function renderWeeklyReport() {
     }
   }
 
+}
+
+
+function hideClipHoverPreviews() {
+  document.querySelectorAll('.clip-hover-preview').forEach((el) => el.remove());
+}
+let clipPreviewCleanupBound = false;
+function bindClipPreviewCleanup() {
+  if (clipPreviewCleanupBound) return;
+  clipPreviewCleanupBound = true;
+  document.addEventListener('scroll', hideClipHoverPreviews, { capture: true, passive: true });
+  document.addEventListener('wheel', hideClipHoverPreviews, { capture: true, passive: true });
+  document.addEventListener('touchstart', hideClipHoverPreviews, { capture: true, passive: true });
+  document.addEventListener('mousedown', hideClipHoverPreviews, true);
+  document.addEventListener('click', hideClipHoverPreviews, true);
+  document.documentElement.addEventListener('mouseleave', hideClipHoverPreviews);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) hideClipHoverPreviews(); });
+  window.addEventListener('blur', hideClipHoverPreviews);
+}
+
+let clipsVisibleCount = 20;
+function renderClipsWeekly() {
+  bindClipPreviewCleanup();
+  hideClipHoverPreviews();
+  const body = document.getElementById('clipsWeeklyBody');
+  if (!body) return;
+  body.textContent = '';
+  if (!popupInsightsData) {
+    [100, 100, 100].forEach((w) => {
+      const bar = document.createElement('div');
+      bar.className = 'insights-skeleton-bar';
+      bar.style.width = `${w}%`;
+      bar.style.height = '98px';
+      bar.style.borderRadius = '16px';
+      body.appendChild(bar);
+    });
+    return;
+  }
+  const clipsCutoffMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const clips = (Array.isArray(popupInsightsData?.clips) ? popupInsightsData.clips : [])
+    .filter((clip) => {
+      const createdMs = Date.parse(clip?.createdAt || clip?.created_at || '');
+      return Number.isFinite(createdMs) && createdMs >= clipsCutoffMs;
+    });
+  if (!clips.length) {
+    const empty = document.createElement('div');
+    empty.className = 'insights-empty';
+    empty.textContent = t('proClipsEmpty');
+    body.appendChild(empty);
+    return;
+  }
+  clips.slice(0, clipsVisibleCount).forEach((clip) => {
+    const row = document.createElement('div');
+    row.className = 'vod-item';
+    row.title = clip.title || '';
+    const thumb = document.createElement('div');
+    thumb.className = 'vod-thumbnail';
+    if (clip.thumbnail) {
+      const img = document.createElement('img');
+      img.src = clip.thumbnail;
+      img.alt = '';
+      img.loading = 'lazy';
+      thumb.appendChild(img);
+    }
+    if (Number(clip.duration) > 0) {
+      const badge = document.createElement('div');
+      badge.className = 'vod-duration-badge';
+      badge.textContent = formatDuration(Math.round(Number(clip.duration)));
+      thumb.appendChild(badge);
+    }
+    row.appendChild(thumb);
+    const meta = document.createElement('div');
+    meta.className = 'vod-content';
+    const title = document.createElement('div');
+    title.className = 'vod-title';
+    title.textContent = clip.title || clip.name;
+    const sub = document.createElement('div');
+    sub.className = 'vod-meta';
+    const channel = document.createElement('span');
+    channel.className = 'vod-date';
+    channel.textContent = clip.name || '';
+    const views = document.createElement('span');
+    views.className = 'vod-views';
+    views.textContent = t('proClipsViews', [Number(clip.views || 0).toLocaleString(uiLocaleTag())]);
+    sub.appendChild(channel);
+    sub.appendChild(views);
+    meta.appendChild(title);
+    meta.appendChild(sub);
+    row.appendChild(meta);
+    if (clip.thumbnail) {
+      const bigThumb = clip.thumbnail.replace(/-preview-\d+x\d+/, '-preview-640x360');
+      let previewEl = null;
+      const positionPreview = (e) => {
+        if (!previewEl) return;
+        if (!thumb.isConnected) { hidePreview(); return; }
+        const padding = 12;
+        let x = e.clientX + padding;
+        let y = e.clientY + padding;
+        const rect = previewEl.getBoundingClientRect();
+        if (x + rect.width > window.innerWidth - 4) x = Math.max(4, window.innerWidth - rect.width - 4);
+        if (y + rect.height > window.innerHeight - 4) y = Math.max(4, window.innerHeight - rect.height - 4);
+        previewEl.style.left = `${x}px`;
+        previewEl.style.top = `${y}px`;
+      };
+      const showPreview = (e) => {
+        if (previewEl) return;
+        hideClipHoverPreviews();
+        previewEl = document.createElement('div');
+        previewEl.className = 'clip-hover-preview';
+        previewEl.style.cssText = 'position:fixed;z-index:10001;pointer-events:none;border-radius:12px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,0.35);background:var(--bg-secondary)';
+        const previewImg = document.createElement('img');
+        previewImg.style.cssText = 'display:block;width:320px;height:180px;object-fit:cover;';
+        showPreviewImage(previewImg, clip.thumbnail, bigThumb !== clip.thumbnail ? [bigThumb] : []);
+        previewEl.appendChild(previewImg);
+        document.body.appendChild(previewEl);
+        positionPreview(e);
+      };
+      const hidePreview = () => { if (previewEl) { previewEl.remove(); previewEl = null; } };
+      thumb.addEventListener('mouseenter', showPreview);
+      thumb.addEventListener('mousemove', positionPreview);
+      thumb.addEventListener('mouseleave', hidePreview);
+      row.addEventListener('mouseleave', hidePreview);
+      row.addEventListener('click', hidePreview);
+    }
+    row.addEventListener('click', () => {
+      if (clip.url) chrome.tabs.create({ url: clip.url });
+    });
+    body.appendChild(row);
+  });
+  if (clips.length > clipsVisibleCount) {
+    const moreBtn = document.createElement('button');
+    moreBtn.type = 'button';
+    moreBtn.className = 'weekly-more-btn';
+    moreBtn.textContent = t('proInsightsShowMore');
+    moreBtn.addEventListener('click', () => {
+      clipsVisibleCount += 20;
+      renderClipsWeekly();
+    });
+    body.appendChild(moreBtn);
+  }
 }
 
 async function exportWeeklyReportImage() {
@@ -2525,7 +2688,7 @@ function renderInsightsPicker(filterText) {
     row.appendChild(name);
     const meta = document.createElement('span');
     meta.className = 'picker-row-meta';
-    const personIcon = '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M5 7a5 5 0 1 1 6.192 4.857A2 2 0 0 0 13 13h1a3 3 0 0 1 3 3v2h-2v-2a1 1 0 0 0-1-1h-1a3.99 3.99 0 0 1-3-1.354A3.99 3.99 0 0 1 7 15H6a1 1 0 0 0-1 1v2H3v-2a3 3 0 0 1 3-3h1a2 2 0 0 0 1.808-1.143A5.002 5.002 0 0 1 5 7zm5 3a3 3 0 1 1 0-6 3 3 0 0 1 0 6z" clip-rule="evenodd"></path></svg>';
+    const personIcon = '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
     if (channel.live) {
       meta.classList.add('picker-meta-live');
       meta.innerHTML = personIcon;
@@ -2612,6 +2775,7 @@ function loadInsights() {
     }
     popupInsightsData = insRes;
     renderWeeklyReport();
+    renderClipsWeekly();
     bindWeeklyExport();
     const channels = insRes.channels || [];
     if (!channels.some((c) => c.id === insightsSelectedId)) {
@@ -2631,16 +2795,29 @@ function loadInsights() {
     if (buyLine) buyLine.hidden = !insightsCheckoutUrl;
     const scheduleBuyLine = document.getElementById('scheduleBuyLine');
     if (scheduleBuyLine) scheduleBuyLine.hidden = !insightsCheckoutUrl;
+    const clipsBuyLine = document.getElementById('clipsBuyLine');
+    if (clipsBuyLine) clipsBuyLine.hidden = !insightsCheckoutUrl;
     const unlocked = !chrome.runtime.lastError && res?.unlocked === true;
     main.hidden = false;
     main.classList.toggle('insights-grayed', !unlocked);
-    overlay.hidden = unlocked;
-    const scheduleOverlayEl = document.getElementById('scheduleOverlay');
-    if (scheduleOverlayEl) scheduleOverlayEl.hidden = true;
-    const container = document.getElementById('scheduleContainer');
-    if (container) {
-      container.classList.toggle('schedule-noscroll', !unlocked);
-      if (!unlocked) container.scrollTop = 0;
+    const clipsMain = document.getElementById('clipsMain');
+    if (clipsMain) clipsMain.classList.toggle('insights-grayed', !unlocked);
+    const clipsOverlay = document.getElementById('clipsOverlay');
+    if (scheduleSubTab === 'clips') {
+      overlay.hidden = true;
+      if (clipsOverlay) clipsOverlay.hidden = unlocked;
+    } else if (scheduleSubTab === 'stats') {
+      overlay.hidden = unlocked;
+      if (clipsOverlay) clipsOverlay.hidden = true;
+    }
+    if (scheduleSubTab === 'stats' || scheduleSubTab === 'clips') {
+      const scheduleOverlayEl = document.getElementById('scheduleOverlay');
+      if (scheduleOverlayEl) scheduleOverlayEl.hidden = true;
+      const container = document.getElementById('scheduleContainer');
+      if (container) {
+        container.classList.toggle('schedule-noscroll', !unlocked);
+        if (!unlocked) container.scrollTop = 0;
+      }
     }
     chrome.runtime.sendMessage({ type: 'settings:get' }, (settingsRes) => {
       const toggle = document.getElementById('insightsRecord');
@@ -2649,7 +2826,7 @@ function loadInsights() {
       }
       applyInsightsRecordVisibility(settingsRes?.settings?.proInsightsRecord !== false);
     });
-    refreshBindGate('insights');
+    refreshBindGate(scheduleSubTab === 'clips' ? 'clips' : 'insights');
   });
 }
 
@@ -3851,7 +4028,7 @@ async function createStreamItem(stream, settings) {
           <div class="stream-stats">
               <div class="viewer-section" style="gap:3px;">
               <div class="viewer-icon">
-                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 20 20" aria-hidden="true"><path fill-rule="evenodd" d="M5 7a5 5 0 1 1 6.192 4.857A2 2 0 0 0 13 13h1a3 3 0 0 1 3 3v2h-2v-2a1 1 0 0 0-1-1h-1a3.99 3.99 0 0 1-3-1.354A3.99 3.99 0 0 1 7 15H6a1 1 0 0 0-1 1v2H3v-2a3 3 0 0 1 3-3h1a2 2 0 0 0 1.808-1.143A5.002 5.002 0 0 1 5 7zm5 3a3 3 0 1 1 0-6 3 3 0 0 1 0 6z" clip-rule="evenodd"></path></svg>
+                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
               </div>
               <strong class="viewer-count">${formatViewerCount(stream.viewers || 0)}</strong>
               <p class="viewer-label">${t('viewerCount')}: ${formatViewerCount(stream.viewers || 0)}</p>
@@ -3928,7 +4105,7 @@ async function createStreamItem(stream, settings) {
         btn.className = 'btn-fav';
         btn.setAttribute('data-channel-id', id);
         btn.setAttribute('aria-label', t('favoriteShort') || '我的最愛');
-        btn.innerHTML = '<svg class="fav-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/></svg>';
+        btn.innerHTML = '<svg class="fav-icon" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>';
         const icon = btn.querySelector('.fav-icon');
         if (fav[id]) btn.classList.add('is-fav');
         item.appendChild(btn);
@@ -4044,21 +4221,20 @@ function filterStreams(searchTerm) {
   });
 }
 
-function filterChannels(searchTerm) {
-  const channelItems = document.querySelectorAll('.channel-item');
-  const searchLower = searchTerm.toLowerCase();
-  
-  channelItems.forEach(item => {
+let channelDisplayFilter = 'all';
+function applyChannelDisplayFilter() {
+  const searchLower = (document.getElementById('channelsSearch')?.value || '').toLowerCase();
+  document.querySelectorAll('.channel-item').forEach(item => {
     const channelName = item.querySelector('.channel-name')?.textContent.toLowerCase() || '';
     const login = String(item.getAttribute('data-channel-id') || '').toLowerCase();
-    
-    if (channelName.includes(searchLower) || login.includes(searchLower)) {
-      item.style.display = 'flex';
-    } else {
-      item.style.display = 'none';
-    }
+    const matchSearch = channelName.includes(searchLower) || login.includes(searchLower);
+    const matchFilter = channelDisplayFilter === 'all'
+      || (channelDisplayFilter === 'live' && item.getAttribute('data-live') === '1')
+      || (channelDisplayFilter === 'fav' && item.getAttribute('data-fav') === '1');
+    item.style.display = (matchSearch && matchFilter) ? 'flex' : 'none';
   });
 }
+function filterChannels(searchTerm) { applyChannelDisplayFilter(); }
 
 function showChannelsLoading() {
   const channelsLoading = document.getElementById('channelsLoading');
@@ -4109,6 +4285,7 @@ function showChannelsError(message) {
     channelsList.removeChild(channelsList.firstChild);
   }
 }
+
 
 function renderChannelsList() {
   showChannelsLoading();
@@ -4231,16 +4408,16 @@ function renderChannelsList() {
           const nameLine = displayName || login;
 
               return `
-              <div class="channel-item fade-in" data-channel-id="${escapeHtml(login)}" style="position: relative;">
+              <div class="channel-item fade-in" data-channel-id="${escapeHtml(login)}" data-live="${channel.channel ? '1' : '0'}" data-fav="${isFav(login) ? '1' : '0'}" style="position: relative;"><span class="ch-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+                    <button class="btn-fav${isFav(login) ? ' is-fav' : ''}" data-channel-id="${escapeHtml(login)}">
+                      <svg class="fav-icon" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transition:all 0.2s ease;">
+                    <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"></path>
+                  </svg>
+                </button>
             <div class="channel-header" style="position: relative; padding-right: 24px;">
               <div class="channel-name" style="display: flex; align-items: center; gap: 8px;">
                 ${safeHttpsUrl(uinfo.profile_image_url) ? `<img src="${escapeHtml(smallAvatarUrl(safeHttpsUrl(uinfo.profile_image_url)))}" alt="${escapeHtml(displayName)}" loading="lazy" decoding="async" class="channel-avatar" style="width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex-shrink: 0;">` : ''}
-                <span>${escapeHtml(nameLine)}</span>
-                    <button class="btn-fav${isFav(login) ? ' is-fav' : ''}" data-channel-id="${escapeHtml(login)}" style="position:absolute; right:4px; top:50%; transform: translateY(-50%); width:28px; height:28px; padding:0; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; opacity:0; visibility:hidden; transition:all 0.15s ease;">
-                      <svg class="fav-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transition:all 0.2s ease;">
-                    <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"></path>
-                  </svg>
-                </button>
+                <span class="channel-name-text"><span>${escapeHtml(nameLine)}</span><span class="pro-follower-line" data-pro-follower="${escapeHtml(loginKey)}"></span></span>
               </div>
             </div>
             <div class="channel-details">
@@ -4320,9 +4497,17 @@ function renderChannelsList() {
             if (channelsError) channelsError.classList.add('hidden');
             
             fillProSchedules(channelsList);
+            fillProFollowers(channelsList);
+            applyChannelDisplayFilter();
+            if (typeof syncChannelSelectionUI === 'function') syncChannelSelectionUI();
 
+            const liveMap = {};
+            twitchPayload.forEach(c => { liveMap[String(c.username || '').toLowerCase()] = !!c.channel; });
             const items = Array.from(channelsList.querySelectorAll('.channel-item'));
             items.forEach(it => {
+              const key = String(it.getAttribute('data-channel-id') || '').toLowerCase();
+              it.setAttribute('data-live', liveMap[key] ? '1' : '0');
+              it.setAttribute('data-fav', fav[key] ? '1' : '0');
               const btn = it.querySelector('.btn-fav');
               const icon = it.querySelector('.btn-fav .fav-icon');
               const id = String(it.getAttribute('data-channel-id') || '').toLowerCase();
@@ -4605,6 +4790,8 @@ function renderChannelsList() {
             if (!fav[id]) delete fav[id];
             chrome.storage.local.set({ tsn_favorites: fav }, () => {
               btn.classList.toggle('is-fav', !!fav[id]);
+              btn.closest('.channel-item')?.setAttribute('data-fav', fav[id] ? '1' : '0');
+              applyChannelDisplayFilter();
               refresh();
                 
                 setTimeout(() => {
@@ -4625,23 +4812,32 @@ document.getElementById('channelsTab').addEventListener('click', () => {
 
 function showOverviewSubTab(name) {
   scheduleSubTab = name;
-  ['Stats', 'Official', 'Typical'].forEach((key) => {
+  ['Stats', 'Official', 'Typical', 'Clips'].forEach((key) => {
     document.getElementById(`scheduleSub${key}`)?.classList.toggle('active', key.toLowerCase() === name);
   });
   const stats = document.getElementById('overviewStats');
+  const clipsPage = document.getElementById('overviewClips');
   const main = document.getElementById('scheduleMain');
   const overlay = document.getElementById('scheduleOverlay');
   const container = document.getElementById('scheduleContainer');
   if (stats) stats.hidden = name !== 'stats';
-  if (main) main.hidden = name === 'stats';
-  if (overlay && name === 'stats') overlay.hidden = true;
+  if (clipsPage) clipsPage.hidden = name !== 'clips';
+  if (main) main.hidden = name !== 'official' && name !== 'typical';
+  if (overlay && (name === 'stats' || name === 'clips')) overlay.hidden = true;
   if (name !== 'stats') {
     const insightsOverlayEl = document.getElementById('insightsOverlay');
     if (insightsOverlayEl) insightsOverlayEl.hidden = true;
   }
+  if (name !== 'clips') {
+    const clipsOverlayEl = document.getElementById('clipsOverlay');
+    if (clipsOverlayEl) clipsOverlayEl.hidden = true;
+  }
   if (container) container.scrollTop = 0;
-  refreshBindGate('schedule');
-  if (name === 'stats') {
+  refreshBindGate(name === 'clips' ? 'clips' : name === 'stats' ? 'insights' : 'schedule');
+  if (name === 'clips') {
+    if (!popupInsightsData) renderClipsWeekly();
+    loadInsights();
+  } else if (name === 'stats') {
     if (!popupInsightsData) {
       const insightsMain = document.getElementById('insightsMain');
       if (insightsMain) insightsMain.hidden = false;
@@ -4718,6 +4914,52 @@ const scheduleActivate = () => {
 };
 
 document.getElementById('scheduleActivateBtn')?.addEventListener('click', scheduleActivate);
+
+document.getElementById('clipsBuyBtn')?.addEventListener('click', () => {
+  if (insightsCheckoutUrl) chrome.tabs.create({ url: insightsCheckoutUrl });
+});
+
+const clipsActivate = () => {
+  const keyInput = document.getElementById('clipsLicenseKey');
+  const messageEl = document.getElementById('clipsMessage');
+  const activateBtn = document.getElementById('clipsActivateBtn');
+  const showMessage = (text) => {
+    if (!messageEl) return;
+    messageEl.textContent = text || '';
+    messageEl.hidden = !text;
+  };
+  const key = keyInput?.value?.trim() || '';
+  if (!key) {
+    showMessage(t('proInvalidKey'));
+    return;
+  }
+  if (activateBtn) activateBtn.disabled = true;
+  chrome.runtime.sendMessage({ type: 'pro:activate', key }, (res) => {
+    if (activateBtn) activateBtn.disabled = false;
+    if (chrome.runtime.lastError || !res?.ok) {
+      const keyByError = {
+        invalid: 'proInvalidKey',
+        disabled: 'proDisabledKey',
+        limit: 'proLimitReached',
+        network: 'proNetworkError',
+        not_configured: 'proNotConfigured',
+        empty: 'proInvalidKey'
+      };
+      showMessage(t(keyByError[res?.error] || 'proInvalidKey'));
+      if (res?.error === 'limit') openProResetPage(key);
+      return;
+    }
+    if (keyInput) keyInput.value = '';
+    showMessage('');
+    loadInsights();
+    refreshProSection();
+  });
+};
+
+document.getElementById('clipsActivateBtn')?.addEventListener('click', clipsActivate);
+document.getElementById('clipsLicenseKey')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') clipsActivate();
+});
 document.getElementById('scheduleLicenseKey')?.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') scheduleActivate();
 });
@@ -4732,21 +4974,106 @@ document.getElementById('channelsSearch')?.addEventListener('input', (e) => {
   filterChannels(e.target.value);
 });
 
-document.getElementById('selectAllChannels')?.addEventListener('click', () => {
-  const checkboxes = document.querySelectorAll('.channel-item input[type="checkbox"]');
-  checkboxes.forEach(checkbox => {
-    checkbox.checked = true;
-    checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+// ===== channel manage 1+3: display filter + select mode =====
+const chSelected = new Set();
+const chVisibleItems = () => Array.from(document.querySelectorAll('.channel-item')).filter(it => it.style.display !== 'none');
+function syncChannelSelectionUI() {
+  document.querySelectorAll('.channel-item').forEach(it => {
+    it.classList.toggle('ch-selected', chSelected.has(String(it.getAttribute('data-channel-id') || '').toLowerCase()));
   });
-});
-
-document.getElementById('deselectAllChannels')?.addEventListener('click', () => {
-  const checkboxes = document.querySelectorAll('.channel-item input[type="checkbox"]');
-  checkboxes.forEach(checkbox => {
-    checkbox.checked = false;
-    checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+  const countEl = document.getElementById('channelSelectCount');
+  if (countEl) countEl.textContent = t('channelSelectedItems', [chSelected.size]);
+  const applyBtn = document.getElementById('channelSelectApply');
+  if (applyBtn) applyBtn.disabled = chSelected.size === 0;
+  const title = document.getElementById('channelsHeaderTitle');
+  if (title && document.body.classList.contains('ch-selecting')) {
+    title.removeAttribute('data-i18n');
+    title.textContent = t('channelSelectedItems', [chSelected.size]);
+  }
+}
+function setChannelSelectMode(on) {
+  document.body.classList.toggle('ch-selecting', on);
+  const toggleLabel = document.querySelector('#channelSelectToggle span');
+  if (toggleLabel) {
+    toggleLabel.setAttribute('data-i18n', on ? 'channelSelectDone' : 'channelSelectMode');
+    toggleLabel.textContent = t(on ? 'channelSelectDone' : 'channelSelectMode');
+  }
+  const title = document.getElementById('channelsHeaderTitle');
+  if (title && !on) {
+    title.setAttribute('data-i18n', 'channelManagement');
+    title.textContent = t('channelManagement');
+  }
+  if (!on) {
+    chSelected.clear();
+    document.getElementById('channelSelectMenu')?.classList.remove('open');
+  }
+  syncChannelSelectionUI();
+}
+function applyChannelNotifications(enabled) {
+  if (chSelected.size === 0) return;
+  const ids = Array.from(document.querySelectorAll('.channel-item'))
+    .filter(it => chSelected.has(String(it.getAttribute('data-channel-id') || '').toLowerCase()))
+    .map(it => it.getAttribute('data-channel-id'));
+  chrome.runtime.sendMessage({ type: 'notification:get' }, (getRes) => {
+    const settings = { ...(getRes?.settings || {}) };
+    ids.forEach(id => { settings[id] = enabled; });
+    chrome.runtime.sendMessage({ type: 'notification:save', settings }, (res) => {
+      if (chrome.runtime.lastError || !res?.ok) return;
+      ids.forEach(id => {
+        const cb = document.querySelector(`.channel-item[data-channel-id="${CSS.escape(id)}"] input[type="checkbox"]`);
+        if (cb) cb.checked = enabled;
+        if (enabled) chrome.runtime.sendMessage({ type: 'notification:checkChannel', channelId: id }, () => void chrome.runtime.lastError);
+      });
+      setChannelSelectMode(false);
+    });
   });
+}
+document.getElementById('channelSelectToggle')?.addEventListener('click', () => {
+  setChannelSelectMode(!document.body.classList.contains('ch-selecting'));
 });
+document.getElementById('channelFilterRow')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-ch-filter]');
+  if (!btn) return;
+  channelDisplayFilter = btn.getAttribute('data-ch-filter');
+  document.querySelectorAll('#channelFilterRow .ch-filter').forEach(b => b.classList.toggle('active', b === btn));
+  applyChannelDisplayFilter();
+});
+document.getElementById('channelsList')?.addEventListener('click', (e) => {
+  if (!document.body.classList.contains('ch-selecting')) return;
+  const item = e.target.closest('.channel-item');
+  if (!item) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const id = String(item.getAttribute('data-channel-id') || '').toLowerCase();
+  if (chSelected.has(id)) chSelected.delete(id); else chSelected.add(id);
+  syncChannelSelectionUI();
+}, true);
+document.getElementById('channelSelectMenuBtn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  document.getElementById('channelSelectMenu')?.classList.toggle('open');
+});
+document.addEventListener('click', (e) => {
+  const menu = document.getElementById('channelSelectMenu');
+  if (menu?.classList.contains('open') && !e.target.closest('#channelSelectMenu')) menu.classList.remove('open');
+});
+document.getElementById('channelSelectMenu')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-ch-menu]');
+  if (!btn) return;
+  const action = btn.getAttribute('data-ch-menu');
+  document.getElementById('channelSelectMenu')?.classList.remove('open');
+  if (action === 'off') { applyChannelNotifications(false); return; }
+  const visible = chVisibleItems();
+  const pick = (pred) => visible.filter(pred).forEach(it => chSelected.add(String(it.getAttribute('data-channel-id') || '').toLowerCase()));
+  if (action === 'all') pick(() => true);
+  else if (action === 'live') pick(it => it.getAttribute('data-live') === '1');
+  else if (action === 'fav') pick(it => it.getAttribute('data-fav') === '1');
+  else if (action === 'invert') visible.forEach(it => {
+    const id = String(it.getAttribute('data-channel-id') || '').toLowerCase();
+    if (chSelected.has(id)) chSelected.delete(id); else chSelected.add(id);
+  });
+  syncChannelSelectionUI();
+});
+document.getElementById('channelSelectApply')?.addEventListener('click', () => applyChannelNotifications(true));
 
 document.getElementById('addChannel').addEventListener('click', () => {
   const input = document.getElementById('channelInput');
@@ -5528,13 +5855,14 @@ chrome.runtime.onMessage.addListener((msg) => {
       return;
     }
     if (msg?.type === 'insights:update') {
-      if (document.getElementById('scheduleContent')?.classList.contains('active') && scheduleSubTab === 'stats') loadInsights();
-      if (document.getElementById('scheduleContent')?.classList.contains('active')) loadScheduleTab();
+      fillProFollowers(document.getElementById('channelsList') || document);
+      if (document.getElementById('scheduleContent')?.classList.contains('active') && (scheduleSubTab === 'stats' || scheduleSubTab === 'clips')) loadInsights();
+      if (document.getElementById('scheduleContent')?.classList.contains('active') && (scheduleSubTab === 'official' || scheduleSubTab === 'typical')) loadScheduleTab();
       return;
     }
   if (msg?.type === 'streams:update') {
-    if (document.body.dataset.activeTab === 'schedule' && scheduleSubTab === 'stats') loadInsights();
-    if (document.body.dataset.activeTab === 'schedule' && scheduleSubTab !== 'stats') loadScheduleTab();
+    if (document.body.dataset.activeTab === 'schedule' && (scheduleSubTab === 'stats' || scheduleSubTab === 'clips')) loadInsights();
+    if (document.body.dataset.activeTab === 'schedule' && (scheduleSubTab === 'official' || scheduleSubTab === 'typical')) loadScheduleTab();
     chrome.runtime.sendMessage({ type: 'settings:get' }, async (res) => {
       if (chrome.runtime.lastError) {
         debugLog('Error loading settings in message listener:', chrome.runtime.lastError.message);
@@ -5981,6 +6309,7 @@ document.addEventListener('DOMContentLoaded', () => {
   bindBindGate('pro');
   bindBindGate('insights');
   bindBindGate('schedule');
+  bindBindGate('clips');
   bindInsightsTab();
   bindInsightsDelete();
   loadSettings();

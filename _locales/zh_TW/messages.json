@@ -1813,5 +1813,80 @@
   },
   "deleteStatsConfirm": {
     "message": "確定刪除 $1 的全部統計紀錄？無法復原。"
+  },
+  "proFollowerTotal": {
+    "message": "追蹤者"
+  },
+  "proFollowerDelta": {
+    "message": "追蹤者變化"
+  },
+  "proFollowerCollecting": {
+    "message": "累積中"
+  },
+  "proClipsWeekly": {
+    "message": "錯過的剪輯週報"
+  },
+  "proClipsWeeklyTab": {
+    "message": "剪輯週報"
+  },
+  "proClipsEmpty": {
+    "message": "本週還沒有熱門剪輯"
+  },
+  "proClipsViews": {
+    "message": "$COUNT$ 次觀看",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "selectLiveChannels": {
+    "message": "直播中"
+  },
+  "selectFavoriteChannels": {
+    "message": "我的最愛"
+  },
+  "invertSelection": {
+    "message": "反選"
+  },
+  "channelSelectedCount": {
+    "message": "已選 $1 / $2",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "channelSelectedItems": {
+    "message": "已選 $1 個",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "batchNotificationsOff": {
+    "message": "關通知"
+  },
+  "batchNotificationsOn": {
+    "message": "開通知"
+  },
+  "channelFilterAll": {
+    "message": "全部"
+  },
+  "channelSelectMode": {
+    "message": "選取"
+  },
+  "channelSelectDone": {
+    "message": "完成"
+  },
+  "channelTurnOnNotifications": {
+    "message": "開啟通知"
+  },
+  "channelTurnOffNotifications": {
+    "message": "關閉通知"
   }
 }
