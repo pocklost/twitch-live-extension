@@ -1406,8 +1406,6 @@ const translationService = {
       try {
         return await this.translateBatchMicrosoft(texts, targetLang);
       } catch (error) {
-        // Do not recursively split a failed Microsoft batch. Switch the whole
-        // batch to Google once, then retain normal cache and queue behavior.
         this.markMicrosoftUnavailable(error);
         return await this.translateBatchGoogleMessages(texts, targetLang);
       }
@@ -1463,9 +1461,6 @@ const translationService = {
   },
 
   async translateBatchGoogleMessages(texts, targetLang) {
-    // Google GTX may merge or normalize private-use separators, which forces a
-    // slow fallback. One request per message, with bounded parallelism, keeps
-    // ordering deterministic without waiting for requests serially.
     return await this.mapWithConcurrency(
       texts,
       (text) => this.translateChunkGoogle(text, targetLang),
@@ -1536,7 +1531,6 @@ const translationService = {
         const arr = await this.translateBatchMicrosoft(chunks, targetLang);
         return arr.join('');
       } catch (e) {
-        // Microsoft auth endpoint may be broken (e.g. 404). Fallback to Google.
         this._microsoftAuthBroken = true;
         if (!this._fallbackToastShown) {
           this._fallbackToastShown = true;
@@ -3309,7 +3303,6 @@ const chatMonitor = {
     const container = this.findChatContainer();
     if (!container) return;
     const messages = container.querySelectorAll(CHAT_FRAGMENT_SELECTOR);
-    // Translate all currently loaded past messages (oldest first), not only the newest few.
     const start = Math.max(0, messages.length - CHAT_BACKLOG_TRANSLATE_MAX);
     for (let i = start; i < messages.length; i++) {
       const el = messages[i];

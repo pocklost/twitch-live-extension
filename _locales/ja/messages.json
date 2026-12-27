@@ -192,7 +192,7 @@
     "description": "Check interval label"
   },
   "checkIntervalHelp": {
-    "message": "配信状態を確認する頻度、1-5分を推奨",
+    "message": "配信状態を確認する頻度、0.5-5分",
     "description": "Check interval help text"
   },
   "channelNotificationSettings": {
@@ -1503,12 +1503,6 @@
   "proScheduleReliability": {
     "message": "定時率 $1%"
   },
-  "proScheduleShowUnreliable": {
-    "message": "未確認の予定を表示 ($1)"
-  },
-  "proScheduleHideUnreliable": {
-    "message": "未確認の予定を隠す"
-  },
   "proScheduleEmpty": {
     "message": "登録中の配信者に公式予定が設定されていません。設定されると自動で表示されます。"
   },
@@ -1888,5 +1882,23 @@
   },
   "channelTurnOffNotifications": {
     "message": "通知をオフ"
+  },
+  "proScheduleHiddenShow": {
+    "message": "記録不足を表示 ($1)"
+  },
+  "proScheduleHiddenHide": {
+    "message": "記録不足を閉じる ($1)"
+  },
+  "proScheduleHiddenNoVod": {
+    "message": "VODなし"
+  },
+  "proScheduleHiddenNoRecord": {
+    "message": "記録不足"
+  },
+  "proScheduleHiddenNoVodNoRecord": {
+    "message": "VODなし・記録不足"
+  },
+  "proScheduleHiddenInsufficient": {
+    "message": "サンプル不足"
   }
 }

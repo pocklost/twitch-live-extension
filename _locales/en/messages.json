@@ -192,7 +192,7 @@
     "description": "Check interval label"
   },
   "checkIntervalHelp": {
-    "message": "How often to check stream status, recommended 1-5 minutes",
+    "message": "How often to check stream status, 0.5-5 minutes",
     "description": "Check interval help text"
   },
   "channelNotificationSettings": {
@@ -1503,12 +1503,6 @@
   "proScheduleReliability": {
     "message": "On-time $1%"
   },
-  "proScheduleShowUnreliable": {
-    "message": "Show unverified ($1)"
-  },
-  "proScheduleHideUnreliable": {
-    "message": "Hide unverified schedules"
-  },
   "proScheduleEmpty": {
     "message": "None of your followed channels have an official schedule set. Schedules appear here automatically once streamers set them."
   },
@@ -1888,5 +1882,23 @@
   },
   "channelTurnOffNotifications": {
     "message": "Turn off notifications"
+  },
+  "proScheduleHiddenShow": {
+    "message": "Show insufficient records ($1)"
+  },
+  "proScheduleHiddenHide": {
+    "message": "Hide insufficient records ($1)"
+  },
+  "proScheduleHiddenNoVod": {
+    "message": "No VOD"
+  },
+  "proScheduleHiddenNoRecord": {
+    "message": "Not enough records"
+  },
+  "proScheduleHiddenNoVodNoRecord": {
+    "message": "No VOD · Not enough records"
+  },
+  "proScheduleHiddenInsufficient": {
+    "message": "Not enough samples"
   }
 }

@@ -192,7 +192,7 @@
     "description": "Check interval label"
   },
   "checkIntervalHelp": {
-    "message": "방송 상태를 확인하는 빈도, 1-5분 권장",
+    "message": "방송 상태를 확인하는 빈도, 0.5-5분",
     "description": "Check interval help text"
   },
   "channelNotificationSettings": {
@@ -1503,12 +1503,6 @@
   "proScheduleReliability": {
     "message": "정시율 $1%"
   },
-  "proScheduleShowUnreliable": {
-    "message": "미확인 일정 표시 ($1)"
-  },
-  "proScheduleHideUnreliable": {
-    "message": "미확인 일정 숨기기"
-  },
   "proScheduleEmpty": {
     "message": "팔로우한 채널 중 공식 일정을 설정한 채널이 없습니다. 설정되면 자동으로 표시됩니다."
   },
@@ -1561,7 +1555,7 @@
     "message": "$1시간 $2분 $3초"
   },
   "proScheduleOfficialNote": {
-    "message": "스트리머가 정한 일정으로 추측이 아니며, 실제 시간은 스트리머에 달려 있습니다."
+    "message": "스트리머 일정으로 추측 아님, 실제는 스트리머 기준."
   },
   "proInsightsDelete": {
     "message": "기록 삭제"
@@ -1888,5 +1882,23 @@
   },
   "channelTurnOffNotifications": {
     "message": "알림 끄기"
+  },
+  "proScheduleHiddenShow": {
+    "message": "기록 부족 표시 ($1)"
+  },
+  "proScheduleHiddenHide": {
+    "message": "기록 부족 접기 ($1)"
+  },
+  "proScheduleHiddenNoVod": {
+    "message": "VOD 없음"
+  },
+  "proScheduleHiddenNoRecord": {
+    "message": "기록 부족"
+  },
+  "proScheduleHiddenNoVodNoRecord": {
+    "message": "VOD 없음 · 기록 부족"
+  },
+  "proScheduleHiddenInsufficient": {
+    "message": "표본 부족"
   }
 }

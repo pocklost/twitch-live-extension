@@ -192,7 +192,7 @@
     "description": "Check interval label"
   },
   "checkIntervalHelp": {
-    "message": "決定多久檢查一次實況狀態，建議設定 1-5 分鐘",
+    "message": "決定多久檢查一次實況狀態，可設定 0.5-5 分鐘",
     "description": "Check interval help text"
   },
   "channelNotificationSettings": {
@@ -1503,12 +1503,6 @@
   "proScheduleReliability": {
     "message": "準時率 $1%"
   },
-  "proScheduleShowUnreliable": {
-    "message": "顯示未驗證排程 ($1)"
-  },
-  "proScheduleHideUnreliable": {
-    "message": "隱藏未驗證排程"
-  },
   "proScheduleEmpty": {
     "message": "你追蹤的頻道目前都沒有設定官方排程。實況主設定排程後，會自動出現在這裡。"
   },
@@ -1888,5 +1882,23 @@
   },
   "channelTurnOffNotifications": {
     "message": "關閉通知"
+  },
+  "proScheduleHiddenShow": {
+    "message": "顯示 紀錄不足 ($1)"
+  },
+  "proScheduleHiddenHide": {
+    "message": "收起 紀錄不足 ($1)"
+  },
+  "proScheduleHiddenNoVod": {
+    "message": "無 VOD"
+  },
+  "proScheduleHiddenNoRecord": {
+    "message": "紀錄不足"
+  },
+  "proScheduleHiddenNoVodNoRecord": {
+    "message": "無 VOD・紀錄不足"
+  },
+  "proScheduleHiddenInsufficient": {
+    "message": "樣本不足"
   }
 }

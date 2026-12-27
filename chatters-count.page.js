@@ -1,7 +1,6 @@
 (() => {
 'use strict';
 
-// ============ 配置常數 ============
 const CONFIG = {
 	ANIMATION_DURATION: 2000,
 	UPDATE_INTERVAL: 30000,
@@ -21,7 +20,6 @@ const SELECTORS = {
 
 const EXCLUDED_PATHS = ['videos','settings','subscriptions','inventory','wallet','privacy','turbo','downloads','p','annual-recap','directory','following','search','browse','login','signup','activate','jobs','press','partners','legal','security','store','bits','drops','friends','messages','notifications','dashboard','moderator','creator','clip','clips','collections','schedule','about','u','team','event','redeem','prime','gaming','esports','music','watch','live'];
 
-// ============ 狀態管理 ============
 const state = {
 	channel: '',
 	updateTimer: null,
@@ -35,7 +33,6 @@ const state = {
 	},
 };
 
-// ============ 工具函數 ============
 const utils = {
 	_formatter: new Intl.NumberFormat('en-US'),
 	formatNumber: (num) => utils._formatter.format(num),
@@ -58,7 +55,6 @@ const utils = {
 	},
 };
 
-// ============ 計數器元素創建 ============
 const counterFactory = {
 	createBase: (id) => {
 		const el = document.createElement('span');
@@ -119,7 +115,6 @@ const counterFactory = {
 	},
 };
 
-// ============ 動畫系統 ============
 const animator = {
 	animate: (element, from, to, formattedValue) => {
 		const fps = 60;
@@ -159,7 +154,6 @@ const animator = {
 	},
 };
 
-// ============ 計數器操作 ============
 const counterActions = {
 	refreshAll: async () => {
 		if (state.isRefreshing || !state.channel) return;
@@ -193,7 +187,6 @@ const counterActions = {
 	},
 };
 
-// ============ 預覽卡片處理 ============
 const cardCache = new Map();
 let cardActive = 0;
 const cardQueue = [];
@@ -238,7 +231,6 @@ const cardHandler = {
 	},
 };
 
-// ============ API 層 ============
 const TWITCH_GQL_CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko';
 const BRIDGE_REQUEST = 'tsn-chatters-request';
 const BRIDGE_RESPONSE = 'tsn-chatters-response';
@@ -437,7 +429,6 @@ const api = {
 let cachedApolloClient = null;
 let routeDebounceTimer = null;
 
-// ============ 路由與定時器管理 ============
 const router = {
 	handlePageChange: () => {
 		if (utils.isDirectoryPage()) {
@@ -505,7 +496,6 @@ const router = {
 	},
 };
 
-// ============ Apollo Client 獲取 ============
 function searchReactChildren(node, predicate, maxDepth = 30, depth = 0) {
 	try {
 		if (predicate(node)) return node;
@@ -563,7 +553,6 @@ function getApolloClient() {
 	return cachedApolloClient;
 }
 
-// ============ 初始化 ============
 let stopped = false;
 window.addEventListener('message', (event) => {
 	if (event.source !== window || event.data?.type !== 'tsn-chatters-stop') return;

@@ -54,7 +54,14 @@ const STORAGE = {
 };
 
 let rateLimitedUntilCache = 0;
+function rateLimitedResponse() {
+  const res = new Response(null, { status: 429 });
+  res.__tsnRateLimitSynthetic = true;
+  return res;
+}
+
 async function noteRateLimit(response) {
+  if (response?.__tsnRateLimitSynthetic) return;
   let until = Date.now() + 60000;
   const reset = Number(response?.headers?.get?.('Ratelimit-Reset'));
   if (Number.isFinite(reset) && reset > 0) {
@@ -66,6 +73,7 @@ async function noteRateLimit(response) {
     }
   }
   until = Math.max(until, Date.now() + 5000);
+  if (until <= rateLimitedUntilCache) return;
   rateLimitedUntilCache = until;
   await chrome.storage.local.set({ [STORAGE.rateLimitedUntil]: until });
   console.warn(`[Twitch API] rate limited, pausing Twitch requests until ${new Date(until).toLocaleTimeString()}`);
@@ -78,7 +86,202 @@ async function isRateLimited() {
   return Date.now() < rateLimitedUntilCache;
 }
 
+const TWITCH_PRIORITY = { live: 0, user: 1, normal: 2, low: 3, background: 4 };
+const TWITCH_QUEUE_GAP_MS = 350;
+const twitchQueue = [];
+const twitchInflightGets = new Map();
+let twitchQueueRunning = false;
+let twitchQueueSeq = 0;
+let twitchLastSentAt = 0;
+
+function twitchUrlInfo(url) {
+  try { return new URL(String(url)); } catch (_) { return null; }
+}
+function isTwitchRequestUrl(url) {
+  const u = twitchUrlInfo(url);
+  return !!u && (u.hostname === 'api.twitch.tv' || u.hostname === 'gql.twitch.tv');
+}
+function isTwitchHelixUrl(url) {
+  const u = twitchUrlInfo(url);
+  return !!u && u.hostname === 'api.twitch.tv';
+}
+function normalizeTwitchPriority(value, fallback) {
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.min(4, Math.max(0, Math.round(value)));
+  if (typeof value === 'string' && value in TWITCH_PRIORITY) return TWITCH_PRIORITY[value];
+  return fallback;
+}
+function inferTwitchPriority(url, init = {}, explicit) {
+  if (explicit !== undefined) return normalizeTwitchPriority(explicit, TWITCH_PRIORITY.normal);
+  const u = twitchUrlInfo(url);
+  if (!u) return TWITCH_PRIORITY.normal;
+  if (u.hostname === 'gql.twitch.tv') {
+    const body = String(init?.body || '');
+    if (body.includes('PlaybackAccessToken')) return TWITCH_PRIORITY.user;
+    if (body.includes('GetFollowerTotal')) return TWITCH_PRIORITY.background;
+    if (body.includes('GetChannelChattersCount')) return TWITCH_PRIORITY.normal;
+    return TWITCH_PRIORITY.low;
+  }
+  const path = u.pathname;
+  if (path.endsWith('/streams')) return TWITCH_PRIORITY.live;
+  if (path.endsWith('/users') || path.endsWith('/channels/followed')) return TWITCH_PRIORITY.user;
+  if (path.endsWith('/clips') || path.endsWith('/schedule') || path.endsWith('/videos') || path.endsWith('/channels/followers')) {
+    return TWITCH_PRIORITY.background;
+  }
+  return TWITCH_PRIORITY.normal;
+}
+function twitchGetDedupeKey(url, init = {}) {
+  const method = String(init?.method || 'GET').toUpperCase();
+  if (method !== 'GET' || init?.body) return null;
+  let auth = '';
+  const headers = init?.headers;
+  if (headers && typeof headers.get === 'function') {
+    auth = headers.get('Authorization') || headers.get('authorization') || '';
+  } else if (headers && typeof headers === 'object') {
+    const key = Object.keys(headers).find((k) => k.toLowerCase() === 'authorization');
+    if (key) auth = String(headers[key] || '');
+  }
+  return `${url}\n${auth}`;
+}
+async function runTwitchQueue() {
+  if (twitchQueueRunning) return;
+  twitchQueueRunning = true;
+  try {
+    while (twitchQueue.length) {
+      const now = Date.now();
+      let bestIdx = 0;
+      let bestEff = Infinity;
+      let bestSeq = Infinity;
+      twitchQueue.forEach((item, idx) => {
+        const eff = item.priority > 0
+          ? Math.max(1, item.priority - Math.floor((now - item.enqueuedAt) / 30000))
+          : 0;
+        if (eff < bestEff || (eff === bestEff && item.seq < bestSeq)) {
+          bestEff = eff;
+          bestSeq = item.seq;
+          bestIdx = idx;
+        }
+      });
+      const [item] = twitchQueue.splice(bestIdx, 1);
+      try {
+        item.resolve(await item.run());
+      } catch (e) {
+        item.reject(e);
+      }
+    }
+  } finally {
+    twitchQueueRunning = false;
+    if (twitchQueue.length) runTwitchQueue();
+  }
+}
+function enqueueTwitchRequest(priority, run) {
+  return new Promise((resolve, reject) => {
+    twitchQueue.push({ priority, seq: twitchQueueSeq++, enqueuedAt: Date.now(), run, resolve, reject });
+    runTwitchQueue();
+  });
+}
+async function queuedTwitchFetch(url, init = {}, timeoutMs = 12000, explicitPriority) {
+  const dedupeKey = twitchGetDedupeKey(url, init);
+  if (dedupeKey && twitchInflightGets.has(dedupeKey)) {
+    const shared = await twitchInflightGets.get(dedupeKey);
+    return shared.clone();
+  }
+  const isHelix = isTwitchHelixUrl(url);
+  let dedupeResolve = null;
+  let dedupeReject = null;
+  if (dedupeKey) {
+    const sharedPromise = new Promise((resolve, reject) => { dedupeResolve = resolve; dedupeReject = reject; });
+    sharedPromise.catch(() => {});
+    twitchInflightGets.set(dedupeKey, sharedPromise);
+  }
+  const clearDedupe = () => {
+    if (dedupeKey && twitchInflightGets.get(dedupeKey)) twitchInflightGets.delete(dedupeKey);
+  };
+  if (isHelix && await isRateLimited()) {
+    const res = rateLimitedResponse();
+    if (dedupeResolve) dedupeResolve(res);
+    clearDedupe();
+    return dedupeKey ? res.clone() : res;
+  }
+  const priority = inferTwitchPriority(url, init, explicitPriority);
+  const task = enqueueTwitchRequest(priority, async () => {
+    if (isHelix && await isRateLimited()) return rateLimitedResponse();
+    const waitMs = TWITCH_QUEUE_GAP_MS - (Date.now() - twitchLastSentAt);
+    if (twitchLastSentAt && waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+    if (isHelix && await isRateLimited()) return rateLimitedResponse();
+    twitchLastSentAt = Date.now();
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { ...init, signal: controller.signal });
+      if (isHelix && res.status === 429) await noteRateLimit(res);
+      return res;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  });
+  if (dedupeKey) {
+    task.then(dedupeResolve, dedupeReject);
+    try {
+      const shared = await task;
+      return shared.clone();
+    } finally {
+      clearDedupe();
+    }
+  }
+  return task;
+}
+
 const PAYHIP_PRODUCT_SECRET = 'prod_sk_NljLZ_63110e3c9cf1b80cd665887365837ac7908792c9';
+function tokenFingerprint(token) {
+  let h = 0x811c9dc5;
+  const str = String(token || '');
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16);
+}
+const OWN_USER_INFO_CACHE_MS = 24 * 60 * 60 * 1000;
+async function getOwnTwitchUserInfo(accessToken) {
+  if (!accessToken) return null;
+  const fp = tokenFingerprint(accessToken);
+  const obj = await chrome.storage.local.get(['tsn_twitch_user_info']);
+  const cache = obj.tsn_twitch_user_info || null;
+  const cached = cache && cache.fp === fp ? cache.info : null;
+  if (cached && Date.now() - Number(cache.ts || 0) < OWN_USER_INFO_CACHE_MS) return cached;
+  if (await isRateLimited()) return cached;
+  let res = null;
+  try {
+    res = await fetchWithTimeout(`${TWITCH_API_BASE}/users`, {
+      headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
+    }, 12000, 'user');
+  } catch (_) {
+    return cached;
+  }
+  if (res.status === 401) {
+    await tracker.handleUnauthorizedToken('token_invalid');
+    return null;
+  }
+  if (!res.ok) return cached;
+  const data = await res.json().catch(() => null);
+  const user = data?.data?.[0];
+  if (!user) return cached;
+  const info = {
+    id: user.id,
+    login: user.login,
+    display_name: user.display_name,
+    description: user.description,
+    profile_image_url: user.profile_image_url,
+    email: user.email,
+    created_at: user.created_at
+  };
+  await chrome.storage.local.set({
+    tsn_twitch_user_info: { fp, ts: Date.now(), info },
+    tsn_twitch_user_id: user.id
+  });
+  return info;
+}
+
 const PAYHIP_CHECKOUT_URL = 'https://twitnot.qzz.io/pro';
 const PRO_MAX_USES = 1;
 const PRO_REVALIDATE_MS = 24 * 60 * 60 * 1000;
@@ -821,7 +1024,7 @@ async function fetchVodSessions(login, accessToken) {
     if (!userId) return null;
     const res = await fetchWithRetry(`${TWITCH_API_BASE}/videos?user_id=${userId}&type=archive&first=20&sort=time`, {
       headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
-    }, { maxAttempts: 2 });
+    }, 'vod sessions', { maxAttempts: 2 });
     if (res.status === 429) {
       await noteRateLimit(res);
       return null;
@@ -878,15 +1081,14 @@ async function getVodSessionsMap(logins) {
   if (stale.length && !(await isRateLimited())) {
     const accessToken = await tracker.ensureAccessToken({ interactive: false }).catch(() => null);
     if (accessToken) {
-      for (let i = 0; i < stale.length; i += 5) {
-        const batch = stale.slice(i, i + 5);
-        const results = await Promise.all(batch.map((login) => fetchVodSessions(login, accessToken)));
-        batch.forEach((login, idx) => {
-          if (results[idx]) cache[login] = { ts: now, sessions: results[idx] };
-        });
+      for (const login of stale) {
         if (await isRateLimited()) break;
+        const sessions = await fetchVodSessions(login, accessToken);
+        if (sessions) {
+          cache[login] = { ts: Date.now(), sessions };
+          await tracker.write({ [STORAGE.vodSessions]: cache });
+        }
       }
-      await tracker.write({ [STORAGE.vodSessions]: cache });
     }
   }
   const map = {};
@@ -897,7 +1099,7 @@ async function getVodSessionsMap(logins) {
 }
 
 
-const CLIPS_CACHE_MS = 6 * 60 * 60 * 1000;
+const CLIPS_CACHE_MS = 12 * 60 * 60 * 1000;
 const CLIPS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const CLIPS_CACHE_VERSION = 8;
 function isClipWithinWindow(clip, now = Date.now()) {
@@ -909,18 +1111,8 @@ function followerDayKey(ts = Date.now()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 async function fetchFollowerTotal(login, accessToken) {
-  const userId = await getTwitchUserIdCached(login, accessToken);
-  if (userId) {
-    const res = await fetchWithTimeout(`${TWITCH_API_BASE}/channels/followers?broadcaster_id=${userId}&first=1`, {
-      headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
-    }).catch(() => null);
-    if (res?.status === 429) { await noteRateLimit(res); return null; }
-    if (res?.ok) {
-      const data = await res.json().catch(() => null);
-      if (Number.isFinite(Number(data?.total))) return Number(data.total);
-    }
-  }
-  const res = await fetchWithTimeout('https://gql.twitch.tv/gql', {
+  if (await isRateLimited()) return null;
+  const gqlRes = await fetchWithTimeout('https://gql.twitch.tv/gql', {
     method: 'POST',
     headers: { 'Client-ID': TWITCH_GQL_CLIENT_ID, 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -929,12 +1121,26 @@ async function fetchFollowerTotal(login, accessToken) {
       query: 'query GetFollowerTotal($login: String!) { user(login: $login) { followers { totalCount } } }'
     })
   }).catch(() => null);
-  if (!res?.ok) return null;
-  const json = await res.json().catch(() => null);
-  const total = json?.data?.user?.followers?.totalCount;
-  return Number.isFinite(Number(total)) ? Number(total) : null;
+  if (gqlRes?.ok) {
+    const json = await gqlRes.json().catch(() => null);
+    const total = json?.data?.user?.followers?.totalCount;
+    if (Number.isFinite(Number(total)) && total !== null && total !== undefined) return Number(total);
+  }
+  if (await isRateLimited()) return null;
+  const userId = await getTwitchUserIdCached(login, accessToken);
+  if (!userId) return null;
+  const res = await fetchWithTimeout(`${TWITCH_API_BASE}/channels/followers?broadcaster_id=${userId}&first=1`, {
+    headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
+  }).catch(() => null);
+  if (res?.status === 429) { await noteRateLimit(res); return null; }
+  if (res?.ok) {
+    const data = await res.json().catch(() => null);
+    if (Number.isFinite(Number(data?.total)) && data?.total !== null && data?.total !== undefined) return Number(data.total);
+  }
+  return null;
 }
 async function fetchWeeklyClips(login, accessToken) {
+  if (await isRateLimited()) return null;
   const userId = await getTwitchUserIdCached(login, accessToken);
   if (!userId) return null;
   const now = Date.now();
@@ -958,8 +1164,20 @@ async function fetchWeeklyClips(login, accessToken) {
   })).filter((clip) => clip.url && isClipWithinWindow(clip, now));
 }
 let insightsExtrasInFlight = null;
+let extrasPendingLogins = new Set();
+let extrasPendingClips = false;
+let extrasActiveLogins = new Set();
+const FOLLOWER_FAIL_COOLDOWN_MS = 60 * 60 * 1000;
+const EXTRAS_STEP_GAP_MS = 350;
 function refreshInsightsExtrasInBackground(logins, includeClips = true) {
-  if (insightsExtrasInFlight || !logins.length) return;
+  const unique = [...new Set((logins || []).map((l) => String(l || '').toLowerCase()).filter(Boolean))];
+  if (!unique.length) return;
+  if (insightsExtrasInFlight) {
+    unique.forEach((login) => { if (!extrasActiveLogins.has(login)) extrasPendingLogins.add(login); });
+    if (includeClips) extrasPendingClips = true;
+    return;
+  }
+  extrasActiveLogins = new Set(unique);
   insightsExtrasInFlight = (async () => {
     const today = followerDayKey();
     const now = Date.now();
@@ -979,8 +1197,17 @@ function refreshInsightsExtrasInBackground(logins, includeClips = true) {
         clipsCacheDirty = true;
       }
     });
-    const needFollowers = logins.filter((login) => followerHistory[login]?.days?.[today] === undefined);
-    const needClips = includeClips ? logins.filter((login) => !clipsCache[login] || clipsCache[login].v !== CLIPS_CACHE_VERSION || now - Number(clipsCache[login].ts || 0) > CLIPS_CACHE_MS) : [];
+    const attemptObj = await chrome.storage.local.get(['tsn_extras_attempt', 'tsn_follower_attempt']);
+    const attempt = attemptObj.tsn_extras_attempt || {};
+    const followerAttempt = attemptObj.tsn_follower_attempt || {};
+    Object.keys(followerAttempt).forEach((login) => {
+      if (now - Number(followerAttempt[login] || 0) > 7 * 24 * 60 * 60 * 1000) delete followerAttempt[login];
+    });
+    const needFollowers = unique.filter((login) =>
+      followerHistory[login]?.days?.[today] === undefined &&
+      now - Number(followerAttempt[login] || 0) >= FOLLOWER_FAIL_COOLDOWN_MS);
+    let needClips = includeClips ? unique.filter((login) => !clipsCache[login] || clipsCache[login].v !== CLIPS_CACHE_VERSION || now - Number(clipsCache[login].ts || 0) > CLIPS_CACHE_MS) : [];
+    if (needClips.length && now - Number(attempt.clips || 0) < 60 * 60 * 1000) needClips = [];
     if ((!needFollowers.length && !needClips.length) || (await isRateLimited())) {
       if (clipsCacheDirty) await tracker.write({ [STORAGE.clipsCache]: clipsCache });
       return;
@@ -990,34 +1217,59 @@ function refreshInsightsExtrasInBackground(logins, includeClips = true) {
       if (clipsCacheDirty) await tracker.write({ [STORAGE.clipsCache]: clipsCache });
       return;
     }
-    for (let i = 0; i < needFollowers.length; i += 5) {
-      const batch = needFollowers.slice(i, i + 5);
-      const totals = await Promise.all(batch.map((login) => fetchFollowerTotal(login, accessToken)));
-      batch.forEach((login, idx) => {
-        if (totals[idx] === null) return;
+    if (needClips.length) {
+      await chrome.storage.local.set({ tsn_extras_attempt: { followers: Number(attempt.followers || 0), clips: now } });
+    }
+    const notifyUpdate = () => {
+      try {
+        const p = chrome.runtime.sendMessage({ type: 'insights:update' });
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (_) {}
+    };
+    for (let i = 0; i < needFollowers.length; i++) {
+      if (await isRateLimited()) break;
+      const login = needFollowers[i];
+      const total = await fetchFollowerTotal(login, accessToken);
+      if (total !== null) {
         if (!followerHistory[login]) followerHistory[login] = { days: {} };
-        followerHistory[login].days[today] = totals[idx];
+        followerHistory[login].days[today] = total;
         const cutoff = followerDayKey(now - 90 * 24 * 60 * 60 * 1000);
         Object.keys(followerHistory[login].days).forEach((day) => {
           if (day < cutoff) delete followerHistory[login].days[day];
         });
-      });
-      if (await isRateLimited()) break;
+        delete followerAttempt[login];
+        await tracker.write({ [STORAGE.followerHistory]: followerHistory });
+        await chrome.storage.local.set({ tsn_follower_attempt: followerAttempt });
+        notifyUpdate();
+      } else if (!(await isRateLimited())) {
+        followerAttempt[login] = Date.now();
+        await chrome.storage.local.set({ tsn_follower_attempt: followerAttempt });
+      }
+      if (i < needFollowers.length - 1) await new Promise((resolve) => setTimeout(resolve, EXTRAS_STEP_GAP_MS));
     }
-    for (let i = 0; i < needClips.length; i += 5) {
-      const batch = needClips.slice(i, i + 5);
-      const results = await Promise.all(batch.map((login) => fetchWeeklyClips(login, accessToken)));
-      batch.forEach((login, idx) => {
-        if (results[idx]) clipsCache[login] = { ts: now, v: CLIPS_CACHE_VERSION, clips: results[idx] };
-      });
+    for (let i = 0; i < needClips.length; i++) {
       if (await isRateLimited()) break;
+      const login = needClips[i];
+      const clips = await fetchWeeklyClips(login, accessToken);
+      if (clips) {
+        clipsCache[login] = { ts: Date.now(), v: CLIPS_CACHE_VERSION, clips };
+        await tracker.write({ [STORAGE.clipsCache]: clipsCache });
+      }
+      if (i < needClips.length - 1) await new Promise((resolve) => setTimeout(resolve, EXTRAS_STEP_GAP_MS));
     }
-    await tracker.write({ [STORAGE.followerHistory]: followerHistory, [STORAGE.clipsCache]: clipsCache });
-    try {
-      const p = chrome.runtime.sendMessage({ type: 'insights:update' });
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch (_) {}
-  })().catch(() => {}).finally(() => { insightsExtrasInFlight = null; });
+    if (clipsCacheDirty) await tracker.write({ [STORAGE.clipsCache]: clipsCache });
+    notifyUpdate();
+  })().catch(() => {}).finally(() => {
+    insightsExtrasInFlight = null;
+    extrasActiveLogins = new Set();
+    if (extrasPendingLogins.size) {
+      const pending = [...extrasPendingLogins];
+      const withClips = extrasPendingClips;
+      extrasPendingLogins = new Set();
+      extrasPendingClips = false;
+      refreshInsightsExtrasInBackground(pending, withClips);
+    }
+  });
 }
 function followerSummary(historyEntry, rangeDays) {
   const days = historyEntry?.days || {};
@@ -1180,11 +1432,9 @@ async function buildInsights(rangeDays = 7) {
       typicalHours: computePatternHours(list),
       weekdayPattern: computeWeekdayPattern(list),
       schedule: id.startsWith('kick:') ? [] : (scheduleMap[id] || []),
-      scheduleReliability: computeScheduleReliability(
-        scheduleMap[id] || [],
-        list,
-        vodCache.fetchedFresh.has(id) || list.some((x) => x?.start && x.start >= now - 14 * 24 * 60 * 60 * 1000)
-      ),
+      scheduleReliability: id.startsWith('kick:')
+        ? null
+        : computeScheduleReliability(scheduleMap[id] || [], sessions[id] || [], vodMap[id] || []),
       avgSessionMin,
       watchMin: range <= 7 ? watchMinOf(week[id]) : Object.entries(watchStats).reduce((acc, [wk, wv]) => {
         const monday = isoWeekMondayMs(wk);
@@ -1717,7 +1967,7 @@ async function appendProLog(entry) {
   } catch (_) {}
 }
 
-async function getTwitchUserIdCached(login, accessToken) {
+async function getTwitchUserIdCached(login, accessToken, priority = 'background') {
   const key = String(login || '').toLowerCase();
   if (!key) return null;
   const obj = await chrome.storage.local.get([STORAGE.userIdCache]);
@@ -1728,7 +1978,7 @@ async function getTwitchUserIdCached(login, accessToken) {
   if (await isRateLimited()) return null;
   const res = await fetchWithRetry(`${TWITCH_API_BASE}/users?login=${encodeURIComponent(key)}`, {
     headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
-  }, 'user lookup (pro)', { maxAttempts: 2 }).catch(() => null);
+  }, 'user lookup (pro)', { maxAttempts: 2, priority }).catch(() => null);
   if (!res) return null;
   if (res.status === 429) {
     await noteRateLimit(res);
@@ -1754,16 +2004,20 @@ async function getNextStreamSchedule(login) {
   if (hit && Date.now() - Number(hit.ts || 0) < SCHEDULE_CACHE_MS) {
     return { nextStart: hit.nextStart || null, title: hit.title || '' };
   }
+  if (await isRateLimited()) return { nextStart: hit?.nextStart || null, title: hit?.title || '' };
   const accessToken = await tracker.ensureAccessToken({ interactive: false });
-  if (!accessToken) return { nextStart: null };
+  if (!accessToken) return { nextStart: hit?.nextStart || null, title: hit?.title || '' };
   const userId = await getTwitchUserIdCached(key, accessToken);
   let nextStart = null;
   let title = '';
+  let fetchOk = false;
   if (userId) {
     const res = await fetchWithTimeout(`${TWITCH_API_BASE}/schedule?broadcaster_id=${userId}&first=5`, {
       headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
-    });
-    if (res.ok) {
+    }).catch(() => null);
+    if (res?.status === 429) await noteRateLimit(res);
+    if (res?.ok) {
+      fetchOk = true;
       const data = await res.json().catch(() => null);
       const segments = data?.data?.segments || [];
       const now = Date.now();
@@ -1776,6 +2030,7 @@ async function getNextStreamSchedule(login) {
       }
     }
   }
+  if (!fetchOk) return { nextStart: hit?.nextStart || null, title: hit?.title || '' };
   cache[key] = { nextStart, title, ts: Date.now() };
   await chrome.storage.local.set({ [STORAGE.scheduleCache]: cache });
   return { nextStart, title };
@@ -1789,34 +2044,46 @@ async function fetchScheduleSegments(login, accessToken) {
   const userId = await getTwitchUserIdCached(key, accessToken);
   if (!userId) return null;
   const fetchPage = async (params) => {
+    if (await isRateLimited()) return null;
     const res = await fetchWithTimeout(`${TWITCH_API_BASE}/schedule?broadcaster_id=${userId}&first=25${params}`, {
       headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
-    });
+    }).catch(() => null);
+    if (!res) return null;
+    if (res.status === 429) { await noteRateLimit(res); return null; }
     if (!res.ok) return null;
     const data = await res.json().catch(() => null);
     if (!data) return null;
-    return data?.data?.segments || [];
+    return { segments: data?.data?.segments || [], cursor: data?.pagination?.cursor || '' };
   };
   const now = Date.now();
-  const from = new Date(now - 14 * 24 * 60 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
-  const [pastSegs, upcomingSegs] = await Promise.all([
-    fetchPage(`&start_time=${encodeURIComponent(from)}`),
-    fetchPage('')
-  ]);
-  if (pastSegs === null && upcomingSegs === null) return null;
+  const from = new Date(now - 30 * 24 * 60 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const pastSegs = [];
+  let cursor = '';
+  for (let page = 0; page < 4; page++) {
+    const r = await fetchPage(`&start_time=${encodeURIComponent(from)}${cursor ? `&after=${encodeURIComponent(cursor)}` : ''}`);
+    if (r === null) return null;
+    pastSegs.push(...r.segments);
+    cursor = r.cursor;
+    if (!cursor || !r.segments.length) break;
+    const lastStart = new Date(r.segments[r.segments.length - 1].start_time).getTime();
+    if (Number.isFinite(lastStart) && lastStart > now) break;
+  }
+  const upcomingPage = await fetchPage('');
+  if (upcomingPage === null) return null;
+  const upcomingSegs = upcomingPage.segments;
   const seen = new Set();
   const segments = [...(pastSegs || []), ...(upcomingSegs || [])].filter((seg) => {
     if (!seg) return false;
-    const id = `${seg.start_time}|${seg.end_time}`;
+    const id = seg.id || `${seg.start_time}|${seg.end_time}`;
     if (seen.has(id)) return false;
     seen.add(id);
     return true;
   });
-  const horizon = now + 7 * 24 * 60 * 60 * 1000;
-  return segments
-    .filter((seg) => !seg.canceled_until && new Date(seg.end_time).getTime() > now - 14 * 24 * 60 * 60 * 1000 && new Date(seg.start_time).getTime() < horizon)
-    .sort((a, b) => new Date(a.start_time) - new Date(b.start_time))
-    .slice(0, 60)
+  const sortedSegs = segments
+    .filter((seg) => !seg.canceled_until && new Date(seg.end_time).getTime() > now - 30 * 24 * 60 * 60 * 1000)
+    .sort((a, b) => new Date(a.start_time) - new Date(b.start_time));
+  return [...sortedSegs.filter((seg) => new Date(seg.end_time).getTime() <= now).slice(-60),
+    ...sortedSegs.filter((seg) => new Date(seg.end_time).getTime() > now).slice(0, 30)]
     .map((seg) => ({
       start: seg.start_time,
       end: seg.end_time,
@@ -1825,25 +2092,39 @@ async function fetchScheduleSegments(login, accessToken) {
     }));
 }
 
-function computeScheduleReliability(segments, sessionsForId, trusted) {
-  if (!trusted) return null;
+function computeScheduleReliability(segments, ownSessions, vodSessions) {
   const now = Date.now();
-  const past = (segments || []).filter((seg) => new Date(seg.end).getTime() <= now);
+  const windowStart = now - 30 * 24 * 60 * 60 * 1000;
+  const normalize = (list) => (list || [])
+    .filter((x) => x && Number.isFinite(x.start) && x.start <= now && (Number.isFinite(x.end) ? x.end : now) >= windowStart)
+    .map((x) => ({ start: x.start, end: Number.isFinite(x.end) && x.end > x.start ? x.end : now }))
+    .sort((a, b) => a.start - b.start);
+  const own = normalize(ownSessions);
+  const vod = normalize(vodSessions);
+  if (!own.length || !vod.length) return null;
+  const ownMerged = mergeSessions(own, vod);
+  const trackingSince = ownMerged[0].start;
+  const seenSeg = new Set();
+  const past = (segments || []).filter((seg) => {
+    const start = new Date(seg.start).getTime();
+    const end = new Date(seg.end).getTime();
+    if (!(end <= now && end > windowStart && start >= trackingSince - 60 * 60 * 1000)) return false;
+    const k = `${seg.start}|${seg.end}`;
+    if (seenSeg.has(k)) return false;
+    seenSeg.add(k);
+    return true;
+  });
   if (past.length < 5) return null;
   const dayKey = (ts) => { const d = new Date(ts); return d.getFullYear() * 372 + d.getMonth() * 31 + d.getDate(); };
   const segmentDays = new Set(past.map((seg) => dayKey(new Date(seg.start).getTime())));
   if (segmentDays.size < 3) return null;
-  const windowStart = now - 14 * 24 * 60 * 60 * 1000;
-  const starts = (sessionsForId || []).map((x) => x?.start).filter(Boolean);
-  const coversWindow = starts.length > 0 && (Math.min(...starts) <= windowStart || starts.length < 20);
-  if (!coversWindow) return null;
   const tolerance = 60 * 60 * 1000;
   let adhered = 0;
   const delays = [];
   past.forEach((seg) => {
     const start = new Date(seg.start).getTime();
     const end = new Date(seg.end).getTime();
-    const hits = (sessionsForId || []).filter((x) => x?.start && x?.end && x.start <= end + tolerance && x.end >= start - tolerance);
+    const hits = ownMerged.filter((x) => x.start <= end + tolerance && x.end >= start - tolerance);
     if (hits.length) {
       adhered++;
       const nearest = hits.reduce((a, b) => (Math.abs(b.start - start) < Math.abs(a.start - start) ? b : a));
@@ -1856,6 +2137,18 @@ function computeScheduleReliability(segments, sessionsForId, trusted) {
     medianDelayMin = Math.round(sorted[Math.floor(sorted.length / 2)]);
   }
   return { rate: adhered / past.length, total: past.length, adhered, medianDelayMin };
+}
+
+function scheduleHiddenReason(ownSessions, vodSessions) {
+  const now = Date.now();
+  const windowStart = now - 30 * 24 * 60 * 60 * 1000;
+  const hasRecent = (list) => (list || []).some((x) => x && Number.isFinite(x.start) && x.start <= now && (Number.isFinite(x.end) ? x.end : now) >= windowStart);
+  const hasOwn = hasRecent(ownSessions);
+  const hasVod = hasRecent(vodSessions);
+  if (!hasVod && !hasOwn) return 'noVodNoRecord';
+  if (!hasVod) return 'noVod';
+  if (!hasOwn) return 'noRecord';
+  return 'insufficient';
 }
 
 let scheduleRefreshInFlight = null;
@@ -1874,15 +2167,21 @@ async function refreshScheduleSegmentsInBackground(logins, force = false) {
         const hit = cache[login];
         return !hit || now - Number(hit.ts || 0) >= SCHEDULE_SEGMENTS_CACHE_MS;
       });
-      if (!stale.length) return;
-      for (let i = 0; i < stale.length; i += 5) {
-        const batch = stale.slice(i, i + 5);
-        await Promise.all(batch.map(async (login) => {
-          const segments = await fetchScheduleSegments(login, accessToken);
-          if (segments !== null) cache[login] = { segments, ts: Date.now() };
-        }));
+      if (!stale.length || await isRateLimited()) return;
+      if (!force) {
+        const attemptObj = await chrome.storage.local.get(['tsn_schedule_attempt']);
+        if (Date.now() - Number(attemptObj.tsn_schedule_attempt || 0) < 30 * 60 * 1000) return;
       }
-      await chrome.storage.local.set({ [STORAGE.scheduleSegments]: cache });
+      await chrome.storage.local.set({ tsn_schedule_attempt: Date.now() });
+      for (const login of stale) {
+        if (await isRateLimited()) break;
+        const segments = await fetchScheduleSegments(login, accessToken);
+        if (segments !== null) {
+          cache[login] = { segments, ts: Date.now() };
+          await chrome.storage.local.set({ [STORAGE.scheduleSegments]: cache });
+          chrome.runtime.sendMessage({ type: 'insights:update' }).catch(() => {});
+        }
+      }
       chrome.runtime.sendMessage({ type: 'insights:update' }).catch(() => {});
     } catch (e) {
       debugLog('schedule segments refresh failed', e);
@@ -1912,13 +2211,14 @@ async function readScheduleSegmentsCache(logins) {
   return result;
 }
 
-async function buildScheduleUpcoming(showUnreliable) {
+async function buildScheduleUpcoming() {
   const obj = await tracker.read([STORAGE.channels, STORAGE.streamSessions, STORAGE.cachedStreams, STORAGE.userInfoCache]);
   const logins = [...new Set((Array.isArray(obj[STORAGE.channels]) ? obj[STORAGE.channels] : [])
     .map((c) => String(typeof c === 'string' ? c : (c?.login || c?.username || '')).toLowerCase())
     .filter((s) => /^[a-z0-9_]{1,30}$/.test(s)))];
   const scheduleMap = await readScheduleSegmentsCache(logins);
   const vodCache = await readVodSessionsCache(logins);
+  if (vodCache.hasStale) refreshVodSessionsInBackground(logins);
   const sessions = obj[STORAGE.streamSessions] || {};
   const infoCache = obj[STORAGE.userInfoCache] || {};
   const liveSet = new Set();
@@ -1957,36 +2257,33 @@ async function buildScheduleUpcoming(showUnreliable) {
   });
   const now = Date.now();
   const items = [];
-  const reliableScheduleIds = new Set();
-  let unreliableCount = 0;
+  const hiddenItems = [];
+  const shownOfficialIds = new Set();
   logins.forEach((login) => {
     const segments = scheduleMap[login] || [];
     if (!segments.length) return;
-    const list = mergeSessions(sessions[login] || [], vodCache.map[login] || []);
-    const vodList = vodCache.map[login] || [];
-    const trusted = vodCache.fetchedFresh.has(login) && vodList.length > 0;
-    const reliability = computeScheduleReliability(segments, vodList, trusted);
-    const unverified = !reliability || reliability.rate < 0.5;
-    if (unverified) unreliableCount++;
-    if (!unverified) reliableScheduleIds.add(login);
-    if (unverified && !showUnreliable) return;
-    const todayKey = new Date(now).toDateString();
-    const streamedTodayEnded = !liveSet.has(login) && list.some((x) => x?.start && x?.end && x.end <= now && new Date(x.start).toDateString() === todayKey);
+    const reliability = computeScheduleReliability(segments, sessions[login] || [], vodCache.map[login] || []);
+    if (reliability && reliability.rate < 0.5) { shownOfficialIds.add(login); return; }
+    const hiddenReason = reliability ? '' : scheduleHiddenReason(sessions[login] || [], vodCache.map[login] || []);
+    const seenItem = new Set();
     segments.forEach((seg) => {
       const start = new Date(seg.start).getTime();
       const end = new Date(seg.end).getTime();
-      const isLiveNow = liveSet.has(login);
-      const startsToday = new Date(start).toDateString() === todayKey;
-      if (Number.isNaN(start) || end <= now && !(isLiveNow && (start <= now || startsToday))) return;
-      if (streamedTodayEnded && startsToday) return;
-      items.push({
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= now || start > now + 14 * 24 * 60 * 60 * 1000) return;
+      const itemKey = `${login}|${start}`;
+      if (seenItem.has(itemKey)) return;
+      seenItem.add(itemKey);
+      const isLiveNow = liveSet.has(login) && start <= now && end > now;
+      if (reliability) shownOfficialIds.add(login);
+      (reliability ? items : hiddenItems).push({
         id: login,
         name: nameById[login] || login,
         avatar: avatarById[login] || '',
-        live: isLiveNow && (start <= now || startsToday),
-        lateMin: !isLiveNow && start < now && end > now ? Math.round((now - start) / 60000) : 0,
-        actualStart: isLiveNow ? (liveStartMap[login] || '') : '',
+        live: isLiveNow,
+        lateMin: !liveSet.has(login) && start < now && end > now ? Math.round((now - start) / 60000) : 0,
+        actualStart: liveSet.has(login) ? (liveStartMap[login] || '') : '',
         reliability,
+        hiddenReason,
         start: seg.start,
         end: seg.end,
         title: seg.title || '',
@@ -1995,6 +2292,7 @@ async function buildScheduleUpcoming(showUnreliable) {
     });
   });
   items.sort((a, b) => new Date(a.start) - new Date(b.start));
+  hiddenItems.sort((a, b) => new Date(a.start) - new Date(b.start));
   const typical = [];
   const patternNext = (pattern) => {
     for (let add = 0; add < 8; add++) {
@@ -2009,7 +2307,7 @@ async function buildScheduleUpcoming(showUnreliable) {
     return null;
   };
   logins.forEach((login) => {
-    if (reliableScheduleIds.has(login)) return;
+    if (shownOfficialIds.has(login)) return;
     const vodList = vodCache.map[login] || [];
     if (vodList.length < 3) return;
     const list = vodList;
@@ -2069,7 +2367,7 @@ async function buildScheduleUpcoming(showUnreliable) {
     });
   });
   typical.sort((a, b) => a.nextStartTs - b.nextStartTs);
-  return { items: items.slice(0, 120), unreliableCount, typical };
+  return { items, hiddenItems, typical };
 }
 
 async function maybeCheckNewVods() {
@@ -2097,53 +2395,71 @@ async function maybeCheckNewVods() {
   const notifUrls = notifUrlsObj[STORAGE.proVodNotifUrls] || {};
   let seenChanged = false;
 
-  for (let i = 0; i < targets.length; i += 5) {
-    const batch = targets.slice(i, i + 5);
-    await Promise.allSettled(batch.map(async (login) => {
+  for (const login of targets) {
+    if (await isRateLimited()) break;
+    try {
       const userId = await getTwitchUserIdCached(login, accessToken);
-      if (!userId) return;
+      if (!userId) continue;
       const res = await fetchWithTimeout(`${TWITCH_API_BASE}/videos?user_id=${userId}&type=archive&first=1`, {
         headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
       });
-      if (!res.ok) return;
+      if (!res.ok) continue;
       const data = await res.json().catch(() => null);
       const vod = data?.data?.[0];
-      if (!vod?.id) return;
+      if (!vod?.id) continue;
+      if (seen[login] !== vod.id) {
+        try {
+          const sRes = await fetchWithTimeout(`${TWITCH_API_BASE}/streams?user_login=${encodeURIComponent(login)}`, {
+            headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
+          });
+          if (sRes.ok) {
+            const sData = await sRes.json().catch(() => null);
+            const live = sData?.data?.[0];
+            if (live?.id) {
+              const sameStream = vod.stream_id && String(vod.stream_id) === String(live.id);
+              const vodStart = Date.parse(vod.created_at || '');
+              const liveStart = Date.parse(live.started_at || '');
+              const closeStart = !Number.isNaN(vodStart) && !Number.isNaN(liveStart) && Math.abs(vodStart - liveStart) < 10 * 60 * 1000;
+              if (sameStream || closeStart) continue;
+            }
+          }
+        } catch (_) {}
+      }
       if (!(login in seen)) {
         seen[login] = vod.id;
         seenChanged = true;
-        return;
+        continue;
       }
-      if (seen[login] === vod.id) return;
+      if (seen[login] === vod.id) continue;
       seen[login] = vod.id;
       seenChanged = true;
       const alwaysList = Array.isArray(settings.proAlwaysNotify) ? settings.proAlwaysNotify : [];
       const neverList = Array.isArray(settings.proNeverNotify) ? settings.proNeverNotify : [];
       if (neverList.includes(login)) {
         await appendProLog({ id: login, name: vod.user_name || login, kind: 'vod', result: 'suppressed', reason: 'never' });
-        return;
+        continue;
       }
       if (settings.proNotifyMode === 'whitelist' && !alwaysList.includes(login)) {
         await appendProLog({ id: login, name: vod.user_name || login, kind: 'vod', result: 'suppressed', reason: 'whitelist' });
-        return;
+        continue;
       }
       if (settings.proVodKeywordFilter === true && !alwaysList.includes(login)) {
         const vodTitle = String(vod.title || '').toLowerCase();
         const excludeKws = parseProKeywords(settings.proExcludeKeywords);
         if (settings.proExcludeEnabled === true && excludeKws.some((k) => vodTitle.includes(k))) {
           await appendProLog({ id: login, name: vod.user_name || login, kind: 'vod', result: 'suppressed', reason: 'excluded' });
-          return;
+          continue;
         }
         const includeKws = parseProKeywords(settings.proKeywords);
         const includeOn = settings.proKeywordsEnabled !== undefined ? settings.proKeywordsEnabled === true : includeKws.length > 0;
         if (includeOn && includeKws.length && !includeKws.some((k) => vodTitle.includes(k))) {
           await appendProLog({ id: login, name: vod.user_name || login, kind: 'vod', result: 'suppressed', reason: 'keywords' });
-          return;
+          continue;
         }
       }
       if (isInQuietHours(settings) && !alwaysList.includes(login)) {
         await appendProLog({ id: login, name: vod.user_name || login, kind: 'vod', result: 'deferred', reason: 'quiet' });
-        return;
+        continue;
       }
       const notifId = `vod_${vod.id}_${Date.now()}`;
       notifUrls[notifId] = vod.url || `https://www.twitch.tv/videos/${vod.id}`;
@@ -2154,7 +2470,7 @@ async function maybeCheckNewVods() {
         message: vod.title || ''
       });
       await appendProLog({ id: login, name: vod.user_name || login, kind: 'vod', result: 'notified', reason: alwaysList.includes(login) ? 'always' : 'ok' });
-    }));
+    } catch (_) {}
   }
   const urlKeys = Object.keys(notifUrls);
   if (urlKeys.length > 20) {
@@ -2165,6 +2481,7 @@ async function maybeCheckNewVods() {
 }
 
 async function fetchWithRetry(url, init = {}, label = 'request', options = {}) {
+  if (label && typeof label === 'object') { options = label; label = 'request'; }
   const maxAttempts = options.maxAttempts || 5;
   const baseDelayMs = options.baseDelayMs || 500;
   const timeoutMs = options.timeoutMs || 15000;
@@ -2174,9 +2491,14 @@ async function fetchWithRetry(url, init = {}, label = 'request', options = {}) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetch(url, { ...init, signal: controller.signal });
+      const response = isTwitchRequestUrl(url)
+        ? await queuedTwitchFetch(url, init, timeoutMs, options.priority)
+        : await fetch(url, { ...init, signal: controller.signal });
       clearTimeout(timeoutId);
-      if ((response.status === 429 || response.status >= 500) && attempt < maxAttempts) {
+      if (response.status === 429) {
+        return response;
+      }
+      if (response.status >= 500 && attempt < maxAttempts) {
         const retryAfter = Number(response.headers.get('Retry-After'));
         const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
           ? Math.min(retryAfter * 1000, 5000)
@@ -2203,15 +2525,17 @@ async function fetchWithRetry(url, init = {}, label = 'request', options = {}) {
   throw error;
 }
 
-async function fetchWithTimeout(url, init = {}, timeoutMs = 12000) {
+async function fetchWithTimeout(url, init = {}, timeoutMs = 12000, priority) {
+  if (isTwitchRequestUrl(url)) return queuedTwitchFetch(url, init, timeoutMs, priority);
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-  try { return await fetch(url, { ...init, signal: controller.signal }); }
-  finally { clearTimeout(timeoutId); }
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally { clearTimeout(timeoutId); }
 }
 function clampPollMinutes(value, fallback = 1) {
   const n = Number(value);
-  return Number.isFinite(n) ? Math.min(1440, Math.max(1, Math.round(n))) : fallback;
+  return Number.isFinite(n) ? Math.min(5, Math.max(0.5, Math.round(n * 2) / 2)) : fallback;
 }
 function normalizeChannelName(value) {
   const raw = typeof value === 'string' ? value : (value?.username || value?.login || '');
@@ -2356,6 +2680,7 @@ class StreamStateManager {
   }
 
   async handleUnauthorizedToken(reason = 'token_invalid') {
+    await chrome.storage.local.remove(['tsn_twitch_user_info', 'tsn_twitch_user_id', 'tsn_token_validated']);
     await this.write({
       [STORAGE.accessToken]: null,
       [STORAGE.tokenExpiry]: null
@@ -2365,6 +2690,13 @@ class StreamStateManager {
 
   async validateAccessToken(accessToken) {
     if (!accessToken) return { valid: false, reason: 'missing_token' };
+    const fp = tokenFingerprint(accessToken);
+    const validatedObj = await chrome.storage.local.get(['tsn_token_validated']);
+    const validated = validatedObj.tsn_token_validated || null;
+    if (validated && validated.fp === fp && Date.now() - Number(validated.ts || 0) < 6 * 60 * 60 * 1000) {
+      return { valid: true, cached: true };
+    }
+    if (await isRateLimited()) return { valid: true, cached: true, rateLimited: true };
     try {
       const response = await fetchWithTimeout(`${TWITCH_API_BASE}/users`, {
         headers: {
@@ -2373,6 +2705,7 @@ class StreamStateManager {
         }
       });
       if (response.ok) {
+        await chrome.storage.local.set({ tsn_token_validated: { fp, ts: Date.now() } });
         return { valid: true };
       }
       if (response.status === 401 || response.status === 403) {
@@ -2474,6 +2807,7 @@ class StreamStateManager {
                 return;
               }
               if (accessToken) {
+                await chrome.storage.local.remove(['tsn_twitch_user_info', 'tsn_twitch_user_id', 'tsn_token_validated']);
                 await this.write({
                   [STORAGE.accessToken]: accessToken,
                   [STORAGE.tokenExpiry]: Date.now() + (Math.max(60, Number(params.get('expires_in')) || 60 * 60 * 24 * 30) * 1000),
@@ -2717,37 +3051,14 @@ class StreamStateManager {
         const cachedId = await chrome.storage.local.get(['tsn_twitch_user_id']);
         userId = cachedId.tsn_twitch_user_id || null;
       } catch (_) {}
-      const userResponse = userId ? null : await fetchWithRetry(`${TWITCH_API_BASE}/users`, {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Client-Id': TWITCH_CLIENT_ID
-        }
-      }, 'get user info', { maxAttempts: 2, timeoutMs: 8000 });
-
-      if (userResponse) debugLog('User info response status:', userResponse.status);
-
-      if (userResponse && !userResponse.ok) {
-        if (userResponse.status === 429) {
-          await noteRateLimit(userResponse);
-          const err = new Error('Failed to get user info: 429');
-          err.code = 'rate_limited';
-          throw err;
-        }
-        const errorText = await userResponse.text();
-        if (userResponse.status === 401) {
-          await this.handleUnauthorizedToken('token_invalid');
-        }
-        console.error('User info error:', errorText);
-        throw new Error(`Failed to get user info: ${userResponse.status} - ${errorText}`);
-      }
-
       if (!userId) {
-        const userData = await userResponse.json();
-        if (!userData.data || userData.data.length === 0) {
-          throw new Error('No user data found in response');
-        }
-        userId = userData.data[0].id;
-        try { await chrome.storage.local.set({ tsn_twitch_user_id: userId }); } catch (_) {}
+        const ownInfo = await getOwnTwitchUserInfo(accessToken);
+        userId = ownInfo?.id || null;
+      }
+      if (!userId) {
+        const err = new Error(await isRateLimited() ? 'Twitch API rate limited (429)' : 'Failed to get user info');
+        if (await isRateLimited()) err.code = 'rate_limited';
+        throw err;
       }
       debugLog('Current user ID:', userId);
 
@@ -2845,26 +3156,12 @@ class StreamStateManager {
     try {
       debugLog(`Getting VODs for channel: ${username}`);
 
-      const userResponse = await fetchWithTimeout(`${TWITCH_API_BASE}/users?login=${username}`, {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Client-Id': TWITCH_CLIENT_ID
-        }
-      });
-
-      if (!userResponse.ok) {
-        if (userResponse.status === 401) {
-          await this.handleUnauthorizedToken('token_invalid');
-        }
-        throw new Error(`Failed to get user info: ${userResponse.status}`);
+      const userId = await getTwitchUserIdCached(username, accessToken, 'user');
+      if (!userId) {
+        const err = new Error(await isRateLimited() ? 'Twitch API rate limited (429)' : 'User not found');
+        if (await isRateLimited()) err.code = 'rate_limited';
+        throw err;
       }
-
-      const userData = await userResponse.json();
-      if (!userData.data || userData.data.length === 0) {
-        throw new Error('User not found');
-      }
-
-      const userId = userData.data[0].id;
       debugLog(`User ID for ${username}: ${userId}`);
 
       const vodsUrl = `${TWITCH_API_BASE}/videos?user_id=${userId}&type=archive&first=${limit}${after ? `&after=${after}` : ''}`;
@@ -2875,7 +3172,7 @@ class StreamStateManager {
           'Authorization': `Bearer ${accessToken}`,
           'Client-Id': TWITCH_CLIENT_ID
         }
-      });
+      }, 12000, 'user');
 
       if (!vodsResponse.ok) {
         const errorText = await vodsResponse.text();
@@ -3001,19 +3298,25 @@ class StreamStateManager {
     debugLog(`Countdown started: ${pollIntervalSeconds} seconds from now`);
   }
 
+  async scheduleNextPoll(pollIntervalMinutes) {
+    const period = clampPollMinutes(pollIntervalMinutes);
+    await chrome.alarms.clear('tsn_poll_v1');
+    chrome.alarms.create('tsn_poll_v1', { delayInMinutes: period, periodInMinutes: period });
+    await this.startCountdown(period);
+  }
+
   async getCountdownRemaining() {
+    try {
+      const alarm = await chrome.alarms.get('tsn_poll_v1');
+      if (alarm?.scheduledTime) {
+        return Math.max(0, Math.ceil((alarm.scheduledTime - Date.now()) / 1000));
+      }
+    } catch (_) {}
     const data = await this.read([STORAGE.countdownStartTime, STORAGE.pollInterval]);
     const startTime = data[STORAGE.countdownStartTime];
     const pollInterval = data[STORAGE.pollInterval];
-
-    if (!startTime || !pollInterval) {
-      return 0;
-    }
-
-    const elapsed = Math.floor((Date.now() - startTime) / 1000);
-    const remaining = Math.max(0, pollInterval - elapsed);
-
-    return remaining;
+    if (!startTime || !pollInterval) return 0;
+    return Math.max(0, Math.ceil((startTime + pollInterval * 1000 - Date.now()) / 1000));
   }
 
   async notifyNewLives(liveMap) {
@@ -3241,19 +3544,50 @@ class StreamStateManager {
 
 const tracker = new StreamStateManager();
 
+const VOD_LIST_CACHE_KEY = 'tsn_vod_list_cache';
 async function handleVodRequest(msg, sendResponse) {
   debugLog('VOD request received:', msg);
+  const login = String(msg.username || '').toLowerCase();
+  const isFirstPage = !msg.after;
   try {
     const accessToken = await tracker.ensureAccessToken({ interactive: false });
     if (!accessToken) {
       throw new Error('Not authorized');
     }
-
+    if (isFirstPage && login) {
+      const obj = await chrome.storage.local.get([VOD_LIST_CACHE_KEY]).catch(() => ({}));
+      const hit = obj?.[VOD_LIST_CACHE_KEY]?.[login];
+      if (hit && Array.isArray(hit.items) && hit.items.length && Date.now() - Number(hit.ts || 0) < 6 * 60 * 60 * 1000) {
+        sendResponse({ ok: true, items: hit.items, cursor: hit.cursor || null, cached: true });
+        tracker.getChannelVods(msg.username, accessToken, msg.limit || 20, null)
+          .then(async ({ items, cursor }) => {
+            const cur = await chrome.storage.local.get([VOD_LIST_CACHE_KEY]).catch(() => ({}));
+            const map = cur?.[VOD_LIST_CACHE_KEY] || {};
+            map[login] = { items, cursor, ts: Date.now() };
+            await chrome.storage.local.set({ [VOD_LIST_CACHE_KEY]: map });
+          }).catch(() => {});
+        return;
+      }
+    }
     debugLog('Getting VODs for username:', msg.username);
     const { items, cursor } = await tracker.getChannelVods(msg.username, accessToken, msg.limit || 20, msg.after || null);
+    if (isFirstPage && login && items.length) {
+      const cur = await chrome.storage.local.get([VOD_LIST_CACHE_KEY]).catch(() => ({}));
+      const map = cur?.[VOD_LIST_CACHE_KEY] || {};
+      map[login] = { items, cursor, ts: Date.now() };
+      await chrome.storage.local.set({ [VOD_LIST_CACHE_KEY]: map }).catch(() => {});
+    }
     debugLog('VODs retrieved successfully:', items.length, 'cursor:', cursor);
     sendResponse({ ok: true, items, cursor });
   } catch (e) {
+    if (isFirstPage && login) {
+      const obj = await chrome.storage.local.get([VOD_LIST_CACHE_KEY]).catch(() => ({}));
+      const hit = obj?.[VOD_LIST_CACHE_KEY]?.[login];
+      if (hit && Array.isArray(hit.items) && hit.items.length) {
+        sendResponse({ ok: true, items: hit.items, cursor: hit.cursor || null, cached: true });
+        return;
+      }
+    }
     console.error('Error getting VODs:', e);
     sendResponse({ error: String(e?.message || e) });
   }
@@ -3443,7 +3777,7 @@ async function performPollOnce() {
   const settings = settingsObj[STORAGE.settings] || {};
 
   const pollInterval = clampPollMinutes(settings.pollMinutes);
-  await tracker.startCountdown(pollInterval);
+  await tracker.scheduleNextPoll(pollInterval);
 
   let channelsData = await tracker.getChannelsWithData();
   let channels = channelsData.map(c => typeof c === 'string' ? c : c.username);
@@ -3717,11 +4051,8 @@ chrome.runtime.onInstalled.addListener(async () => {
   const period = clampPollMinutes(settings.pollMinutes);
   debugLog('Poll period set to:', period, 'minutes');
 
-  await chrome.alarms.clear('tsn_poll_v1');
-  chrome.alarms.create('tsn_poll_v1', { periodInMinutes: period });
+  await tracker.scheduleNextPoll(period);
   debugLog('Created polling alarm with period:', period, 'minutes');
-
-  await tracker.startCountdown(period);
 
   const twitchChannels = await tracker.getChannels();
   const kickData = await chrome.storage.local.get([STORAGE.kickChannels]);
@@ -3746,11 +4077,8 @@ chrome.runtime.onStartup.addListener(async () => {
   const period = clampPollMinutes(settings.pollMinutes);
   debugLog('Startup poll period set to:', period, 'minutes');
 
-  await chrome.alarms.clear('tsn_poll_v1');
-  chrome.alarms.create('tsn_poll_v1', { periodInMinutes: period });
+  await tracker.scheduleNextPoll(period);
   debugLog('Created startup polling alarm with period:', period, 'minutes');
-
-  await tracker.startCountdown(period);
 
   const twitchChannels = await tracker.getChannels();
   const kickData = await chrome.storage.local.get([STORAGE.kickChannels]);
@@ -3839,9 +4167,7 @@ async function applySettingsImport(importData) {
 
   const settings = importData.settings || {};
   const period = clampPollMinutes(settings.pollMinutes);
-  await chrome.alarms.clear('tsn_poll_v1');
-  chrome.alarms.create('tsn_poll_v1', { periodInMinutes: period });
-  await tracker.startCountdown(period);
+  await tracker.scheduleNextPoll(period);
 
   setTimeout(() => {
     try {
@@ -4582,6 +4908,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     if (msg?.type === 'auth:revoke') {
       try {
+        await chrome.storage.local.remove(['tsn_twitch_user_info', 'tsn_twitch_user_id', 'tsn_token_validated']);
         await tracker.write({
           [STORAGE.accessToken]: null,
           [STORAGE.tokenExpiry]: null,
@@ -4729,7 +5056,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
         const next = Object.assign({}, existingSettings, msg.settings || {});
 
-        next.pollMinutes = Math.max(1, Number(next.pollMinutes || 1));
+        next.pollMinutes = clampPollMinutes(next.pollMinutes);
         if (!['auto', 'light', 'dark'].includes(next.themeMode)) {
           next.themeMode = 'auto';
         }
@@ -4795,10 +5122,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const proFieldsChanged = ['proKeywords', 'proKeywordsEnabled', 'proQuietEnabled', 'proQuietStart', 'proQuietEnd', 'proViewerThreshold', 'proThresholdEnabled', 'proAlwaysNotify', 'proNeverNotify', 'proVodNotify', 'proExcludeKeywords', 'proExcludeEnabled', 'proNotifyMode', 'proCooldownEnabled', 'proCooldownMin', 'proQuietDays', 'proVodKeywordFilter']
           .some((k) => JSON.stringify(existingSettings[k]) !== JSON.stringify(next[k]));
         if (proFieldsChanged) await pruneProOnlineIndex();
-        await chrome.alarms.clear('tsn_poll_v1');
-        chrome.alarms.create('tsn_poll_v1', { periodInMinutes: next.pollMinutes });
-
-        await tracker.startCountdown(next.pollMinutes);
+        await tracker.scheduleNextPoll(next.pollMinutes);
 
         sendResponse({ ok: true, settings: next });
       } catch (e) {
@@ -5180,43 +5504,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       try {
         const accessToken = await tracker.ensureAccessToken({ interactive: false });
         if (!accessToken) {
-          throw new Error('Not authorized');
+          sendResponse({ ok: false, error: 'not_authorized', userInfo: null });
+          return;
         }
-
-        const userResponse = await fetchWithTimeout(`${TWITCH_API_BASE}/users`, {
-          headers: {
-            'Authorization': `Bearer ${accessToken}`,
-            'Client-Id': TWITCH_CLIENT_ID
-          }
-        });
-
-        if (!userResponse.ok) {
-          if (userResponse.status === 401) {
-            await tracker.handleUnauthorizedToken('token_invalid');
-          }
-          throw new Error(`Failed to get user info: ${userResponse.status}`);
+        const userInfo = await getOwnTwitchUserInfo(accessToken);
+        if (!userInfo) {
+          sendResponse({ ok: false, error: await isRateLimited() ? 'rate_limited' : 'no_user_info', userInfo: null });
+          return;
         }
-
-        const userData = await userResponse.json();
-        if (!userData.data || userData.data.length === 0) {
-          throw new Error('No user data found');
-        }
-
-        const userInfo = userData.data[0];
-        sendResponse({
-          userInfo: {
-            id: userInfo.id,
-            login: userInfo.login,
-            display_name: userInfo.display_name,
-            description: userInfo.description,
-            profile_image_url: userInfo.profile_image_url,
-            email: userInfo.email,
-            created_at: userInfo.created_at
-          }
-        });
+        sendResponse({ ok: true, userInfo });
       } catch (e) {
-        console.error('Error getting user info:', e);
-        sendResponse({ error: String(e?.message || e) });
+        sendResponse({ ok: false, error: String(e?.message || e), userInfo: null });
       }
       return;
     }
@@ -5554,7 +5852,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       try {
         const license = await getProLicense();
         const unlocked = isProUnlocked(license);
-        sendResponse({ ok: true, unlocked, ...(await buildScheduleUpcoming(msg.showUnreliable === true)) });
+        sendResponse({ ok: true, unlocked, ...(await buildScheduleUpcoming()) });
       } catch (e) {
         sendResponse({ ok: false, error: String(e?.message || e) });
       }
@@ -5563,7 +5861,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg?.type === 'schedule:refresh') {
       const obj = await chrome.storage.local.get([STORAGE.channels]);
       const logins = (Array.isArray(obj[STORAGE.channels]) ? obj[STORAGE.channels] : [])
-        .map((s) => String(s || '').toLowerCase())
+        .map((s) => String(typeof s === 'string' ? s : (s?.login || s?.username || '')).toLowerCase())
         .filter((s) => /^[a-z0-9_]{1,30}$/.test(s));
       await refreshScheduleSegmentsInBackground(logins, true);
       sendResponse({ ok: true });

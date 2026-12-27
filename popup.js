@@ -19,6 +19,10 @@ function addListenerOnce(el, type, handler, key) {
   el.dataset[flag] = '1';
   el.addEventListener(type, handler);
 }
+let trendFadeKey = '';
+let trendPrevBars = [];
+let trendStatsKey = '';
+let trendStatsPrev = [];
 let viewerCountSettings = { useKDisplay: false };
 let chatTranslationSettings = { enabled: false, provider: 'microsoft', language: 'zh-tw', customPrefix: '' };
 let sharedChatSourceEnabledState = false;
@@ -634,7 +638,6 @@ function getStreamIdentityKey(stream) {
   return String(u).toLowerCase();
 }
 
-/** 同一人（login/slug 不區分大小寫）只保留一筆：有 Twitch 則捨 Kick，僅 Kick 才顯示 Kick。 */
 function dedupeStreamsPreferTwitch(streams) {
   const byId = new Map();
   for (const s of streams || []) {
@@ -1142,12 +1145,9 @@ const BIND_GATE_IDS = {
   pro: { gate: 'proBindGate', signin: 'proBindSignInBtn', skip: 'proBindSkip', keyRow: 'proLicenseRow', note: 'proBindNote', cta: null }
 };
 const bindGateSkipped = {};
-// 綁定檢查流程：登入狀態與 Pro 狀態（是否已綁定/解鎖）都回來後，
-// 才決定是否顯示序號輸入；檢查期間閘門顯示「檢查綁定中…」，不先跳序號欄。
 let proStatusResolved = false;
 let proBindingExistsState = false;
 const bindGateAuth = {};
-// 保險：狀態查詢若遲遲未回，逾時視為檢查完成，避免永遠卡在檢查中。
 let proCheckFallbackTimer = null;
 let proCheckFallbackCount = 0;
 let proCheckFallbackExhausted = false;
@@ -1157,12 +1157,9 @@ function armProCheckFallback() {
     if (proStatusResolved) return;
     proCheckFallbackCount += 1;
     if (proCheckFallbackCount < 3) {
-      // 先重新查一次狀態（背景可能還在檢查綁定），不要直接跳序號欄。
       refreshProSection();
       return;
     }
-    // 檢查一直沒回來也不自動顯示序號欄：維持檢查中，
-    // 只開放「不登入，直接輸入序號」讓使用者自己決定。
     proCheckFallbackExhausted = true;
     refreshAllBindGates();
   }, 15000);
@@ -1190,7 +1187,6 @@ function applyBindGate(prefix) {
     signinBtn.disabled = checking;
     const label = signinBtn.querySelector('span');
     if (label) {
-      // 檢查中拿掉 data-i18n，避免語系套用把檢查中文案蓋回登入文案。
       if (checking) label.removeAttribute('data-i18n');
       else label.setAttribute('data-i18n', 'proBindSignInBtn');
       label.textContent = checking ? t('proCheckingBinding') : t('proBindSignInBtn');
@@ -1214,10 +1210,7 @@ function refreshBindGate(prefix) {
 function refreshAllBindGates() {
   Object.keys(BIND_GATE_IDS).forEach(refreshBindGate);
 }
-// Drive 備份區登入/登出後即時同步綁定閘門與 Pro 列。
 window.onDriveAuthChanged = function onDriveAuthChanged() {
-  // 登入狀態改變後，綁定檢查要重新跑：先回到檢查中，
-  // 確定沒有綁定（或還原完成）前不顯示序號欄。
   proStatusResolved = false;
   proCheckFallbackCount = 0;
   proCheckFallbackExhausted = false;
@@ -1235,7 +1228,6 @@ function bindBindGate(prefix) {
       const originalLabel = label ? label.textContent : '';
       signinBtn.disabled = true;
       if (label) label.textContent = t('googleSigningIn');
-      // 保險：回覆若遲遲未到，逾時先恢復按鈕並刷新狀態，避免卡在「登入中…」。
       const stuckTimer = setTimeout(() => {
         if (!signinBtn.disabled) return;
         signinBtn.disabled = false;
@@ -1259,7 +1251,6 @@ function bindBindGate(prefix) {
           }
           return;
         }
-        // 登入完成後先檢查綁定：檢查回來前閘門維持檢查中，不先顯示序號欄。
         proStatusResolved = false;
         armProCheckFallback();
         refreshAllBindGates();
@@ -1279,7 +1270,6 @@ function bindBindGate(prefix) {
 
 function refreshProSection() {
   if (!proStatusResolved) {
-    // 綁定檢查回來前不先顯示未解鎖文案與序號欄。
     const statusTextEl = document.getElementById('proStatusText');
     if (statusTextEl?.parentElement) statusTextEl.parentElement.hidden = true;
     const licenseRowEl = document.getElementById('proLicenseRow');
@@ -1287,7 +1277,6 @@ function refreshProSection() {
   }
   chrome.runtime.sendMessage({ type: 'pro:status' }, (res) => {
     if (chrome.runtime.lastError) {
-      // 狀態查詢失敗不算檢查完成：維持檢查中，序號欄不顯示，稍後重查。
       proStatusResolved = false;
       armProCheckFallback();
       refreshAllBindGates();
@@ -1295,8 +1284,6 @@ function refreshProSection() {
     }
     const unlocked = res?.unlocked === true;
     if (!unlocked && res?.restorePending === true) {
-      // 綁定檢查（自動還原）還沒跑完：維持檢查中，序號欄不先出現；
-      // 還原完成後背景會廣播 pro:stateChanged 觸發刷新。
       proStatusResolved = false;
       armProCheckFallback();
       refreshAllBindGates();
@@ -1318,7 +1305,7 @@ function refreshProSection() {
       statusText.textContent = t('proLockedNote');
       statusText.parentElement.hidden = unlocked;
     }
-    if (licenseRow) licenseRow.hidden = true; // 序號欄顯示由綁定閘門統一決定，檢查完成前不顯示
+    if (licenseRow) licenseRow.hidden = true;
     if (unlockedRow) unlockedRow.hidden = !unlocked;
     const driveBound = res?.driveBound === true;
     const driveSignedIn = res?.driveSignedIn === true;
@@ -1356,7 +1343,6 @@ function refreshProSection() {
       if (gate) gate.hidden = true;
       if (note) note.hidden = true;
     }
-    // Pro 狀態已回來：三個閘門依綁定檢查結果決定是否顯示序號欄。
     refreshAllBindGates();
     if (buyRow) buyRow.hidden = unlocked || !proCheckoutUrlState;
     const openPageBtn = document.getElementById('proOpenPageBtn');
@@ -1400,24 +1386,30 @@ function fillProSchedules(root) {
   });
 }
 
+let proFollowersRequestKey = '';
+let proFollowersRequestAt = 0;
 function fillProFollowers(root) {
   const spans = Array.from((root || document).querySelectorAll('[data-pro-follower]'));
   if (!spans.length) return;
-  const logins = [...new Set(spans.map((span) => span.getAttribute('data-pro-follower')).filter(Boolean))];
+  const emptySpans = spans.filter((span) => !span.textContent.trim());
+  if (!emptySpans.length) return;
+  const logins = [...new Set(emptySpans.map((span) => span.getAttribute('data-pro-follower')).filter(Boolean))];
+  const requestKey = logins.slice().sort().join(',');
+  const now = Date.now();
+  if (requestKey === proFollowersRequestKey && now - proFollowersRequestAt < 5000) return;
+  proFollowersRequestKey = requestKey;
+  proFollowersRequestAt = now;
   chrome.runtime.sendMessage({ type: 'followers:get', logins }, (res) => {
     if (chrome.runtime.lastError || !res?.ok) return;
     const followers = res.followers || {};
-    spans.forEach((span) => {
+    emptySpans.forEach((span) => {
       const info = followers[span.getAttribute('data-pro-follower')];
-      if (!info) return;
-      span.textContent = '';
-      if (info.total === null || info.total === undefined) return;
+      if (!info || info.total === null || info.total === undefined) return;
       span.textContent = `${t('proFollowerTotal')} ${Number(info.total).toLocaleString(uiLocaleTag())}`;
     });
   });
 }
 
-// ---- 數據洞察分頁 ----
 let popupInsightsData = null;
 
 function formatSessionLength(totalMin) {
@@ -1438,7 +1430,7 @@ function formatInsightsMinutes(totalMin) {
 let scheduleTabLoaded = false;
 let scheduleSubTab = 'stats';
 let scheduleLastRes = null;
-let scheduleShowUnreliable = false;
+let scheduleHiddenExpanded = false;
 let insightsSelectedId = '';
 let insightsWeeklyExpanded = false;
 let insightsRangeDays = 7;
@@ -1485,11 +1477,11 @@ async function loadScheduleTab() {
   let res = null;
   try {
     res = await new Promise((resolve) => {
-      chrome.runtime.sendMessage({ type: 'schedule:upcoming', showUnreliable: scheduleShowUnreliable }, (r) => resolve(r || null));
+      chrome.runtime.sendMessage({ type: 'schedule:upcoming' }, (r) => resolve(r || null));
     });
   } catch (_) {}
   scheduleTabLoaded = true;
-  const unlocked = res?.unlocked === true;
+  const unlocked = res?.ok === false ? true : res?.unlocked === true;
   const main = document.getElementById('scheduleMain');
   const overlay = document.getElementById('scheduleOverlay');
   const container = document.getElementById('scheduleContainer');
@@ -1503,13 +1495,6 @@ async function loadScheduleTab() {
     container.classList.toggle('schedule-noscroll', !unlocked);
     if (!unlocked) container.scrollTop = 0;
   }
-  const toggle = document.getElementById('scheduleToggle');
-  if (toggle) {
-    toggle.hidden = !res?.unreliableCount;
-    toggle.textContent = scheduleShowUnreliable
-      ? t('proScheduleHideUnreliable')
-      : t('proScheduleShowUnreliable', [String(res.unreliableCount)]);
-  }
   scheduleLastRes = res;
   renderScheduleBody();
 }
@@ -1522,16 +1507,43 @@ function renderScheduleBody() {
   const officialNote = document.getElementById('scheduleOfficialNote');
   if (officialNote) officialNote.hidden = scheduleSubTab !== 'official';
   if (note) note.hidden = scheduleSubTab !== 'typical';
-  const toggle = document.getElementById('scheduleToggle');
-  if (toggle) toggle.hidden = scheduleSubTab !== 'official' || !res?.unreliableCount;
   const refreshBtn = document.getElementById('scheduleRefresh');
   if (refreshBtn) refreshBtn.hidden = scheduleSubTab !== 'official';
+  const hiddenToggleBtn = document.getElementById('scheduleHiddenToggle');
+  if (hiddenToggleBtn && scheduleSubTab !== 'official') hiddenToggleBtn.hidden = true;
   body.textContent = '';
   if (scheduleSubTab === 'typical') {
     renderScheduleTypical(body, res?.typical || []);
     return;
   }
   const items = res?.items || [];
+  const hiddenItems = res?.hiddenItems || [];
+  const toggle = document.getElementById('scheduleHiddenToggle');
+  if (toggle) {
+    toggle.hidden = !hiddenItems.length;
+    if (hiddenItems.length) {
+      const channelCount = new Set(hiddenItems.map((item) => item.id)).size;
+      toggle.setAttribute('aria-expanded', String(scheduleHiddenExpanded));
+      toggle.textContent = scheduleHiddenExpanded
+        ? t('proScheduleHiddenHide', [String(hiddenItems.length), String(channelCount)])
+        : t('proScheduleHiddenShow', [String(hiddenItems.length), String(channelCount)]);
+      toggle.onclick = () => {
+        scheduleHiddenExpanded = !scheduleHiddenExpanded;
+        renderScheduleBody();
+      };
+    }
+  }
+  const displayItems = scheduleHiddenExpanded ? items.concat(hiddenItems) : items;
+  const hasVisible = appendScheduleGroups(body, displayItems, false);
+  if (!hasVisible) {
+    const empty = document.createElement('div');
+    empty.className = 'insights-empty';
+    empty.textContent = t('proScheduleEmpty');
+    body.appendChild(empty);
+  }
+}
+
+function appendScheduleGroups(body, items, hiddenMode) {
   const now = Date.now();
   const fmtTime = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   const groups = new Map();
@@ -1540,23 +1552,17 @@ function renderScheduleBody() {
     const end = new Date(item.end);
     if (Number.isNaN(start.getTime())) return;
     if (end.getTime() <= now && !(item.live && start.getTime() <= now)) return;
-    const dayStart = new Date(start.getFullYear(), start.getMonth(), start.getDate()).getTime();
     const todayStart = new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()).getTime();
+    const dayStart = Math.max(new Date(start.getFullYear(), start.getMonth(), start.getDate()).getTime(), todayStart);
     const offset = Math.round((dayStart - todayStart) / 86400000);
-    if (offset < 0 || offset > 7) return;
     if (!groups.has(offset)) groups.set(offset, []);
     groups.get(offset).push({ item, start, end });
   });
-  if (!groups.size && !res?.unreliableCount) {
-    const empty = document.createElement('div');
-    empty.className = 'insights-empty';
-    empty.textContent = t('proScheduleEmpty');
-    body.appendChild(empty);
-    return;
-  }
+  if (!groups.size) return false;
+  const isLowReliability = (item) => !item.live && item.reliability && item.reliability.total >= 3 && item.reliability.rate < 0.5;
   [...groups.keys()].sort((a, b) => a - b).forEach((offset) => {
-    const rows = groups.get(offset).sort((a, b) => a.start - b.start);
-    const date = rows[0].start;
+    const rows = groups.get(offset).sort((a, b) => (Number(isLowReliability(a.item)) - Number(isLowReliability(b.item))) || (a.start - b.start) || ((b.item.reliability?.rate ?? -1) - (a.item.reliability?.rate ?? -1)) || a.item.name.localeCompare(b.item.name));
+    const date = new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate() + offset);
     const head = document.createElement('div');
     head.className = 'schedule-day';
     const dateText = document.createElement('span');
@@ -1576,7 +1582,7 @@ function renderScheduleBody() {
     body.appendChild(head);
     rows.forEach(({ item, start, end }) => {
       const row = document.createElement('div');
-      row.className = 'schedule-row';
+      row.className = 'schedule-row' + ((item.hiddenReason || isLowReliability(item)) ? ' schedule-row-low' : '');
       row.appendChild(insightsAvatarEl({ name: item.name, avatar: item.avatar }));
       const main = document.createElement('div');
       main.className = 'schedule-main';
@@ -1587,6 +1593,17 @@ function renderScheduleBody() {
       name.textContent = item.name;
       nameRow.appendChild(name);
       const rel = item.reliability;
+      if (item.hiddenReason) {
+        const reason = document.createElement('span');
+        reason.className = 'schedule-hidden-reason';
+        reason.textContent = t({
+          noVod: 'proScheduleHiddenNoVod',
+          noRecord: 'proScheduleHiddenNoRecord',
+          noVodNoRecord: 'proScheduleHiddenNoVodNoRecord',
+          insufficient: 'proScheduleHiddenInsufficient'
+        }[item.hiddenReason] || 'proScheduleHiddenInsufficient');
+        nameRow.appendChild(reason);
+      }
       if (rel && rel.total >= 3) {
         const relText = document.createElement('span');
         relText.className = 'schedule-rel-text' + (rel.rate < 0.5 ? ' rel-low' : '');
@@ -1647,6 +1664,7 @@ function renderScheduleBody() {
       body.appendChild(row);
     });
   });
+  return true;
 }
 function formatElapsedLive(startedAtMs) {
   const totalSec = Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000));
@@ -1772,7 +1790,7 @@ let trendExportData = null;
 
 function insightsBuckets(channel) {
   const rangeDays = insightsRangeDays;
-  const bucketDays = rangeDays === 90 ? 7 : 1;
+  const bucketDays = rangeDays <= 14 ? 1 : 7;
   const bucketCount = Math.ceil(rangeDays / bucketDays);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -1784,6 +1802,7 @@ function insightsBuckets(channel) {
     date.setDate(date.getDate() + i * bucketDays);
     const endDate = new Date(date);
     endDate.setDate(endDate.getDate() + bucketDays - 1);
+    if (endDate > today) endDate.setTime(today.getTime());
     buckets.push({ date, endDate, values: [], peak: 0, avg: 0, hours: 0 });
   }
   const series = Array.isArray(channel?.series) ? channel.series : [];
@@ -1809,9 +1828,40 @@ function insightsBucketLabel(bucket, idx, bucketCount) {
   if (rangeDays === 7) {
     return idx === bucketCount - 1 ? t('proInsightsNow') : bucket.date.toLocaleDateString(uiLocaleTag(), { weekday: 'short' });
   }
-  const step = rangeDays === 14 ? 2 : rangeDays === 30 ? 5 : 3;
-  if (idx % step !== 0 && idx !== bucketCount - 1) return '';
-  return bucket.date.toLocaleDateString(uiLocaleTag(), { month: 'numeric', day: 'numeric' });
+  if (rangeDays === 14) {
+    if (idx === bucketCount - 1) return t('proInsightsNow');
+    if (idx % 2 !== 0) return '';
+    return idx === 0
+      ? bucket.date.toLocaleDateString(uiLocaleTag(), { month: 'numeric', day: 'numeric' })
+      : String(bucket.date.getDate());
+  }
+  if (rangeDays === 90 && idx % 2 !== 0) return '';
+  return `W${idx + 1}`;
+}
+
+
+function insightsAvgPeak(channel, startDate) {
+  const series = Array.isArray(channel?.series) ? channel.series : [];
+  const nowHour = Math.floor(Date.now() / 3600000);
+  const byDay = new Map();
+  let peak = 0;
+  series.forEach((v, i) => {
+    if (v === null || v === undefined) return;
+    const d = new Date((nowHour - (series.length - 1 - i)) * 3600000);
+    d.setHours(0, 0, 0, 0);
+    if (startDate && d < startDate) return;
+    peak = Math.max(peak, v);
+    const k = d.getTime();
+    const e = byDay.get(k) || { sum: 0, count: 0 };
+    e.sum += v; e.count++;
+    byDay.set(k, e);
+  });
+  const dailyAvgs = [...byDay.values()].map((e) => e.sum / e.count);
+  return {
+    avg: dailyAvgs.length ? Math.round(dailyAvgs.reduce((a, x) => a + x, 0) / dailyAvgs.length) : 0,
+    peak,
+    days: dailyAvgs.length
+  };
 }
 
 function renderInsightsChart(channel) {
@@ -1853,9 +1903,12 @@ function renderInsightsChart(channel) {
       return `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k`;
     };
     const slot = iw / days.length;
-    const barW = Math.min(30, slot * 0.52);
+    const barW = rangeDays <= 14 ? Math.min(30, slot * 0.52) : Math.min(56, slot * 0.55);
     const cxOf = (dI) => PAD_L + slot * dI + slot / 2;
-    const showValueLabels = days.length <= 14;
+    const trendBarPath = (x, y, w, h, r) => {
+      const rr = Math.max(0, Math.min(r, w / 2, h));
+      return `M ${x} ${y + h} L ${x} ${y + rr} Q ${x} ${y} ${x + rr} ${y} L ${x + w - rr} ${y} Q ${x + w} ${y} ${x + w} ${y + rr} L ${x + w} ${y + h} Z`;
+    };
 
     let svgInner = '';
     [0.25, 0.5, 0.75, 1].forEach((f) => {
@@ -1868,28 +1921,56 @@ function renderInsightsChart(channel) {
       const cx = cxOf(dI);
       if (d.peak > 0) {
         const by = y(d.peak);
-        svgInner += `<rect class="trend-bar" data-day="${dI}" x="${(cx - barW / 2).toFixed(1)}" y="${by.toFixed(1)}" width="${barW}" height="${(PAD_T + ih - by).toFixed(1)}" rx="${Math.min(5, barW / 2)}"/>`;
-        if (showValueLabels) {
-          svgInner += `<text x="${cx}" y="${(by - 5).toFixed(1)}" text-anchor="middle" class="trend-bar-label">${fmtK(d.peak)}</text>`;
-        }
+        svgInner += `<path class="trend-bar" data-day="${dI}" d="${trendBarPath(cx - barW / 2, by, barW, PAD_T + ih - by, Math.min(10, barW / 2))}"/>`;
       } else {
-        svgInner += `<rect class="trend-bar-empty" x="${(cx - barW / 2).toFixed(1)}" y="${PAD_T + ih - 4}" width="${barW}" height="4" rx="2"/>`;
+        svgInner += `<path class="trend-bar-empty" data-day="${dI}" d="${trendBarPath(cx - barW / 2, PAD_T + ih - 4, barW, 4, 2)}"/>`;
       }
     });
-    const avgDays = days.filter((d) => d.peak > 0 && d.avg > 0);
-    const avgSpread = avgDays.length > 1 ? Math.max(...avgDays.map((d) => d.avg)) - Math.min(...avgDays.map((d) => d.avg)) : 0;
-    const avgPts = avgDays.length >= 3 || avgSpread > 0
-      ? days.map((d, dI) => (d.peak > 0 && d.avg > 0) ? { dI, px: cxOf(dI), py: y(d.avg) } : null).filter(Boolean)
-      : [];
-    if (avgPts.length > 1) {
-      svgInner += `<polyline points="${avgPts.map((p) => `${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(' ')}" class="trend-avg-line"/>`;
-    }
-
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const fadeKey = `${channel.login || channel.name || ''}|${rangeDays}`;
+    if (fadeKey !== trendFadeKey) { trendFadeKey = fadeKey; svg.classList.add('trend-fade'); }
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     svg.setAttribute('role', 'img');
     svg.innerHTML = svgInner;
     wrap.appendChild(svg);
+    const targetBars = days.map((d, dI) => ({
+      x: cxOf(dI) - barW / 2,
+      width: barW,
+      frac: d.peak > 0 ? d.peak / yMax : 4 / ih
+    }));
+    const shouldAnimate = svg.classList.contains('trend-fade')
+      && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (shouldAnimate) {
+      const rects = Array.from(svg.querySelectorAll('path[data-day]'));
+      const prev = trendPrevBars;
+      const baseY = PAD_T + ih;
+      const duration = 380;
+      const stagger = 18;
+      const startAt = performance.now();
+      const easeOut = (t) => 1 - Math.pow(1 - t, 3);
+      const frame = (now) => {
+        if (!svg.isConnected) return;
+        let done = true;
+        rects.forEach((rect, i) => {
+          const target = targetBars[i];
+          if (!target) return;
+          const from = prev.length
+            ? prev[Math.min(prev.length - 1, Math.round(i * (prev.length - 1) / Math.max(1, targetBars.length - 1)))]
+            : { x: target.x, width: target.width, frac: 0 };
+          const t = Math.max(0, Math.min(1, (now - startAt - i * stagger) / duration));
+          if (t < 1) done = false;
+          const e = easeOut(t);
+          const frac = from.frac + (target.frac - from.frac) * e;
+          const h = Math.max(2, frac * ih);
+          const ax = from.x + (target.x - from.x) * e;
+          const aw = from.width + (target.width - from.width) * e;
+          rect.setAttribute('d', trendBarPath(ax, baseY - h, aw, h, Math.min(10, aw / 2)));
+        });
+        if (!done) requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    }
+    trendPrevBars = targetBars;
 
     const tooltip = document.createElement('div');
     tooltip.className = 'trend-tooltip';
@@ -1903,16 +1984,28 @@ function renderInsightsChart(channel) {
       const d = days[dI];
       const fmtD = (dt) => dt.toLocaleDateString(uiLocaleTag(), { month: 'numeric', day: 'numeric' });
       const dateLabel = bucketDays > 1 ? `${fmtD(d.date)} – ${fmtD(d.endDate)}` : fmtD(d.date);
-      tooltip.textContent = d.peak > 0
-        ? t('proInsightsDayTooltip', [dateLabel, d.peak.toLocaleString(), d.avg.toLocaleString(), String(d.hours)])
-        : `${dateLabel} · ${t('proInsightsNoDataDay')}`;
+      tooltip.textContent = '';
+      const tipLbl = document.createElement('div');
+      tipLbl.className = 'trend-tip-lbl';
+      tipLbl.textContent = dateLabel;
+      tooltip.appendChild(tipLbl);
+      const tipNum = document.createElement('div');
+      tipNum.className = 'trend-tip-num';
+      tipNum.textContent = d.peak > 0 ? d.peak.toLocaleString(uiLocaleTag()) : t('proInsightsNoDataDay');
+      tooltip.appendChild(tipNum);
+      if (d.peak > 0) {
+        const tipSub = document.createElement('div');
+        tipSub.className = 'trend-tip-sub';
+        tipSub.textContent = `${t('proInsightsAvg')} ${d.avg.toLocaleString(uiLocaleTag())} · ${d.hours}h`;
+        tooltip.appendChild(tipSub);
+      }
       tooltip.hidden = false;
       const wrapRect = wrap.getBoundingClientRect();
       const tipW = tooltip.offsetWidth;
       const centerX = e.clientX - wrapRect.left;
       const clampedX = Math.max(tipW / 2 + 2, Math.min(wrapRect.width - tipW / 2 - 2, centerX));
       tooltip.style.left = `${clampedX}px`;
-      tooltip.style.top = `${(d.peak > 0 ? y(d.peak) : PAD_T + ih) / H * rect.height - 6}px`;
+      tooltip.style.top = `${Math.max(tooltip.offsetHeight + 4, (d.peak > 0 ? y(d.peak) : PAD_T + ih) / H * rect.height - 6)}px`;
       bars.forEach((b) => b.classList.toggle('trend-bar-hover', Number(b.dataset.day) === dI));
     });
     svg.addEventListener('mouseleave', () => {
@@ -1934,16 +2027,30 @@ function renderInsightsChart(channel) {
     ? (channel.typicalHours.length === 1 ? fmtHour(channel.typicalHours[0]) : `${fmtHour(channel.typicalHours[0])}–${fmtHour(channel.typicalHours[channel.typicalHours.length - 1])}`)
     : '—';
   const sessionsVal = channel.sessionsRange ?? channel.sessionsWeek;
+  const avgPeak = insightsAvgPeak(channel, startDate);
   const cells = [
-    [channel.peak ? channel.peak.toLocaleString(uiLocaleTag()) : '—', t('proInsightsPeak')],
-    [channel.avg ? channel.avg.toLocaleString(uiLocaleTag()) : '—', t('proInsightsAvg')],
+    [avgPeak.peak ? avgPeak.peak.toLocaleString(uiLocaleTag()) : '—', t('proInsightsPeak')],
+    [avgPeak.avg ? avgPeak.avg.toLocaleString(uiLocaleTag()) : '—', t('proInsightsAvg')],
     [typical, t('proInsightsTypical')],
     [channel.avgSessionMin ? formatSessionLength(channel.avgSessionMin) : '—', t('proInsightsAvgSession')],
     [channel.watchMin ? formatSessionLength(channel.watchMin) : '—', t(rangeDays === 7 ? 'proInsightsWatchTotal' : 'proInsightsWatchRange')],
     [sessionsVal ? String(sessionsVal) : '—', t(rangeDays === 7 ? 'proInsightsSessionsWeek' : 'proInsightsSessionsRange')]
   ];
   if (trendExportData && trendExportData.channel === channel) trendExportData.cells = cells;
-  cells.forEach(([num, lbl]) => {
+  const statsKey = `${channel.login || channel.name || ''}|${rangeDays}`;
+  const statsSwitched = statsKey !== trendStatsKey;
+  trendStatsKey = statsKey;
+  const fmtInt = (v) => Math.round(v).toLocaleString(uiLocaleTag());
+  const rawStats = [
+    avgPeak.peak ? { value: avgPeak.peak, format: fmtInt } : null,
+    avgPeak.avg ? { value: avgPeak.avg, format: fmtInt } : null,
+    null,
+    channel.avgSessionMin ? { value: channel.avgSessionMin, format: formatSessionLength } : null,
+    channel.watchMin ? { value: channel.watchMin, format: formatSessionLength } : null,
+    sessionsVal ? { value: sessionsVal, format: fmtInt } : null
+  ];
+  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  cells.forEach(([num, lbl], cellI) => {
     const cell = document.createElement('div');
     cell.className = 'stat-cell';
     const numEl = document.createElement('div');
@@ -1956,7 +2063,24 @@ function renderInsightsChart(channel) {
     cell.appendChild(numEl);
     cell.appendChild(lblEl);
     statsEl.appendChild(cell);
+    const raw = rawStats[cellI];
+    if (!raw || !statsSwitched || reduceMotion) return;
+    const from = Number.isFinite(trendStatsPrev[cellI]) ? trendStatsPrev[cellI] : 0;
+    if (from === raw.value) return;
+    const duration = 380;
+    const delay = cellI * 18;
+    const startAt = performance.now();
+    numEl.textContent = raw.format(from);
+    const frame = (now) => {
+      if (!numEl.isConnected) return;
+      const t = Math.max(0, Math.min(1, (now - startAt - delay) / duration));
+      const e = 1 - Math.pow(1 - t, 3);
+      numEl.textContent = t >= 1 ? num : raw.format(from + (raw.value - from) * e);
+      if (t < 1) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
   });
+  trendStatsPrev = rawStats.map((r) => (r ? r.value : NaN));
 }
 
 function renderInsightsPlaceholder() {
@@ -2004,7 +2128,7 @@ function renderInsightsPlaceholder() {
   }
   const wrap = document.getElementById('insightsChart');
   if (wrap) {
-    const skelCount = insightsRangeDays === 90 ? 13 : insightsRangeDays;
+    const skelCount = insightsRangeDays <= 14 ? insightsRangeDays : Math.ceil(insightsRangeDays / 7);
     const skelHeights = [52, 40, 68, 80, 46, 58, 64];
     const skelSlot = 324 / skelCount;
     const skelBarW = Math.min(26, skelSlot * 0.52);
@@ -2424,10 +2548,11 @@ async function exportWeeklyReportImage() {
 }
 
 
+
 async function exportTrendImage() {
   const data = trendExportData;
   if (!data?.channel || !data.days) return;
-  const { channel, days, cells } = data;
+  const { channel, days, cells, rangeDays } = data;
   const W = 760;
   const H = 940;
   const canvas = document.createElement('canvas');
@@ -2478,7 +2603,6 @@ async function exportTrendImage() {
   ctx.fillStyle = text;
   ctx.font = '700 26px "Segoe UI", "Microsoft JhengHei", sans-serif';
   ctx.fillText(channel.name || '', 82, 113);
-
   const PAD_L = 92;
   const PAD_R = 36;
   const PAD_T = 190;
@@ -2520,7 +2644,7 @@ async function exportTrendImage() {
   ctx.stroke();
 
   const slot = iw / days.length;
-  const barW = Math.min(56, slot * 0.52);
+  const barW = rangeDays <= 14 ? Math.min(58, slot * 0.52) : Math.min(110, slot * 0.55);
   const cxOf = (dI) => PAD_L + slot * dI + slot / 2;
   days.forEach((d, dI) => {
     const cx = cxOf(dI);
@@ -2528,19 +2652,17 @@ async function exportTrendImage() {
       const by = y(d.peak);
       ctx.fillStyle = '#9146ff';
       ctx.beginPath();
-      ctx.roundRect(cx - barW / 2, by, barW, PAD_B - by, 8);
+      ctx.roundRect(cx - barW / 2, by, barW, PAD_B - by, [Math.min(20, barW / 2), Math.min(20, barW / 2), 0, 0]);
       ctx.fill();
-      if (days.length <= 14) {
-        ctx.fillStyle = text;
-        ctx.font = '400 19px "Segoe UI", "Microsoft JhengHei", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(fmtK(d.peak), cx, by - 10);
-        ctx.textAlign = 'left';
-      }
+      ctx.fillStyle = text;
+      ctx.font = `700 ${slot < 60 ? 16 : 20}px "Segoe UI", "Microsoft JhengHei", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(fmtK(d.peak), cx, by - 12);
+      ctx.textAlign = 'left';
     } else {
       ctx.fillStyle = dark ? '#26262b' : '#efeff1';
       ctx.beginPath();
-      ctx.roundRect(cx - barW / 2, PAD_B - 6, barW, 6, 3);
+      ctx.roundRect(cx - barW / 2, PAD_B - 8, barW, 8, [4, 4, 0, 0]);
       ctx.fill();
     }
     ctx.fillStyle = muted;
@@ -2549,23 +2671,6 @@ async function exportTrendImage() {
     ctx.fillText(insightsBucketLabel(d, dI, days.length), cx, PAD_B + 30);
     ctx.textAlign = 'left';
   });
-  const avgDays = days.filter((d) => d.peak > 0 && d.avg > 0);
-  const avgSpread = avgDays.length > 1 ? Math.max(...avgDays.map((d) => d.avg)) - Math.min(...avgDays.map((d) => d.avg)) : 0;
-  const avgPts = avgDays.length >= 3 || avgSpread > 0
-    ? days.map((d, dI) => (d.peak > 0 && d.avg > 0) ? { px: cxOf(dI), py: y(d.avg) } : null).filter(Boolean)
-    : [];
-  if (avgPts.length > 1) {
-    ctx.strokeStyle = muted;
-    ctx.globalAlpha = 0.8;
-    ctx.lineWidth = 2.5;
-    ctx.setLineDash([8, 8]);
-    ctx.beginPath();
-    avgPts.forEach((pt, i) => { if (i === 0) ctx.moveTo(pt.px, pt.py); else ctx.lineTo(pt.px, pt.py); });
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.globalAlpha = 1;
-  }
-
   const statCells = Array.isArray(cells) ? cells : [];
   const cellW = (W - 72 - 16) / 3;
   statCells.forEach(([num, lab], i) => {
@@ -2797,7 +2902,7 @@ function loadInsights() {
     if (scheduleBuyLine) scheduleBuyLine.hidden = !insightsCheckoutUrl;
     const clipsBuyLine = document.getElementById('clipsBuyLine');
     if (clipsBuyLine) clipsBuyLine.hidden = !insightsCheckoutUrl;
-    const unlocked = !chrome.runtime.lastError && res?.unlocked === true;
+    const unlocked = chrome.runtime.lastError || !res ? true : res?.unlocked === true;
     main.hidden = false;
     main.classList.toggle('insights-grayed', !unlocked);
     const clipsMain = document.getElementById('clipsMain');
@@ -3097,10 +3202,8 @@ function saveSettings() {
   const settings = {
     muteNotifications: muteNotificationsEl ? muteNotificationsEl.checked : false,
     hidePreviews: hidePreviewsEl ? hidePreviewsEl.checked : false,
-    pollMinutes: pollMinutesEl ? Math.min(1440, Math.max(1, Math.round(Number(pollMinutesEl.value) || 1))) : 1,
+    pollMinutes: pollMinutesEl ? Math.min(5, Math.max(0.5, Math.round((Number(pollMinutesEl.value) || 1) * 2) / 2)) : 1,
     autoFollow: autoFollowEl ? autoFollowEl.checked : false,
-    // Some UI sections may not be present in the current tab/accordion state.
-    // In that case, preserve the last-known translation settings instead of overwriting.
     translationEnabled: translationEnabledEl ? translationEnabledEl.checked : chatTranslationSettings.enabled === true,
     translationProvider: translationProviderEl ? translationProviderEl.value : (chatTranslationSettings.provider || 'microsoft'),
     targetLanguage: targetLanguageEl ? targetLanguageEl.value : (chatTranslationSettings.language || 'en'),
@@ -3822,6 +3925,36 @@ async function updateLiveStreamItems(streamList, existingItems, liveStreams, set
   });
 }
 
+
+function animateViewerCount(item, to) {
+  const el = item.querySelector('.viewer-count');
+  if (!el) return;
+  const label = item.querySelector('.viewer-label');
+  const target = Math.max(0, Math.round(Number(to) || 0));
+  const prevRaw = el.dataset.viewers;
+  const from = prevRaw === undefined ? NaN : Number(el.dataset.viewerDisplay ?? prevRaw);
+  el.dataset.viewers = String(target);
+  const token = String((Number(el.dataset.viewerAnimToken) || 0) + 1);
+  el.dataset.viewerAnimToken = token;
+  const setText = (v) => {
+    el.dataset.viewerDisplay = String(v);
+    el.textContent = formatViewerCount(Math.round(v));
+    if (label) label.textContent = `${t('viewerCount')}: ${formatViewerCount(Math.round(v))}`;
+  };
+  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  if (!Number.isFinite(from) || from === target || reduceMotion) { setText(target); return; }
+  const duration = 380;
+  const startAt = performance.now();
+  const frame = (now) => {
+    if (!el.isConnected || el.dataset.viewerAnimToken !== token) return;
+    const t01 = Math.max(0, Math.min(1, (now - startAt) / duration));
+    const e = 1 - Math.pow(1 - t01, 3);
+    setText(t01 >= 1 ? target : from + (target - from) * e);
+    if (t01 < 1) requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
 function updateStreamItemContent(item, stream, settings) {
   const isKick = stream.platform === 'kick';
 
@@ -3879,15 +4012,11 @@ function updateStreamItemContent(item, stream, settings) {
     avatar.alt = stream.channel.display_name;
   }
   
-  const viewerCount = item.querySelector('.viewer-count');
-  if (viewerCount) {
-    viewerCount.textContent = formatViewerCount(stream.viewers || 0);
-  }
+  animateViewerCount(item, stream.viewers || 0);
   
   const timeBadge = item.querySelector('.live-time-badge');
   if (timeBadge) {
     if (isKick) {
-      // Kick 不顯示直播時間
       timeBadge.remove();
       delete item.dataset.startTime;
     } else if (stream.created_at) {
@@ -3916,7 +4045,6 @@ async function createStreamItem(stream, settings) {
     item.dataset.platform = stream?.platform || 'twitch';
     const isKick = stream.platform === 'kick';
   
-    // Kick 不需要直播時間（不渲染 live-time-badge，也不設定 startTime 給時間更新器）
     if (!isKick && stream.created_at) {
       item.dataset.startTime = stream.created_at;
     }
@@ -4030,7 +4158,7 @@ async function createStreamItem(stream, settings) {
               <div class="viewer-icon">
                 <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
               </div>
-              <strong class="viewer-count">${formatViewerCount(stream.viewers || 0)}</strong>
+              <strong class="viewer-count" data-viewers="${Math.max(0, Math.round(Number(stream.viewers) || 0))}">${formatViewerCount(stream.viewers || 0)}</strong>
               <p class="viewer-label">${t('viewerCount')}: ${formatViewerCount(stream.viewers || 0)}</p>
                 ${stream.game ? `<span class="game-name ${settings.hidePreviews ? 'game-name-full' : ''}" title="${escapeHtml(stream.game)}">${escapeHtml(stream.game)}</span>` : ''}
             </div>
@@ -4079,8 +4207,6 @@ async function createStreamItem(stream, settings) {
           ].join(';');
           const previewImg = document.createElement('img');
           previewImg.style.cssText = 'display:block;width:320px;height:180px;object-fit:cover;';
-          // Live previews always serve the newest frame, so upgrading would
-          // swap in a different image than the card shows. Keep the card image.
           showPreviewImage(previewImg, thumbEl.querySelector('img')?.src || '', []);
           previewEl.appendChild(previewImg);
           document.body.appendChild(previewEl);
@@ -4823,7 +4949,11 @@ function showOverviewSubTab(name) {
   if (stats) stats.hidden = name !== 'stats';
   if (clipsPage) clipsPage.hidden = name !== 'clips';
   if (main) main.hidden = name !== 'official' && name !== 'typical';
-  if (overlay && (name === 'stats' || name === 'clips')) overlay.hidden = true;
+  if (overlay) overlay.hidden = true;
+  document.getElementById('clipsMain')?.classList.remove('insights-grayed');
+  document.getElementById('insightsMain')?.classList.remove('insights-grayed');
+  main?.classList.remove('schedule-grayed');
+  container?.classList.remove('schedule-noscroll');
   if (name !== 'stats') {
     const insightsOverlayEl = document.getElementById('insightsOverlay');
     if (insightsOverlayEl) insightsOverlayEl.hidden = true;
@@ -4852,10 +4982,6 @@ function showOverviewSubTab(name) {
 
 document.getElementById('scheduleSubStats')?.addEventListener('click', () => showOverviewSubTab('stats'));
 
-document.getElementById('scheduleToggle')?.addEventListener('click', () => {
-  scheduleShowUnreliable = !scheduleShowUnreliable;
-  loadScheduleTab();
-});
 
 document.getElementById('scheduleRefresh')?.addEventListener('click', async (e) => {
   const btn = e.currentTarget;
@@ -4974,7 +5100,6 @@ document.getElementById('channelsSearch')?.addEventListener('input', (e) => {
   filterChannels(e.target.value);
 });
 
-// ===== channel manage 1+3: display filter + select mode =====
 const chSelected = new Set();
 const chVisibleItems = () => Array.from(document.querySelectorAll('.channel-item')).filter(it => it.style.display !== 'none');
 function syncChannelSelectionUI() {
@@ -5944,6 +6069,7 @@ function startCountdown() {
   if (countdownInterval) {
     clearInterval(countdownInterval);
   }
+  updateCountdown();
   countdownInterval = setInterval(updateCountdown, 1000);
 }
 
@@ -6588,11 +6714,26 @@ function showVodModal(channelId, channelName) {
 
 function loadChannelVods(channelId, modal) {
   debugLog('Loading VODs for channel:', channelId);
+  let vodSettled = false;
+  const vodTimeout = setTimeout(() => {
+    if (vodSettled) return;
+    vodSettled = true;
+    const body = modal.querySelector('.vod-modal-body');
+    if (!body) return;
+    while (body.firstChild) body.removeChild(body.firstChild);
+    const err = document.createElement('div');
+    err.className = 'vod-error';
+    err.textContent = t('errorLoadingVods', ['timeout']) || 'Error loading VODs: timeout';
+    body.appendChild(err);
+  }, 20000);
   chrome.runtime.sendMessage({ 
     type: 'vods:get', 
     username: channelId, 
     limit: 20 
   }, (response) => {
+    if (vodSettled) return;
+    vodSettled = true;
+    clearTimeout(vodTimeout);
     debugLog('VOD response received:', response);
     const modalBodyEl = modal.querySelector('.vod-modal-body');
     

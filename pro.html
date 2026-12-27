@@ -147,6 +147,12 @@
   #licenseCard.bare .license-row { margin-top: 0; justify-content: flex-end; }
   .saved-indicator { position: fixed; bottom: 20px; right: 20px; background: var(--text-primary); color: var(--bg-primary); font-size: 12.5px; border-radius: 999px; padding: 8px 16px; opacity: 0; transition: opacity .3s; pointer-events: none; }
   .saved-indicator.show { opacity: 1; }
+  @keyframes fade-only { from { opacity: 0; } to { opacity: 1; } }
+  body { animation: fade-only .15s ease; }
+  button { transition: background .15s ease, color .15s ease, opacity .15s ease, border-color .15s ease; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
 </style>
 </head>
 <body>

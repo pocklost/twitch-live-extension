@@ -389,7 +389,6 @@
     refreshSyncPanel();
   }
 
-  // ===== Drive 自動同步（Pro）=====
   const syncUi = {
     status: document.getElementById('syncStatusText'),
     meta: document.getElementById('syncMetaText'),
@@ -584,7 +583,6 @@
     updateLayout();
   };
 
-  // 讓 Pro 綁定閘門登入/綁定後即時同步備份區狀態。
   window.refreshDriveAuthUI = async function refreshDriveAuthUI() {
     try {
       await refreshAuth();

@@ -1,6 +1,3 @@
-/**
- * Google Drive backup (appDataFolder, Tampermonkey-style). Loaded via importScripts in background.js.
- */
 'use strict';
 
 const DRIVE_APPDATA_PARENT = 'appDataFolder';
@@ -104,8 +101,6 @@ async function clearDriveToken() {
   } catch (_) {}
 }
 
-// Chrome 同一時間只允許一個 web auth flow；所有授權流程排隊執行，
-// 排隊期間前一個流程若已取得 token，後面的直接用快取，不再開新流程。
 let authFlowQueue = Promise.resolve();
 function launchAuthFlow(interactive, force = false) {
   const run = authFlowQueue.catch(() => {}).then(async () => {
@@ -155,8 +150,6 @@ async function launchAuthFlowRaw(interactive) {
     hl,
     include_granted_scopes: 'true'
   });
-  // 帶上次登入帳號：靜默續期直接對該帳號發 token，多帳號不再卡選帳號；
-  // 互動登入有 hint 時不強制選帳號，瀏覽器已登入該帳號就直接進同意畫面。
   if (loginHint) params.set('login_hint', loginHint);
   if (!interactive) params.set('prompt', 'none');
   else if (!loginHint) params.set('prompt', 'select_account');
@@ -282,7 +275,6 @@ async function getCloudDriveAuthStatus() {
       data = await fetchGoogleUserInfo(token);
     } catch (e) {
       if (e?.status !== 401) throw e;
-      // 快取 token 已失效：清掉後靜默重取一次，避免假登入狀態。
       await clearDriveToken();
       const fresh = await getAuthToken(false);
       data = await fetchGoogleUserInfo(fresh);
@@ -369,7 +361,6 @@ async function listTsnDriveBackups() {
   try {
     legacyRoot = await listTsnDriveBackupsInSpace('drive', "'root' in parents");
   } catch (_) {
-    // drive.appdata 無法存取 spaces=drive；略過舊版根目錄備份即可
   }
 
   const byId = new Map();
@@ -552,10 +543,7 @@ async function writeProBinding(binding, options = {}) {
   }
 }
 
-// 綁定一經建立永不刪除：序號與 Google 帳號的綁定不可取消。
 
-// 背景提前續期：token 剩不到 20 分鐘就靜默換新，避免使用中途過期掉登入。
-// 只在曾經登入過（有 login hint）時運作；失敗不吵使用者，下次狀態檢查會再試。
 async function renewDriveTokenIfNeeded() {
   try {
     if (!isOAuthConfigured()) return;
@@ -564,14 +552,11 @@ async function renewDriveTokenIfNeeded() {
     const data = await new Promise((resolve) => chrome.storage.local.get([DRIVE_TOKEN_KEY], resolve));
     const rec = data?.[DRIVE_TOKEN_KEY];
     if (rec?.token && rec.expiresAt > Date.now() + 20 * 60 * 1000) return;
-    // 強制靜默換新 token；失敗時舊 token 仍保留，不會提早掉登入。
     await launchAuthFlow(false, true);
   } catch (_) {}
 }
 
 async function signInGoogleDrive() {
-  // 使用者主動按登入時，必須真的走授權流程或確認 token 有效；
-  // 快取 token 若已失效，清掉後開互動登入頁重新授權，不能無聲假裝登入。
   const token = await getAuthToken(true);
   try {
     await fetchGoogleUserInfo(token);

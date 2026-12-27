@@ -192,7 +192,7 @@
     "description": "Check interval label"
   },
   "checkIntervalHelp": {
-    "message": "决定多久检查一次直播状态，建议设置 1-5 分钟",
+    "message": "决定多久检查一次直播状态，可设置 0.5-5 分钟",
     "description": "Check interval help text"
   },
   "channelNotificationSettings": {
@@ -1503,12 +1503,6 @@
   "proScheduleReliability": {
     "message": "准时率 $1%"
   },
-  "proScheduleShowUnreliable": {
-    "message": "显示未验证排程 ($1)"
-  },
-  "proScheduleHideUnreliable": {
-    "message": "隐藏未验证排程"
-  },
   "proScheduleEmpty": {
     "message": "你关注的频道目前都没有设置官方排程。主播设置排程后，会自动出现在这里。"
   },
@@ -1888,5 +1882,23 @@
   },
   "channelTurnOffNotifications": {
     "message": "关闭通知"
+  },
+  "proScheduleHiddenShow": {
+    "message": "显示 记录不足 ($1)"
+  },
+  "proScheduleHiddenHide": {
+    "message": "收起 记录不足 ($1)"
+  },
+  "proScheduleHiddenNoVod": {
+    "message": "无 VOD"
+  },
+  "proScheduleHiddenNoRecord": {
+    "message": "记录不足"
+  },
+  "proScheduleHiddenNoVodNoRecord": {
+    "message": "无 VOD・记录不足"
+  },
+  "proScheduleHiddenInsufficient": {
+    "message": "样本不足"
   }
 }
