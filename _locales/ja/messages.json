@@ -1900,5 +1900,69 @@
   },
   "proScheduleHiddenInsufficient": {
     "message": "サンプル不足"
+  },
+  "chatTranslationTargetAuto": {
+    "message": "自動（ブラウザ）",
+    "description": "chatTranslationTargetAuto"
+  },
+  "chatTranslationDisplayStyle": {
+    "message": "表示スタイル",
+    "description": "chatTranslationDisplayStyle"
+  },
+  "chatTranslationStyleReplace": {
+    "message": "原文を置換",
+    "description": "chatTranslationStyleReplace"
+  },
+  "chatTranslationStyleInline": {
+    "message": "原文と同じ行",
+    "description": "chatTranslationStyleInline"
+  },
+  "chatTranslationScope": {
+    "message": "翻訳範囲",
+    "description": "chatTranslationScope"
+  },
+  "chatTranslationScopeExcludeBots": {
+    "message": "ボット除外",
+    "description": "chatTranslationScopeExcludeBots"
+  },
+  "chatTranslationScopeAll": {
+    "message": "すべて",
+    "description": "chatTranslationScopeAll"
+  },
+  "chatTranslationPrefixExample": {
+    "message": "例",
+    "description": "chatTranslationPrefixExample"
+  },
+  "proOnlyBadge": {
+    "message": "PRO",
+    "description": "proOnlyBadge"
+  },
+  "chatTranslationInputPreview": {
+    "message": "チャット入力を翻訳してコピー",
+    "description": "chatTranslationInputPreview"
+  },
+  "chatTranslationFlowType": {
+    "message": "入力",
+    "description": "chatTranslationFlowType"
+  },
+  "chatTranslationFlowTypeExample": {
+    "message": "こんにちは",
+    "description": "chatTranslationFlowTypeExample"
+  },
+  "chatTranslationFlowTranslate": {
+    "message": "翻訳",
+    "description": "chatTranslationFlowTranslate"
+  },
+  "chatTranslationFlowTranslateExample": {
+    "message": "Hello",
+    "description": "chatTranslationFlowTranslateExample"
+  },
+  "chatTranslationFlowCopyPaste": {
+    "message": "コピーして貼り付け",
+    "description": "chatTranslationFlowCopyPaste"
+  },
+  "chatTranslationFlowCopyPasteExample": {
+    "message": "Ctrl+V",
+    "description": "chatTranslationFlowCopyPasteExample"
   }
 }

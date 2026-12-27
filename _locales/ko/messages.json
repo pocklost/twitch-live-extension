@@ -1900,5 +1900,69 @@
   },
   "proScheduleHiddenInsufficient": {
     "message": "표본 부족"
+  },
+  "chatTranslationTargetAuto": {
+    "message": "자동(브라우저)",
+    "description": "chatTranslationTargetAuto"
+  },
+  "chatTranslationDisplayStyle": {
+    "message": "표시 스타일",
+    "description": "chatTranslationDisplayStyle"
+  },
+  "chatTranslationStyleReplace": {
+    "message": "원문 교체",
+    "description": "chatTranslationStyleReplace"
+  },
+  "chatTranslationStyleInline": {
+    "message": "원문과 같은 줄",
+    "description": "chatTranslationStyleInline"
+  },
+  "chatTranslationScope": {
+    "message": "번역 범위",
+    "description": "chatTranslationScope"
+  },
+  "chatTranslationScopeExcludeBots": {
+    "message": "봇 제외",
+    "description": "chatTranslationScopeExcludeBots"
+  },
+  "chatTranslationScopeAll": {
+    "message": "전체 메시지",
+    "description": "chatTranslationScopeAll"
+  },
+  "chatTranslationPrefixExample": {
+    "message": "예시",
+    "description": "chatTranslationPrefixExample"
+  },
+  "proOnlyBadge": {
+    "message": "PRO",
+    "description": "proOnlyBadge"
+  },
+  "chatTranslationInputPreview": {
+    "message": "채팅 입력 번역 복사",
+    "description": "chatTranslationInputPreview"
+  },
+  "chatTranslationFlowType": {
+    "message": "입력",
+    "description": "chatTranslationFlowType"
+  },
+  "chatTranslationFlowTypeExample": {
+    "message": "안녕하세요",
+    "description": "chatTranslationFlowTypeExample"
+  },
+  "chatTranslationFlowTranslate": {
+    "message": "번역",
+    "description": "chatTranslationFlowTranslate"
+  },
+  "chatTranslationFlowTranslateExample": {
+    "message": "Hello",
+    "description": "chatTranslationFlowTranslateExample"
+  },
+  "chatTranslationFlowCopyPaste": {
+    "message": "복사해 붙여넣기",
+    "description": "chatTranslationFlowCopyPaste"
+  },
+  "chatTranslationFlowCopyPasteExample": {
+    "message": "Ctrl+V",
+    "description": "chatTranslationFlowCopyPasteExample"
   }
 }

@@ -24,7 +24,123 @@ let trendPrevBars = [];
 let trendStatsKey = '';
 let trendStatsPrev = [];
 let viewerCountSettings = { useKDisplay: false };
-let chatTranslationSettings = { enabled: false, provider: 'microsoft', language: 'zh-tw', customPrefix: '' };
+let chatTranslationSettings = { enabled: false, provider: 'microsoft', language: 'auto', customPrefix: '', customPrefixRaw: true, displayStyle: 'replace', translateBots: false, inputPreview: true, inputPreviewManualOff: false };
+let proUnlockedState = false;
+function migrateLegacyCustomPrefix(value, isRaw) {
+  const text = String(value || '');
+  if (isRaw === true) return text;
+  const match = text.trim().match(/^\[([^\[\]]+)\]$/);
+  return match ? match[1].trim() : text;
+}
+
+function syncTranslationScopeSeg() {
+  const checkbox = document.getElementById('translationTranslateBots');
+  const seg = document.getElementById('translationScopeSeg');
+  if (!checkbox || !seg) return;
+  const locked = proUnlockedState !== true;
+  const effectiveTranslateBots = locked ? true : checkbox.checked;
+  seg.classList.toggle('pro-locked', locked);
+  const badge = document.getElementById('translationScopeProBadge');
+  if (badge) badge.hidden = !locked;
+  const previewToggle = document.getElementById('translationInputPreview');
+  if (previewToggle) {
+    previewToggle.disabled = locked;
+    previewToggle.checked = !locked && chatTranslationSettings.inputPreviewManualOff !== true;
+    previewToggle.closest('.translation-flow-card')?.classList.toggle('pro-locked', locked);
+  }
+  const previewBadge = document.getElementById('translationInputPreviewProBadge');
+  if (previewBadge) previewBadge.hidden = !locked;
+  seg.querySelectorAll('button[data-translate-bots]').forEach((btn) => {
+    const active = (btn.dataset.translateBots === 'true') === effectiveTranslateBots;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+    if (btn.dataset.translateBots === 'false') {
+      btn.disabled = locked;
+      btn.setAttribute('aria-disabled', String(locked));
+    }
+  });
+}
+function syncTranslationStyleSeg() {
+  const input = document.getElementById('translationDisplayStyle');
+  const seg = document.getElementById('translationStyleSeg');
+  if (!input || !seg) return;
+  const value = ['replace', 'inline'].includes(input.value) ? input.value : 'replace';
+  seg.querySelectorAll('button[data-display-style]').forEach((btn) => {
+    const active = btn.dataset.displayStyle === value;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+}
+function resolvePreviewTargetLang(value) {
+  if (value && value !== 'auto') return value;
+  const langs = navigator.languages?.length ? navigator.languages : [navigator.language || 'en'];
+  for (const raw of langs) {
+    const lang = String(raw || '').toLowerCase();
+    if (lang.startsWith('zh-tw') || lang.startsWith('zh-hk') || lang.startsWith('zh-mo') || lang.includes('hant')) return 'zh-tw';
+    if (lang.startsWith('zh')) return 'zh-cn';
+    if (lang.startsWith('pt-br')) return 'pt-br';
+    const code = lang.split('-')[0];
+    if (code) return code === 'fil' ? 'tl' : code;
+  }
+  return 'en';
+}
+function updateTranslationPrefixPreview() {
+  const textEl = document.getElementById('translationPrefixExampleText');
+  if (!textEl) return;
+  const target = resolvePreviewTargetLang(document.getElementById('targetLanguage')?.value || chatTranslationSettings.language);
+  const prefixes = { 'zh-tw': '譯', 'zh-cn': '译', en: 'Trans', ja: '訳', ko: '번역', es: 'Trad', fr: 'Trad', de: 'Übers', ru: 'Перев', pt: 'Trad', it: 'Trad', ar: 'ترجمة', hi: 'अनुवाद', th: 'แปล', vi: 'Dịch', id: 'Terj', ms: 'Terj', tl: 'Trans', tr: 'Çeviri', pl: 'Tłum', nl: 'Vert', sv: 'Övers', da: 'Oversat', no: 'Oversatt', fi: 'Käännös', cs: 'Překl', hu: 'Ford', ro: 'Trad', bg: 'Превод', hr: 'Prijevod', sk: 'Preklad', sl: 'Prevod', et: 'Tõlge', lv: 'Tulkojums', lt: 'Vertimas', el: 'Μετάφρ', he: 'תרגום', fa: 'ترجمه', ur: 'ترجمہ', bn: 'অনুবাদ', ta: 'மொழிபெயர்ப்பு', te: 'అనువాదం', ml: 'തർജ്ജമ', kn: 'ಅನುವಾದ', gu: 'અનુવાદ', pa: 'ਅਨੁਵਾਦ', mr: 'अनुवाद', ne: 'अनुवाद', si: 'පරිවර්තනය', my: 'ဘာသာပြန်ခြင်း', km: 'ការបកន្ឮាយ', lo: 'ການແປ', ka: 'თარგმანი', am: 'ትርጉም', sw: 'Ukalima', zu: 'Ukuguqulela', af: 'Vertaal', sq: 'Përkthim', mk: 'Превод', sr: 'Превод', bs: 'Prijevod', uk: 'Переклад', be: 'Пераклад', kk: 'Аударма', ky: 'Котормо', uz: 'Tarjima', tg: 'Тарҷума', mn: 'Орчуулга', az: 'Tərcümə', ku: 'Wergerand', ps: 'ژباړنه', sd: 'ترجمو', so: 'Tarjumaad', hy: 'Թարգմ', eu: 'Itzulpen', ca: 'Traducció', ceb: 'Hubad', ny: 'Kumasulira', co: 'Traduzzione', eo: 'Traduko', fy: 'Oersetting', gl: 'Tradución', ht: 'Tradiksyon', ha: 'Fassara', haw: 'Unuhi', iw: 'תרגום', hmn: 'Txhais', is: 'Þýðing', ig: 'Ntụgharị', ga: 'Aistriúchán', jw: 'Terjemahan', la: 'Translatio', lb: 'Iwwersetzung', mg: 'Dikanteny', mt: 'Traduzzjoni', mi: 'Whakamāori', 'pt-br': 'Trad', gd: 'Eadar', st: 'Phetolelo', sn: 'Shanduro', su: 'Tarjamahan', cy: 'Cyfieithiad', xh: 'Uguqulelo', yi: 'איבערזעצונג', yo: 'Itumọ', sm: "Fa'aliliuga" };
+  const greetings = { 'zh-tw': '你好', 'zh-cn': '你好', en: 'Hello', ja: 'こんにちは', ko: '안녕하세요', es: 'Hola', fr: 'Bonjour', de: 'Hallo', ru: 'Привет', pt: 'Olá', 'pt-br': 'Olá', it: 'Ciao', th: 'สวัสดี', vi: 'Xin chào', id: 'Halo', ms: 'Hai', tl: 'Kumusta', tr: 'Merhaba', pl: 'Cześć', nl: 'Hallo', uk: 'Привіт' };
+  const rawPrefix = document.getElementById('customPrefix')?.value || '';
+  const prefix = rawPrefix.trim() || `[${prefixes[target] || '譯'}]`;
+  const greeting = greetings[target] || 'Hello';
+  const style = document.getElementById('translationDisplayStyle')?.value || chatTranslationSettings.displayStyle;
+  textEl.textContent = style === 'inline'
+    ? `${target === 'en' ? '你好' : 'Hello'} | ${greeting}`
+    : `${prefix} ${greeting}`;
+}
+
+function initTranslationScopeAndPreview() {
+  const checkbox = document.getElementById('translationTranslateBots');
+  const seg = document.getElementById('translationScopeSeg');
+  if (checkbox && seg && !seg.dataset.bound) {
+    seg.dataset.bound = '1';
+    seg.querySelectorAll('button[data-translate-bots]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.translateBots === 'true';
+        if (!next && proUnlockedState !== true) { syncTranslationScopeSeg(); return; }
+        if (checkbox.checked === next) { syncTranslationScopeSeg(); return; }
+        checkbox.checked = next;
+        syncTranslationScopeSeg();
+        checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    });
+  }
+  const styleInput = document.getElementById('translationDisplayStyle');
+  const styleSeg = document.getElementById('translationStyleSeg');
+  if (styleInput && styleSeg && !styleSeg.dataset.bound) {
+    styleSeg.dataset.bound = '1';
+    styleSeg.querySelectorAll('button[data-display-style]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.displayStyle;
+        if (styleInput.value === next) { syncTranslationStyleSeg(); return; }
+        styleInput.value = next;
+        syncTranslationStyleSeg();
+        styleInput.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    });
+  }
+  ['customPrefix', 'targetLanguage', 'translationDisplayStyle'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el && !el.dataset.previewBound) {
+      el.dataset.previewBound = '1';
+      el.addEventListener('input', updateTranslationPrefixPreview);
+      el.addEventListener('change', updateTranslationPrefixPreview);
+    }
+  });
+  syncTranslationScopeSeg();
+  syncTranslationStyleSeg();
+  updateTranslationPrefixPreview();
+}
 let sharedChatSourceEnabledState = false;
 let currentAudioState = null;
 let currentAudioLoading = null;
@@ -868,11 +984,26 @@ function loadSettings() {
       translationProviderEl.value = s.translationProvider || 'microsoft';
     }
     if (targetLanguageEl) {
-      targetLanguageEl.value = s.targetLanguage || 'en';
+      targetLanguageEl.value = [...targetLanguageEl.options].some((o) => o.value === s.targetLanguage) ? s.targetLanguage : 'auto';
     }
     if (customPrefixEl) {
-      customPrefixEl.value = s.customPrefix || '';
+      customPrefixEl.value = migrateLegacyCustomPrefix(s.customPrefix, s.customPrefixRaw);
     }
+    const translationDisplayStyleEl = document.getElementById('translationDisplayStyle');
+    if (translationDisplayStyleEl) {
+      translationDisplayStyleEl.value = ['replace', 'inline'].includes(s.translationDisplayStyle) ? s.translationDisplayStyle : 'replace';
+    }
+    const translationTranslateBotsEl = document.getElementById('translationTranslateBots');
+    if (translationTranslateBotsEl) {
+      translationTranslateBotsEl.checked = s.translationTranslateBots === true;
+    }
+    chatTranslationSettings.inputPreviewManualOff = s.translationInputPreviewManualOff === true;
+    chatTranslationSettings.inputPreview = !chatTranslationSettings.inputPreviewManualOff;
+    const translationInputPreviewEl = document.getElementById('translationInputPreview');
+    if (translationInputPreviewEl) translationInputPreviewEl.checked = proUnlockedState === true && !chatTranslationSettings.inputPreviewManualOff;
+    syncTranslationScopeSeg();
+    syncTranslationStyleSeg();
+    updateTranslationPrefixPreview();
     if (useKDisplayEl) {
       useKDisplayEl.checked = s.useKDisplay === true;
     }
@@ -915,16 +1046,34 @@ function loadSettings() {
       translationProviderEl.value = translationSettings.provider || 'microsoft';
     }
     if (targetLanguageEl) {
-      targetLanguageEl.value = translationSettings.language || 'zh-tw';
+      targetLanguageEl.value = [...targetLanguageEl.options].some((o) => o.value === translationSettings.language) ? translationSettings.language : 'auto';
     }
     if (customPrefixEl) {
-      customPrefixEl.value = translationSettings.customPrefix || '';
+      customPrefixEl.value = migrateLegacyCustomPrefix(translationSettings.customPrefix, translationSettings.customPrefixRaw);
     }
+    const translationDisplayStyleEl2 = document.getElementById('translationDisplayStyle');
+    if (translationDisplayStyleEl2 && translationSettings.displayStyle) {
+      translationDisplayStyleEl2.value = ['replace', 'inline'].includes(translationSettings.displayStyle) ? translationSettings.displayStyle : 'replace';
+    }
+    const translationTranslateBotsEl2 = document.getElementById('translationTranslateBots');
+    if (translationTranslateBotsEl2) {
+      translationTranslateBotsEl2.checked = translationSettings.translateBots === true;
+    }
+    const translationInputPreviewEl2 = document.getElementById('translationInputPreview');
+    if (translationInputPreviewEl2) translationInputPreviewEl2.checked = proUnlockedState === true && translationSettings.inputPreviewManualOff !== true;
+    syncTranslationScopeSeg();
+    syncTranslationStyleSeg();
+    updateTranslationPrefixPreview();
     
     chatTranslationSettings.enabled = translationSettings.enabled !== false;
     chatTranslationSettings.provider = translationSettings.provider || 'microsoft';
-    chatTranslationSettings.language = translationSettings.language || 'zh-tw';
-    chatTranslationSettings.customPrefix = translationSettings.customPrefix || '';
+    chatTranslationSettings.language = translationSettings.language || 'auto';
+    chatTranslationSettings.customPrefix = migrateLegacyCustomPrefix(translationSettings.customPrefix, translationSettings.customPrefixRaw);
+    chatTranslationSettings.customPrefixRaw = true;
+    chatTranslationSettings.displayStyle = ['replace', 'inline'].includes(translationSettings.displayStyle) ? translationSettings.displayStyle : 'replace';
+    chatTranslationSettings.translateBots = translationSettings.translateBots === true;
+    chatTranslationSettings.inputPreviewManualOff = translationSettings.inputPreviewManualOff === true;
+    chatTranslationSettings.inputPreview = !chatTranslationSettings.inputPreviewManualOff;
     
     chrome.runtime.sendMessage({
       type: 'updateTranslationSettings',
@@ -959,6 +1108,16 @@ function updateAllGlobalSettings() {
   if (customPrefixEl) {
     chatTranslationSettings.customPrefix = customPrefixEl.value;
   }
+  const translationDisplayStyleEl = document.getElementById('translationDisplayStyle');
+  if (translationDisplayStyleEl) {
+    chatTranslationSettings.displayStyle = translationDisplayStyleEl.value;
+  }
+  const translationTranslateBotsEl = document.getElementById('translationTranslateBots');
+  if (translationTranslateBotsEl) {
+    chatTranslationSettings.translateBots = translationTranslateBotsEl.checked;
+  }
+  const translationInputPreviewEl = document.getElementById('translationInputPreview');
+  if (translationInputPreviewEl && proUnlockedState === true) { chatTranslationSettings.inputPreview = translationInputPreviewEl.checked; chatTranslationSettings.inputPreviewManualOff = !translationInputPreviewEl.checked; }
   
   chrome.runtime.sendMessage({
     type: 'updateTranslationSettings',
@@ -1087,7 +1246,6 @@ function toggleOfflineSection(event) {
   }
 }
 
-let proUnlockedState = false;
 let proCheckoutUrlState = '';
 let proBindNowInFlight = false;
 
@@ -1294,6 +1452,7 @@ function refreshProSection() {
     proCheckFallbackExhausted = false;
     proBindingExistsState = res?.bindingExists === true;
     proUnlockedState = unlocked;
+    syncTranslationScopeSeg();
     proCheckoutUrlState = res?.checkoutUrl || '';
     const badge = document.getElementById('proBadge');
     const statusText = document.getElementById('proStatusText');
@@ -3192,6 +3351,9 @@ function saveSettings() {
   const translationProviderEl = document.getElementById('translationProvider');
   const targetLanguageEl = document.getElementById('targetLanguage');
   const customPrefixEl = document.getElementById('customPrefix');
+  const translationDisplayStyleEl = document.getElementById('translationDisplayStyle');
+  const translationTranslateBotsEl = document.getElementById('translationTranslateBots');
+  const translationInputPreviewEl = document.getElementById('translationInputPreview');
   const useKDisplayEl = document.getElementById('useKDisplay');
   const autoBonusEnabledEl = document.getElementById('autoBonusEnabled');
   const chattersCountEnabledEl = document.getElementById('chattersCountEnabled');
@@ -3206,8 +3368,13 @@ function saveSettings() {
     autoFollow: autoFollowEl ? autoFollowEl.checked : false,
     translationEnabled: translationEnabledEl ? translationEnabledEl.checked : chatTranslationSettings.enabled === true,
     translationProvider: translationProviderEl ? translationProviderEl.value : (chatTranslationSettings.provider || 'microsoft'),
-    targetLanguage: targetLanguageEl ? targetLanguageEl.value : (chatTranslationSettings.language || 'en'),
+    targetLanguage: targetLanguageEl ? targetLanguageEl.value : (chatTranslationSettings.language || 'auto'),
     customPrefix: customPrefixEl ? customPrefixEl.value : (chatTranslationSettings.customPrefix || ''),
+    customPrefixRaw: true,
+    translationDisplayStyle: translationDisplayStyleEl ? translationDisplayStyleEl.value : (chatTranslationSettings.displayStyle || 'replace'),
+    translationTranslateBots: translationTranslateBotsEl ? translationTranslateBotsEl.checked : chatTranslationSettings.translateBots === true,
+    translationInputPreview: translationInputPreviewEl && proUnlockedState === true ? translationInputPreviewEl.checked : chatTranslationSettings.inputPreviewManualOff !== true,
+    translationInputPreviewManualOff: translationInputPreviewEl && proUnlockedState === true ? !translationInputPreviewEl.checked : chatTranslationSettings.inputPreviewManualOff === true,
     useKDisplay: useKDisplayEl ? useKDisplayEl.checked : false,
     autoBonusEnabled: autoBonusEnabledEl ? autoBonusEnabledEl.checked : true,
     chattersCountEnabled: chattersCountEnabledEl ? chattersCountEnabledEl.checked : false,
@@ -3225,6 +3392,11 @@ function saveSettings() {
   chatTranslationSettings.provider = settings.translationProvider;
   chatTranslationSettings.language = settings.targetLanguage;
   chatTranslationSettings.customPrefix = settings.customPrefix;
+  chatTranslationSettings.customPrefixRaw = true;
+  chatTranslationSettings.displayStyle = settings.translationDisplayStyle;
+  chatTranslationSettings.translateBots = settings.translationTranslateBots === true;
+  chatTranslationSettings.inputPreviewManualOff = settings.translationInputPreviewManualOff === true;
+  chatTranslationSettings.inputPreview = !chatTranslationSettings.inputPreviewManualOff;
   
   pollInterval = settings.pollMinutes * 60;
   
@@ -3240,21 +3412,18 @@ function saveSettings() {
       debugLog(t('settingsAutoSaved'));
       
       
-      let formattedCustomPrefix = settings.customPrefix;
-      if (formattedCustomPrefix && formattedCustomPrefix.trim()) {
-        
-        const cleanPrefix = formattedCustomPrefix.replace(/[\[\]]/g, '').trim();
-        if (cleanPrefix) {
-          formattedCustomPrefix = `[${cleanPrefix}]`;
-        }
-      }
-      
+
       chrome.storage.local.set({
         chatTranslationSettings: {
           enabled: settings.translationEnabled,
           provider: settings.translationProvider,
           language: settings.targetLanguage,
-          customPrefix: formattedCustomPrefix
+          customPrefix: settings.customPrefix,
+          customPrefixRaw: true,
+          displayStyle: settings.translationDisplayStyle,
+          translateBots: settings.translationTranslateBots === true,
+          inputPreview: settings.translationInputPreviewManualOff !== true,
+          inputPreviewManualOff: settings.translationInputPreviewManualOff === true
         }
       });
       
@@ -3783,13 +3952,29 @@ function hideUnifiedTooltip() {
 });
 
 
+function resolvePopupTargetLanguage(value) {
+  if (value && value !== 'auto') return value;
+  const candidates = [];
+  try { if (chrome?.i18n?.getUILanguage) candidates.push(chrome.i18n.getUILanguage()); } catch (_) {}
+  if (Array.isArray(navigator?.languages)) candidates.push(...navigator.languages);
+  if (navigator?.language) candidates.push(navigator.language);
+  for (const raw of candidates) {
+    const lang = String(raw || '').toLowerCase().replace(/_/g, '-');
+    if (!lang) continue;
+    if (lang.startsWith('zh')) return /(hant|tw|hk|mo)/.test(lang) ? 'zh-tw' : 'zh-cn';
+    const base = lang.split('-')[0];
+    return { he: 'iw', fil: 'tl', nb: 'no', nn: 'no', in: 'id' }[base] || base;
+  }
+  return 'en';
+}
+
 async function translateText(text, targetLanguage, provider = 'microsoft') {
   if (!text || !targetLanguage) return text;
   
   try {
     
     if (provider === 'google') {
-      const response = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${targetLanguage}&dt=t&q=${encodeURIComponent(text)}`);
+      const response = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${resolvePopupTargetLanguage(targetLanguage)}&dt=t&q=${encodeURIComponent(text)}`);
       const data = await response.json();
       return data[0]?.[0]?.[0] || text;
     }
@@ -5706,13 +5891,14 @@ function deleteAllKickChannels() {
 
 document.addEventListener('DOMContentLoaded', () => {
       initAudioBarControls();
-      const settingsElements = ['muteNotifications', 'hidePreviews', 'pollMinutes', 'autoFollow', 'translationEnabled', 'translationProvider', 'targetLanguage', 'customPrefix', 'useKDisplay', 'autoBonusEnabled', 'chattersCountEnabled', 'themeMode', 'extensionLanguage'];
+      const settingsElements = ['muteNotifications', 'hidePreviews', 'pollMinutes', 'autoFollow', 'translationEnabled', 'translationProvider', 'targetLanguage', 'customPrefix', 'translationDisplayStyle', 'translationTranslateBots', 'translationInputPreview', 'useKDisplay', 'autoBonusEnabled', 'chattersCountEnabled', 'themeMode', 'extensionLanguage'];
   settingsElements.forEach(id => {
     const element = document.getElementById(id);
     if (element) {
       addListenerOnce(element, 'change', saveSettings, `setting_${id}`);
     }
   });
+  initTranslationScopeAndPreview();
 
   window.showSupportHint = (anchor, kind) => {
     if (!anchor) return;
@@ -6399,6 +6585,7 @@ async function loadLocaleOverride(lang) {
 async function applyLanguage(lang) {
   await loadLocaleOverride(lang);
   i18n();
+  updateTranslationPrefixPreview();
   if (typeof window.refreshDriveBackupI18n === 'function') window.refreshDriveBackupI18n();
   refresh();
   renderChannelsList();
@@ -6419,6 +6606,7 @@ document.addEventListener('DOMContentLoaded', () => {
     applyThemeMode(result?.tsn_settings?.themeMode);
     loadLocaleOverride(result?.tsn_settings?.language).then(() => {
       i18n();
+      updateTranslationPrefixPreview();
       if (typeof window.refreshDriveBackupI18n === 'function') window.refreshDriveBackupI18n();
     });
   });
@@ -6531,7 +6719,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
   
-  const settingsElements = ['muteNotifications', 'hidePreviews', 'pollMinutes', 'autoFollow', 'translationEnabled', 'translationProvider', 'targetLanguage', 'customPrefix', 'useKDisplay', 'autoBonusEnabled', 'chattersCountEnabled'];
+  const settingsElements = ['muteNotifications', 'hidePreviews', 'pollMinutes', 'autoFollow', 'translationEnabled', 'translationProvider', 'targetLanguage', 'customPrefix', 'translationDisplayStyle', 'translationTranslateBots', 'translationInputPreview', 'useKDisplay', 'autoBonusEnabled', 'chattersCountEnabled'];
   settingsElements.forEach(id => {
     const element = document.getElementById(id);
     if (element) {

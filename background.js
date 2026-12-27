@@ -287,6 +287,7 @@ const PRO_MAX_USES = 1;
 const PRO_REVALIDATE_MS = 24 * 60 * 60 * 1000;
 const PRO_REVALIDATE_POPUP_MS = 60 * 60 * 1000;
 const PRO_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
+const PRO_UNLOCKED_FLAG_KEY = 'tsn_pro_unlocked';
 const PRO_RESTORE_RETRY_MS = 10 * 60 * 1000;
 const PRO_RESTORE_ATTEMPT_KEY = 'tsn_pro_restore_attempt';
 const PRO_TAKEN_OVER_KEY = 'tsn_pro_taken_over';
@@ -345,14 +346,16 @@ async function saveProLicense(license) {
   try {
     await chrome.storage.sync.set({ [STORAGE.proLicense]: license });
     await chrome.storage.local.remove([STORAGE.proLicense]);
-    return;
-  } catch (_) {}
-  await chrome.storage.local.set({ [STORAGE.proLicense]: license });
+  } catch (_) {
+    await chrome.storage.local.set({ [STORAGE.proLicense]: license });
+  }
+  await syncProUnlockedFlag(license);
 }
 
 async function clearProLicense() {
   try { await chrome.storage.sync.remove([STORAGE.proLicense]); } catch (_) {}
   await chrome.storage.local.remove([STORAGE.proLicense]);
+  await syncProUnlockedFlag(null);
 }
 
 async function getDeviceId() {
@@ -381,6 +384,17 @@ function isProUnlocked(license) {
   if (license.enabled === false) return false;
   const last = Number(license.lastValidatedAt || 0);
   return Date.now() - last < PRO_GRACE_MS;
+}
+
+async function syncProUnlockedFlag(license) {
+  const unlocked = isProUnlocked(license);
+  try {
+    const current = await chrome.storage.local.get([PRO_UNLOCKED_FLAG_KEY]);
+    if (current[PRO_UNLOCKED_FLAG_KEY] !== unlocked) {
+      await chrome.storage.local.set({ [PRO_UNLOCKED_FLAG_KEY]: unlocked });
+    }
+  } catch (_) {}
+  return unlocked;
 }
 
 let lastProBindError = null;
@@ -489,6 +503,7 @@ async function getProStatus() {
       bindError = null;
     }
   }
+  await syncProUnlockedFlag(license);
   return {
     unlocked: isProUnlocked(license),
     configured: !!PAYHIP_PRODUCT_SECRET,
@@ -4045,6 +4060,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 chrome.runtime.onInstalled.addListener(async () => {
+  await syncProUnlockedFlag(await getProLicense());
   debugLog('Extension installed, setting up background polling...');
   const settingsObj = await tracker.read([STORAGE.settings]);
   const settings = settingsObj[STORAGE.settings] || {};
@@ -4070,6 +4086,7 @@ chrome.runtime.onInstalled.addListener(async () => {
 });
 
 chrome.runtime.onStartup.addListener(async () => {
+  await syncProUnlockedFlag(await getProLicense());
   runDriveSync().catch(() => {});
   debugLog('Extension startup, setting up background polling...');
   const settingsObj = await tracker.read([STORAGE.settings]);
@@ -4665,7 +4682,30 @@ async function checkBackgroundAudioOffline(twitchLiveMap) {
   }
 }
 
-const CONTENT_SCRIPT_ALLOWED = new Set(['chatters:count', 'streams:list', 'audio:status', 'watch:tick']);
+
+const channelLanguageCache = new Map();
+async function fetchChannelLanguage(login) {
+  const key = String(login || '').toLowerCase();
+  if (!/^[a-z0-9_]{1,25}$/.test(key)) return '';
+  const hit = channelLanguageCache.get(key);
+  if (hit && Date.now() - hit.ts < 60 * 60 * 1000) return hit.language;
+  if (await isRateLimited()) return hit?.language || '';
+  const accessToken = await tracker.ensureAccessToken({ interactive: false }).catch(() => null);
+  if (!accessToken) return hit?.language || '';
+  const userId = await getTwitchUserIdCached(key, accessToken, 'user');
+  if (!userId) return hit?.language || '';
+  const res = await fetchWithTimeout(`${TWITCH_API_BASE}/channels?broadcaster_id=${userId}`, {
+    headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
+  }, 12000, 'user').catch(() => null);
+  if (res?.status === 429) await noteRateLimit(res);
+  if (!res?.ok) return hit?.language || '';
+  const data = await res.json().catch(() => null);
+  const language = String(data?.data?.[0]?.broadcaster_language || '').toLowerCase();
+  if (language) channelLanguageCache.set(key, { language, ts: Date.now() });
+  return language || hit?.language || '';
+}
+
+const CONTENT_SCRIPT_ALLOWED = new Set(['chatters:count', 'streams:list', 'audio:status', 'watch:tick', 'channel:language']);
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.target === OFFSCREEN_TARGET) return;
   const fromExtensionPage = typeof sender?.url === 'string' && sender.url.startsWith(`chrome-extension://${chrome.runtime.id}/`);
@@ -5112,11 +5152,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           next.translationProvider = 'microsoft';
         }
         if (!next.targetLanguage) {
-          next.targetLanguage = 'en';
+          next.targetLanguage = 'auto';
         }
         if (!next.customPrefix) {
           next.customPrefix = '';
         }
+        if (!['replace', 'inline'].includes(next.translationDisplayStyle)) {
+          next.translationDisplayStyle = 'replace';
+        }
+        next.translationTranslateBots = next.translationTranslateBots === true;
+        next.translationInputPreviewManualOff = next.translationInputPreviewManualOff === true;
+        next.translationInputPreview = !next.translationInputPreviewManualOff;
 
         await tracker.write({ [STORAGE.settings]: next });
         const proFieldsChanged = ['proKeywords', 'proKeywordsEnabled', 'proQuietEnabled', 'proQuietStart', 'proQuietEnd', 'proViewerThreshold', 'proThresholdEnabled', 'proAlwaysNotify', 'proNeverNotify', 'proVodNotify', 'proExcludeKeywords', 'proExcludeEnabled', 'proNotifyMode', 'proCooldownEnabled', 'proCooldownMin', 'proQuietDays', 'proVodKeywordFilter']
@@ -5640,6 +5686,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       } catch (e) {
         console.error('Error updating translation settings:', e);
         sendResponse({ error: String(e?.message || e) });
+      }
+      return;
+    }
+    if (msg?.type === 'channel:language') {
+      try {
+        const language = await fetchChannelLanguage(msg.login);
+        sendResponse({ ok: !!language, language });
+      } catch (e) {
+        sendResponse({ ok: false, language: '', error: String(e?.message || e) });
       }
       return;
     }

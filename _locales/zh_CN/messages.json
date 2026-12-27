@@ -1900,5 +1900,69 @@
   },
   "proScheduleHiddenInsufficient": {
     "message": "样本不足"
+  },
+  "chatTranslationTargetAuto": {
+    "message": "自动（依浏览器）",
+    "description": "chatTranslationTargetAuto"
+  },
+  "chatTranslationDisplayStyle": {
+    "message": "翻译显示样式",
+    "description": "chatTranslationDisplayStyle"
+  },
+  "chatTranslationStyleReplace": {
+    "message": "取代原文",
+    "description": "chatTranslationStyleReplace"
+  },
+  "chatTranslationStyleInline": {
+    "message": "原文同行后面",
+    "description": "chatTranslationStyleInline"
+  },
+  "chatTranslationScope": {
+    "message": "翻译范围",
+    "description": "chatTranslationScope"
+  },
+  "chatTranslationScopeExcludeBots": {
+    "message": "排除机器人",
+    "description": "chatTranslationScopeExcludeBots"
+  },
+  "chatTranslationScopeAll": {
+    "message": "全部消息",
+    "description": "chatTranslationScopeAll"
+  },
+  "chatTranslationPrefixExample": {
+    "message": "范例",
+    "description": "chatTranslationPrefixExample"
+  },
+  "proOnlyBadge": {
+    "message": "PRO",
+    "description": "proOnlyBadge"
+  },
+  "chatTranslationInputPreview": {
+    "message": "聊天打字翻译复制",
+    "description": "chatTranslationInputPreview"
+  },
+  "chatTranslationFlowType": {
+    "message": "你打字",
+    "description": "chatTranslationFlowType"
+  },
+  "chatTranslationFlowTypeExample": {
+    "message": "你好",
+    "description": "chatTranslationFlowTypeExample"
+  },
+  "chatTranslationFlowTranslate": {
+    "message": "翻译",
+    "description": "chatTranslationFlowTranslate"
+  },
+  "chatTranslationFlowTranslateExample": {
+    "message": "Hello",
+    "description": "chatTranslationFlowTranslateExample"
+  },
+  "chatTranslationFlowCopyPaste": {
+    "message": "复制粘贴",
+    "description": "chatTranslationFlowCopyPaste"
+  },
+  "chatTranslationFlowCopyPasteExample": {
+    "message": "Ctrl+V",
+    "description": "chatTranslationFlowCopyPasteExample"
   }
 }

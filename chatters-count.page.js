@@ -8,6 +8,12 @@ const CONFIG = {
 	ROUTE_DEBOUNCE_MS: 400,
 	CARD_DELAY: 600,
 	CLICK_FEEDBACK_DURATION: 250,
+	FAILURE_BACKOFF_BASE_MS: 60000,
+	FAILURE_BACKOFF_MAX_MS: 300000,
+	WARN_INTERVAL_MS: 300000,
+	CARD_CACHE_MS: 120000,
+	CARD_FAILURE_CACHE_MS: 120000,
+	CARD_CONCURRENCY: 3,
 };
 
 const SELECTORS = {
@@ -25,6 +31,10 @@ const state = {
 	updateTimer: null,
 	isRefreshing: false,
 	cachedCount: '⏳',
+	hasCount: false,
+	failureStreak: 0,
+	nextRetryAt: 0,
+	lastWarnAt: 0,
 	counters: {
 		main: null,
 		theatre: null,
@@ -155,19 +165,34 @@ const animator = {
 };
 
 const counterActions = {
-	refreshAll: async () => {
+	refreshAll: async (force = false) => {
 		if (state.isRefreshing || !state.channel) return;
+		if (!force && Date.now() < state.nextRetryAt) return;
 		state.isRefreshing = true;
 
 		try {
-			const count = await api.fetchChattersCount(state.channel);
+			const count = await api.fetchChattersCount(state.channel, { force });
 			state.cachedCount = count;
+			state.hasCount = true;
+			state.failureStreak = 0;
+			state.nextRetryAt = 0;
 
 			Object.values(state.counters).forEach(el => {
 				if (el) animator.updateCounter(el, count);
 			});
 		} catch (err) {
-			console.warn('[Chatters Counter] Update failed:', err);
+			state.failureStreak += 1;
+			const delay = Math.min(
+				CONFIG.FAILURE_BACKOFF_MAX_MS,
+				CONFIG.FAILURE_BACKOFF_BASE_MS * (2 ** (state.failureStreak - 1))
+			);
+			state.nextRetryAt = Date.now() + delay;
+			const now = Date.now();
+			if (state.failureStreak === 1 || now - state.lastWarnAt >= CONFIG.WARN_INTERVAL_MS) {
+				state.lastWarnAt = now;
+				const kept = state.hasCount ? `, keeping last count (${state.cachedCount})` : '';
+				console.warn(`[Chatters Counter] Update failed, retry in ${Math.round(delay / 1000)}s${kept}:`, err);
+			}
 		} finally {
 			state.isRefreshing = false;
 		}
@@ -179,7 +204,7 @@ const counterActions = {
 		const original = element.style.color;
 		element.style.color = 'rgba(255, 255, 255, 0.7)';
 
-		await counterActions.refreshAll();
+		await counterActions.refreshAll(true);
 
 		setTimeout(() => {
 			element.style.color = original;
@@ -188,10 +213,11 @@ const counterActions = {
 };
 
 const cardCache = new Map();
+const cardInFlight = new Map();
 let cardActive = 0;
 const cardQueue = [];
 function runCardQueue() {
-	while (cardActive < 5 && cardQueue.length) {
+	while (cardActive < CONFIG.CARD_CONCURRENCY && cardQueue.length) {
 		const job = cardQueue.shift();
 		cardActive += 1;
 		job().finally(() => { cardActive -= 1; runCardQueue(); });
@@ -219,13 +245,28 @@ const cardHandler = {
 		badge.textContent = '(⏳)';
 		statsEl.appendChild(badge);
 		cardQueue.push(async () => {
+			const cached = cardCache.get(channel);
+			if (cached?.count != null && Date.now() - cached.at < CONFIG.CARD_CACHE_MS) {
+				badge.textContent = `(${cached.count})`;
+				return;
+			}
+			if (cached?.failedAt && Date.now() - cached.failedAt < CONFIG.CARD_FAILURE_CACHE_MS) {
+				badge.textContent = cached.count != null ? `(${cached.count})` : '(N/A)';
+				return;
+			}
 			try {
-				const cached = cardCache.get(channel);
-				if (cached && Date.now() - cached.at < 60000) { badge.textContent = `(${cached.count})`; return; }
-				const count = await api.fetchChattersCount(channel);
+				let request = cardInFlight.get(channel);
+				if (!request) {
+					request = api.fetchChattersCount(channel).finally(() => cardInFlight.delete(channel));
+					cardInFlight.set(channel, request);
+				}
+				const count = await request;
 				cardCache.set(channel, { count, at: Date.now() });
 				if (badge.isConnected) badge.textContent = `(${count})`;
-			} catch { if (badge.isConnected) badge.textContent = '(N/A)'; }
+			} catch {
+				cardCache.set(channel, { count: cached?.count ?? null, at: cached?.at ?? 0, failedAt: Date.now() });
+				if (badge.isConnected) badge.textContent = cached?.count != null ? `(${cached.count})` : '(N/A)';
+			}
 		});
 		runCardQueue();
 	},
@@ -236,26 +277,44 @@ const BRIDGE_REQUEST = 'tsn-chatters-request';
 const BRIDGE_RESPONSE = 'tsn-chatters-response';
 const BRIDGE_TIMEOUT_MS = 12000;
 
-const api = {
-	fetchChattersCount: async (channel) => {
-		const errors = [];
+const apiCooldown = { until: 0, streak: 0 };
 
-		for (const fetcher of [api.fetchViaGql, api.fetchViaExtension, api.fetchViaApollo]) {
+const api = {
+	fetchChattersCount: async (channel, { force = false } = {}) => {
+		if (!force && Date.now() < apiCooldown.until) {
+			throw new Error(`Chatters fetch cooling down (${Math.ceil((apiCooldown.until - Date.now()) / 1000)}s)`);
+		}
+		const errors = [];
+		const fetchers = [
+			['apollo', api.fetchViaApollo],
+			['gql', api.fetchViaGql],
+			['extension', api.fetchViaExtension],
+		];
+
+		for (const [name, fetcher] of fetchers) {
 			try {
 				const count = await fetcher(channel);
 				if (count != null && !Number.isNaN(Number(count))) {
+					apiCooldown.streak = 0;
+					apiCooldown.until = 0;
 					return utils.formatNumber(count);
 				}
+				errors.push(`${name}: unavailable`);
 			} catch (err) {
-				errors.push(err);
+				const message = String(err?.message || err);
+				errors.push(`${name}: ${message}`);
+				if (/integrity/i.test(message)) {
+					apiCooldown.streak += 1;
+					apiCooldown.until = Date.now() + Math.min(
+						CONFIG.FAILURE_BACKOFF_MAX_MS,
+						CONFIG.FAILURE_BACKOFF_BASE_MS * (2 ** (apiCooldown.streak - 1))
+					);
+					break;
+				}
 			}
 		}
 
-		if (errors.length) {
-			throw errors[0];
-		}
-
-		return 'N/A';
+		throw new Error(errors.join('; ') || 'Chatters count unavailable');
 	},
 
 	fetchViaGql: async (channel) => {
@@ -418,7 +477,7 @@ const api = {
 		const client = getApolloClient();
 		if (!client) throw new Error('Apollo client not found');
 		try {
-			return await client.query({ query, variables });
+			return await client.query({ query, variables, fetchPolicy: 'network-only' });
 		} catch (err) {
 			invalidateApolloClient();
 			throw err;
@@ -453,6 +512,10 @@ const router = {
 	switchChannel: (newChannel) => {
 		state.channel = newChannel;
 		state.cachedCount = '⏳';
+		state.hasCount = false;
+		state.failureStreak = 0;
+		state.nextRetryAt = 0;
+		state.lastWarnAt = 0;
 		invalidateApolloClient();
 
 		if (state.updateTimer) {
@@ -496,12 +559,14 @@ const router = {
 	},
 };
 
+let reactSearchVisited = 0;
 function searchReactChildren(node, predicate, maxDepth = 30, depth = 0) {
+	if (!node || depth > maxDepth) return null;
+	reactSearchVisited += 1;
+	if (reactSearchVisited > 20000) return null;
 	try {
 		if (predicate(node)) return node;
 	} catch (_) {}
-
-	if (!node || depth > maxDepth) return null;
 
 	const {child, sibling} = node;
 	if (child || sibling) {
@@ -523,14 +588,18 @@ function getReactRoot(element) {
 	return null;
 }
 
+let apolloSearchFailedAt = 0;
 function invalidateApolloClient() {
 	cachedApolloClient = null;
+	apolloSearchFailedAt = 0;
 }
 
 function getApolloClient() {
 	if (cachedApolloClient) {
 		return cachedApolloClient;
 	}
+	if (apolloSearchFailedAt && Date.now() - apolloSearchFailedAt < 60000) return null;
+	reactSearchVisited = 0;
 
 	try {
 		const rootEl = document.getElementById('root');
@@ -549,6 +618,7 @@ function getApolloClient() {
 	} catch (_) {
 		cachedApolloClient = null;
 	}
+	if (!cachedApolloClient) apolloSearchFailedAt = Date.now();
 
 	return cachedApolloClient;
 }
