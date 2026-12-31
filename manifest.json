@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extensionName__",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "__MSG_extensionDescription__",
   "default_locale": "en",
   "icons": {
@@ -36,13 +36,17 @@
     "https://gql.twitch.tv/*",
     "https://translate.googleapis.com/*",
     "https://edge.microsoft.com/*",
+    "https://api-edge.cognitive.microsofttranslator.com/*",
     "https://www.googleapis.com/*",
     "https://usher.ttvnw.net/*",
     "https://*.ttvnw.net/*",
     "https://payhip.com/*",
     "https://api.kick.com/*",
     "https://id.kick.com/*",
-    "https://oauth2.googleapis.com/*"
+    "https://oauth2.googleapis.com/*",
+    "https://fonts.googleapis.com/*",
+    "https://fonts.gstatic.com/*",
+    "https://fonts.google.com/*"
   ],
   "content_scripts": [
     {
@@ -81,7 +85,19 @@
         "authorization-success.html",
         "authorization-success.js",
         "chatters-count.page.js",
-        "irc-tap.page.js"
+        "irc-tap.page.js",
+        "fonts/genjyuu-gothic-x-400.woff2",
+        "fonts/genjyuu-gothic-x-700.woff2",
+        "fonts/line-seed-tw-400.woff2",
+        "fonts/line-seed-tw-700.woff2",
+        "fonts/line-seed-tw-punct-400.woff2",
+        "fonts/line-seed-tw-punct-700.woff2",
+        "fonts/line-seed-jp-400.woff2",
+        "fonts/line-seed-jp-700.woff2",
+        "fonts/line-seed-kr-400.woff2",
+        "fonts/line-seed-kr-700.woff2",
+        "fonts/line-seed-en-400.woff2",
+        "fonts/line-seed-en-700.woff2"
       ],
       "matches": [
         "https://www.twitch.tv/*"
@@ -89,8 +105,8 @@
     }
   ],
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; media-src 'self' blob: https://usher.ttvnw.net https://*.ttvnw.net; connect-src 'self' https://api.twitch.tv https://id.twitch.tv https://gql.twitch.tv https://usher.ttvnw.net https://*.ttvnw.net https://api.kick.com https://id.kick.com https://translate.googleapis.com https://edge.microsoft.com https://www.googleapis.com https://oauth2.googleapis.com https://payhip.com; frame-ancestors 'none'; base-uri 'self';"
+    "extension_pages": "script-src 'self'; object-src 'self'; media-src 'self' blob: https://usher.ttvnw.net https://*.ttvnw.net; connect-src 'self' https://api.twitch.tv https://id.twitch.tv https://gql.twitch.tv https://usher.ttvnw.net https://*.ttvnw.net https://api.kick.com https://id.kick.com https://translate.googleapis.com https://edge.microsoft.com https://api-edge.cognitive.microsofttranslator.com https://www.googleapis.com https://oauth2.googleapis.com https://payhip.com https://fonts.google.com https://fonts.googleapis.com; frame-ancestors 'none'; base-uri 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; default-src 'self';"
   },
   "minimum_chrome_version": "116",
-  "options_page": "pro.html"
+  "options_page": "options.html"
 }

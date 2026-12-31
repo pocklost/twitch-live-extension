@@ -1586,6 +1586,9 @@
   "proCheckingBinding": {
     "message": "检查绑定中…"
   },
+  "proCheckingBindingTimeout": {
+    "message": "检查绑定超时，可直接输入序号，或稍后再试。"
+  },
   "proWeeklyReport": {
     "message": "观看周报"
   },
@@ -1964,5 +1967,105 @@
   "chatTranslationFlowCopyPasteExample": {
     "message": "Ctrl+V",
     "description": "chatTranslationFlowCopyPasteExample"
+  },
+  "customFont": {
+    "message": "自定义字体",
+    "description": "customFont"
+  },
+  "customFontDefault": {
+    "message": "默认",
+    "description": "customFontDefault"
+  },
+  "customFontSearch": {
+    "message": "搜索字体",
+    "description": "customFontSearch"
+  },
+  "customFontPreview": {
+    "message": "开播通知 · 聊天室翻译",
+    "description": "customFontPreview"
+  },
+  "customFontApplyPopup": {
+    "message": "应用到扩展窗口",
+    "description": "customFontApplyPopup"
+  },
+  "customFontApplyChat": {
+    "message": "应用到 Twitch 页面",
+    "description": "customFontApplyChat"
+  },
+  "customFontSize": {
+    "message": "文字大小",
+    "description": "customFontSize"
+  },
+  "customFontBold": {
+    "message": "粗体",
+    "description": "customFontBold"
+  },
+  "customFontLocalGroup": {
+    "message": "本地字体",
+    "description": "customFontLocalGroup"
+  },
+  "customFontNoResults": {
+    "message": "无符合字体",
+    "description": "customFontNoResults"
+  },
+  "customFontScope": {
+    "message": "应用范围"
+  },
+  "customFontScopeAll": {
+    "message": "全部"
+  },
+  "customFontScopePopup": {
+    "message": "仅扩展窗口"
+  },
+  "customFontScopeChat": {
+    "message": "仅 Twitch 页面"
+  },
+  "customFontCatCommon": {
+    "message": "内置"
+  },
+  "customFontRecommended": {
+    "message": "推荐"
+  },
+  "customFontCatRounded": {
+    "message": "圆体"
+  },
+  "customFontCatSans": {
+    "message": "黑体"
+  },
+  "customFontCatSerif": {
+    "message": "宋体"
+  },
+  "customFontCatHandwriting": {
+    "message": "手写"
+  },
+  "customFontCatDisplay": {
+    "message": "装饰"
+  },
+  "customFontCount": {
+    "message": "$COUNT$ 款",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1",
+        "example": "16"
+      }
+    }
+  },
+  "customFontMoreHint": {
+    "message": "共 $COUNT$ 款，使用搜索缩小范围",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1",
+        "example": "16"
+      }
+    }
+  },
+  "optionsSearchSettings": {
+    "message": "搜索设置…"
+  },
+  "optionsNavAuth": {
+    "message": "授权与自动追踪"
+  },
+  "optionsNavLicense": {
+    "message": "Pro 授权"
   }
 }

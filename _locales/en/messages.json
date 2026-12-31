@@ -1586,6 +1586,9 @@
   "proCheckingBinding": {
     "message": "Checking binding…"
   },
+  "proCheckingBindingTimeout": {
+    "message": "Binding check timed out. Enter your key directly, or try again later."
+  },
   "proWeeklyReport": {
     "message": "Watch report"
   },
@@ -1964,5 +1967,105 @@
   "chatTranslationFlowCopyPasteExample": {
     "message": "Ctrl+V",
     "description": "chatTranslationFlowCopyPasteExample"
+  },
+  "customFont": {
+    "message": "Custom font",
+    "description": "customFont"
+  },
+  "customFontDefault": {
+    "message": "Default",
+    "description": "customFontDefault"
+  },
+  "customFontSearch": {
+    "message": "Search fonts",
+    "description": "customFontSearch"
+  },
+  "customFontPreview": {
+    "message": "Live notification · Chat translation",
+    "description": "customFontPreview"
+  },
+  "customFontApplyPopup": {
+    "message": "Apply to extension window",
+    "description": "customFontApplyPopup"
+  },
+  "customFontApplyChat": {
+    "message": "Apply to Twitch page",
+    "description": "customFontApplyChat"
+  },
+  "customFontSize": {
+    "message": "Font size",
+    "description": "customFontSize"
+  },
+  "customFontBold": {
+    "message": "Bold",
+    "description": "customFontBold"
+  },
+  "customFontLocalGroup": {
+    "message": "Local fonts",
+    "description": "customFontLocalGroup"
+  },
+  "customFontNoResults": {
+    "message": "No matching fonts",
+    "description": "customFontNoResults"
+  },
+  "customFontScope": {
+    "message": "Apply to"
+  },
+  "customFontScopeAll": {
+    "message": "All"
+  },
+  "customFontScopePopup": {
+    "message": "Extension only"
+  },
+  "customFontScopeChat": {
+    "message": "Twitch only"
+  },
+  "customFontCatCommon": {
+    "message": "Built-in"
+  },
+  "customFontRecommended": {
+    "message": "Recommended"
+  },
+  "customFontCatRounded": {
+    "message": "Rounded"
+  },
+  "customFontCatSans": {
+    "message": "Sans"
+  },
+  "customFontCatSerif": {
+    "message": "Serif"
+  },
+  "customFontCatHandwriting": {
+    "message": "Handwriting"
+  },
+  "customFontCatDisplay": {
+    "message": "Display"
+  },
+  "customFontCount": {
+    "message": "$COUNT$ fonts",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1",
+        "example": "16"
+      }
+    }
+  },
+  "customFontMoreHint": {
+    "message": "$COUNT$ fonts in total — search to narrow down",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1",
+        "example": "16"
+      }
+    }
+  },
+  "optionsSearchSettings": {
+    "message": "Search settings…"
+  },
+  "optionsNavAuth": {
+    "message": "Authorization & Auto Tracking"
+  },
+  "optionsNavLicense": {
+    "message": "Pro License"
   }
 }

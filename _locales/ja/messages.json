@@ -1586,6 +1586,9 @@
   "proCheckingBinding": {
     "message": "バインド確認中…"
   },
+  "proCheckingBindingTimeout": {
+    "message": "バインド確認がタイムアウトしました。キーを直接入力するか、後でもう一度お試しください。"
+  },
   "proWeeklyReport": {
     "message": "視聴レポート"
   },
@@ -1964,5 +1967,105 @@
   "chatTranslationFlowCopyPasteExample": {
     "message": "Ctrl+V",
     "description": "chatTranslationFlowCopyPasteExample"
+  },
+  "customFont": {
+    "message": "カスタムフォント",
+    "description": "customFont"
+  },
+  "customFontDefault": {
+    "message": "デフォルト",
+    "description": "customFontDefault"
+  },
+  "customFontSearch": {
+    "message": "フォントを検索",
+    "description": "customFontSearch"
+  },
+  "customFontPreview": {
+    "message": "配信通知 · チャット翻訳",
+    "description": "customFontPreview"
+  },
+  "customFontApplyPopup": {
+    "message": "拡張機能に適用",
+    "description": "customFontApplyPopup"
+  },
+  "customFontApplyChat": {
+    "message": "Twitch ページ全体に適用",
+    "description": "customFontApplyChat"
+  },
+  "customFontSize": {
+    "message": "文字サイズ",
+    "description": "customFontSize"
+  },
+  "customFontBold": {
+    "message": "太字",
+    "description": "customFontBold"
+  },
+  "customFontLocalGroup": {
+    "message": "ローカルフォント",
+    "description": "customFontLocalGroup"
+  },
+  "customFontNoResults": {
+    "message": "該当するフォントがありません",
+    "description": "customFontNoResults"
+  },
+  "customFontScope": {
+    "message": "適用範囲"
+  },
+  "customFontScopeAll": {
+    "message": "すべて"
+  },
+  "customFontScopePopup": {
+    "message": "拡張機能のみ"
+  },
+  "customFontScopeChat": {
+    "message": "Twitch のみ"
+  },
+  "customFontCatCommon": {
+    "message": "内蔵"
+  },
+  "customFontRecommended": {
+    "message": "おすすめ"
+  },
+  "customFontCatRounded": {
+    "message": "丸文字"
+  },
+  "customFontCatSans": {
+    "message": "ゴシック"
+  },
+  "customFontCatSerif": {
+    "message": "明朝"
+  },
+  "customFontCatHandwriting": {
+    "message": "手書き"
+  },
+  "customFontCatDisplay": {
+    "message": "デザイン"
+  },
+  "customFontCount": {
+    "message": "$COUNT$ 件",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1",
+        "example": "16"
+      }
+    }
+  },
+  "customFontMoreHint": {
+    "message": "全 $COUNT$ 件 — 検索で絞り込めます",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1",
+        "example": "16"
+      }
+    }
+  },
+  "optionsSearchSettings": {
+    "message": "設定を検索…"
+  },
+  "optionsNavAuth": {
+    "message": "認証と自動追跡"
+  },
+  "optionsNavLicense": {
+    "message": "Pro 認証"
   }
 }

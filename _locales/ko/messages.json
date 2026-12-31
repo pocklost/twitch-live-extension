@@ -1586,6 +1586,9 @@
   "proCheckingBinding": {
     "message": "바인딩 확인 중…"
   },
+  "proCheckingBindingTimeout": {
+    "message": "바인딩 확인 시간이 초과되었습니다. 키를 직접 입력하거나 나중에 다시 시도하세요."
+  },
   "proWeeklyReport": {
     "message": "시청 리포트"
   },
@@ -1964,5 +1967,105 @@
   "chatTranslationFlowCopyPasteExample": {
     "message": "Ctrl+V",
     "description": "chatTranslationFlowCopyPasteExample"
+  },
+  "customFont": {
+    "message": "사용자 지정 글꼴",
+    "description": "customFont"
+  },
+  "customFontDefault": {
+    "message": "기본",
+    "description": "customFontDefault"
+  },
+  "customFontSearch": {
+    "message": "글꼴 검색",
+    "description": "customFontSearch"
+  },
+  "customFontPreview": {
+    "message": "방송 알림 · 채팅 번역",
+    "description": "customFontPreview"
+  },
+  "customFontApplyPopup": {
+    "message": "확장 프로그램에 적용",
+    "description": "customFontApplyPopup"
+  },
+  "customFontApplyChat": {
+    "message": "Twitch 페이지 전체에 적용",
+    "description": "customFontApplyChat"
+  },
+  "customFontSize": {
+    "message": "글자 크기",
+    "description": "customFontSize"
+  },
+  "customFontBold": {
+    "message": "굵게",
+    "description": "customFontBold"
+  },
+  "customFontLocalGroup": {
+    "message": "로컬 글꼴",
+    "description": "customFontLocalGroup"
+  },
+  "customFontNoResults": {
+    "message": "일치하는 글꼴 없음",
+    "description": "customFontNoResults"
+  },
+  "customFontScope": {
+    "message": "적용 범위"
+  },
+  "customFontScopeAll": {
+    "message": "전체"
+  },
+  "customFontScopePopup": {
+    "message": "확장 프로그램만"
+  },
+  "customFontScopeChat": {
+    "message": "Twitch만"
+  },
+  "customFontCatCommon": {
+    "message": "내장"
+  },
+  "customFontRecommended": {
+    "message": "추천"
+  },
+  "customFontCatRounded": {
+    "message": "둥근 글꼴"
+  },
+  "customFontCatSans": {
+    "message": "고딕"
+  },
+  "customFontCatSerif": {
+    "message": "명조"
+  },
+  "customFontCatHandwriting": {
+    "message": "손글씨"
+  },
+  "customFontCatDisplay": {
+    "message": "디자인"
+  },
+  "customFontCount": {
+    "message": "$COUNT$개",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1",
+        "example": "16"
+      }
+    }
+  },
+  "customFontMoreHint": {
+    "message": "총 $COUNT$개 — 검색으로 좁혀 보세요",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1",
+        "example": "16"
+      }
+    }
+  },
+  "optionsSearchSettings": {
+    "message": "설정 검색…"
+  },
+  "optionsNavAuth": {
+    "message": "인증 및 자동 추적"
+  },
+  "optionsNavLicense": {
+    "message": "Pro 라이선스"
   }
 }

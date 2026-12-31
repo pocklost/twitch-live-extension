@@ -1,6 +1,12 @@
  
 
  
+function tsnAlive(){try{return !!chrome.runtime?.id;}catch(_){return false;}}
+function tsnSafe(fn){if(!tsnAlive())return;try{fn();}catch(_){}}
+const TSN_FONT_URL_400=(()=>{try{return chrome.runtime.getURL('fonts/genjyuu-gothic-x-400.woff2');}catch(_){return '';}})();
+const TSN_FONT_URL_700=(()=>{try{return chrome.runtime.getURL('fonts/genjyuu-gothic-x-700.woff2');}catch(_){return '';}})();
+const TSN_LINESEED_URLS=(()=>{const o={};try{for(const v of ['tw','jp','kr','en','tw-punct'])for(const w of [400,700])o[v+w]=chrome.runtime.getURL(`fonts/line-seed-${v}-${w}.woff2`);}catch(_){}return o;})();
+
 const translationStyles = `
   .translated-message {
     position: relative;
@@ -189,7 +195,8 @@ const sharedChatSource = {
     sharedChatSourceState.ircTapInstalled = true;
 
     const script = document.createElement('script');
-    script.src = chrome.runtime.getURL('irc-tap.page.js');
+    if(!tsnAlive()){sharedChatSourceState.ircTapInstalled=false;return;}
+    try{script.src = chrome.runtime.getURL('irc-tap.page.js');}catch(_){sharedChatSourceState.ircTapInstalled=false;return;}
     script.async = false;
     (document.documentElement || document.head || document.body).appendChild(script);
     script.remove();
@@ -938,10 +945,10 @@ const sharedChatSource = {
   },
 
   init() {
-    chrome.storage.local.get(['tsn_settings'], (result) => {
-      const settings = result.tsn_settings || {};
+    tsnSafe(()=>chrome.storage.local.get(['tsn_settings'], (result) => {
+      const settings = result?.tsn_settings || {};
       this.applySettings({ enabled: settings.sharedChatSourceEnabled === true });
-    });
+    }));
   }
 };
 
@@ -3985,7 +3992,7 @@ const controlSystem = {
 
     translatorState.customPrefix = customPrefix;
     
-    chrome.storage.local.set({
+    tsnSafe(()=>chrome.storage.local.set({
       chatTranslationSettings: {
         enabled: translatorState.enabled,
         provider: provider,
@@ -3997,11 +4004,12 @@ const controlSystem = {
         inputPreview: translatorState.inputPreviewManualOff !== true,
         inputPreviewManualOff: translatorState.inputPreviewManualOff === true
       }
-    });
+    }));
   },
 
   loadSettings() {
-    chrome.storage.local.get(['chatTranslationSettings', 'tsn_pro_unlocked'], (result) => {
+    tsnSafe(()=>chrome.storage.local.get(['chatTranslationSettings', 'tsn_pro_unlocked'], (result) => {
+      result = result || {};
       const settings = result.chatTranslationSettings || {};
       translatorState.proUnlocked = result.tsn_pro_unlocked === true;
       
@@ -4039,7 +4047,7 @@ const controlSystem = {
         this.updateTranslationState();
         this.updateStatus(statusElement);
       }
-    });
+    }));
   }
 };
 
@@ -4248,7 +4256,7 @@ const inputPreview = {
     try {
       chrome.storage.local.get(['tsn_input_preview_annotation_v2', 'tsn_input_preview_lang_by_channel', 'tsn_settings'], (result) => {
         if (result?.tsn_settings?.language) this.uiLangSetting = result.tsn_settings.language;
-        void chrome.runtime.lastError;
+        try{void chrome.runtime.lastError;}catch(_){}
         if (['none', 'machine'].includes(result?.tsn_input_preview_annotation_v2)) this.annotation = result.tsn_input_preview_annotation_v2;
         if (result?.tsn_input_preview_lang_by_channel && typeof result.tsn_input_preview_lang_by_channel === 'object') this.langByChannel = result.tsn_input_preview_lang_by_channel;
         if (this.bar?.style.display === 'block') this.renderAnnotation();
@@ -4565,7 +4573,7 @@ const inputPreview = {
         this.apiLangPromise = new Promise((resolve) => {
           try {
             chrome.runtime.sendMessage({ type: 'channel:language', login }, (res) => {
-              void chrome.runtime.lastError;
+              try{void chrome.runtime.lastError;}catch(_){}
               resolve(res?.ok && res.language ? String(res.language).toLowerCase() : '');
             });
           } catch (_) { resolve(''); }
@@ -4900,16 +4908,17 @@ const appBootstrap = {
   },
 
   init() {
-    chrome.storage.local.get(['chatTranslationSettings', 'tsn_pro_unlocked'], (result) => {
+    tsnSafe(()=>chrome.storage.local.get(['chatTranslationSettings', 'tsn_pro_unlocked'], (result) => {
+      result = result || {};
       translatorState.proUnlocked = result.tsn_pro_unlocked === true;
       this.applySettings(result.chatTranslationSettings || {});
-    });
+    }));
   }
 };
 
-if (chrome?.storage?.onChanged) {
+tsnSafe(()=>{
   chrome.storage.onChanged.addListener((changes, namespace) => {
-    if (namespace !== 'local') return;
+    if (!tsnAlive() || namespace !== 'local') return;
     if (changes.tsn_pro_unlocked) {
       translatorState.proUnlocked = changes.tsn_pro_unlocked.newValue === true;
       if (appBootstrap._lastSettings) appBootstrap.applySettings(appBootstrap._lastSettings);
@@ -4926,7 +4935,7 @@ if (chrome?.storage?.onChanged) {
     const next = changes.chatTranslationSettings.newValue || {};
     appBootstrap.applySettings(next);
   });
-}
+});
 
 function onPageFullyLoaded() {
   if (!translatorState.enabled) return;
@@ -4949,7 +4958,8 @@ if (document.readyState === 'complete') {
   window.addEventListener('load', onPageFullyLoaded, { once: true });
 }
 
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+tsnSafe(()=>chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!tsnAlive()) return;
   if (message.type === 'updateTranslationSettings') {
     const settings = message.settings || {};
     appBootstrap.applySettings(settings);
@@ -4962,7 +4972,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sharedChatSource.applySettings(settings);
     sendResponse({ ok: true });
   }
-});
+}));
 
 (() => {
   const RESERVED = new Set(['directory', 'videos', 'settings', 'subscriptions', 'following', 'search', 'p', 'popout', 'embed', 'login', 'signup', 'turbo', 'prime', 'wallet', 'drops', 'bits', 'friends', 'messages', 'notifications', 'clips', 'clip', 'event', 'team', 'teams', 'store', 'jobs', 'press', 'legal', 'privacy', 'terms', 'cookies', 'about', 'partners', 'creators', 'developer', 'extensions', 'community', 'watch', 'moderator', 'u', 'collections', 'dashboard', 'broadcast', 'whisper', 'inventory', 'achievements']);
@@ -4973,6 +4983,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return login;
   }
   function sendTick() {
+    if (!tsnAlive()) return;
     try {
       const login = currentLogin();
       if (!login) return;
@@ -4980,12 +4991,104 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (!video) return;
       const playing = !video.paused && !video.ended && video.readyState > 2;
       chrome.runtime.sendMessage({ type: 'watch:tick', login, playing }, () => {
-        void chrome.runtime.lastError;
+        try{void chrome.runtime.lastError;}catch(_){}
       });
     } catch (_) {}
   }
-  setInterval(sendTick, 10000);
+  const tickTimer=setInterval(()=>{if(!tsnAlive()){clearInterval(tickTimer);return;}sendTick();}, 10000);
   setTimeout(sendTick, 2000);
   document.addEventListener('visibilitychange', sendTick);
   window.addEventListener('focus', sendTick);
+})();
+
+// Custom font (Pro) for the whole Twitch page: override Twitch --font-base/
+// --font-display variables, plus universal fallback for non-variable elements.
+(function(){
+  // 少數字體沒有 400 字重，裸 family 會被 css2 回 text/html 錯誤頁（MIME 錯誤）；依字重組參數，失敗記住不再重試刷屏。
+  const NO400={Buda:'300',Molle:'400i',Sunflower:'300 500 700',UnifrakturCook:'700'};
+  let failedFontHref='';
+  function googleFontCssHref(family,weights){
+    const fam=encodeURIComponent(family).replace(/%20/g,'+');
+    const tokens=String(weights||NO400[family]||'').split(/\s+/).filter(Boolean);
+    if(!tokens.length)return 'https://fonts.googleapis.com/css2?family='+fam+'&display=swap';
+    const normals=tokens.filter(x=>/^\d+$/.test(x)).map(Number).sort((a,b)=>a-b);
+    const italics=tokens.filter(x=>/^\d+i$/.test(x)).map(x=>parseInt(x,10)).sort((a,b)=>a-b);
+    const closest=(arr,target)=>arr.reduce((best,x)=>Math.abs(x-target)<Math.abs(best-target)||(Math.abs(x-target)===Math.abs(best-target)&&x>best)?x:best,arr[0]);
+    if(normals.length){
+      const picks=[...new Set([closest(normals,400),closest(normals,700)])].sort((a,b)=>a-b);
+      return 'https://fonts.googleapis.com/css2?family='+fam+':wght@'+picks.join(';')+'&display=swap';
+    }
+    if(italics.length)return 'https://fonts.googleapis.com/css2?family='+fam+':ital,wght@1,'+closest(italics,400)+'&display=swap';
+    return 'https://fonts.googleapis.com/css2?family='+fam+'&display=swap';
+  }
+  function applyFont(settings,unlocked){
+    let style=document.getElementById('tsn-custom-font-style');
+    let link=document.getElementById('tsn-google-font');
+    if(!unlocked||!settings||settings.applyChat===false){if(style)style.remove();if(link)link.remove();return;}
+    const isDefault=!settings.source||settings.source==='default';
+    const lsVariant=['tw','jp','kr','en'].includes(settings.family)?settings.family:'en';
+    const family=settings.source==='lineseed'?`'LINESeed${lsVariant.toUpperCase()}Local',sans-serif`:(settings.source==='local'?"'GenJyuuGothicX',sans-serif":(isDefault?'inherit':`'${String(settings.family||'').replace(/'/g,'')}',sans-serif`));
+    if(settings.source==='google'&&settings.family){
+      const href=googleFontCssHref(settings.family,settings.weights||'');
+      if(href!==failedFontHref){
+        if(!link){link=document.createElement('link');link.id='tsn-google-font';link.rel='stylesheet';document.head.appendChild(link);}
+        if(link.href!==href){link.onerror=()=>{failedFontHref=href;link.remove();};link.href=href;}
+      }
+    }else if(link)link.remove();
+    if(!style){style=document.createElement('style');style.id='tsn-custom-font-style';document.head.appendChild(style);}
+    const size=Math.min(18,Math.max(12,Number(settings.size)||14));
+    const scale=(size/14).toFixed(4);
+    const weight=settings.bold?'700':'400';
+    const famRule=isDefault?'':`font-family:${family} !important;`;
+    const boldRule=settings.bold?'font-weight:700 !important;':'';
+    const roots=[
+      'section.chat-room',
+      'section[data-test-selector="chat-room-component-layout"]',
+      'section[data-test-selector="chat-room-component"]',
+      '.chat-room',
+      '.video-chat',
+      '.emote-picker',
+      '[data-a-target="emote-picker"]',
+      '.chat-settings',
+      '[data-a-target="chat-settings-menu"]'
+    ];
+    const scoped=(list)=>roots.flatMap((r)=>list.map((sel)=>`${r} ${sel}`)).join(',');
+    const varRule=isDefault?'':`--font-base:${family} !important;--font-display:${family} !important;`;
+    const wholePage=(famRule||boldRule)?`:root,html,body{${varRule}}html,body,body *,body *::before,body *::after,body *::placeholder{${famRule}${boldRule}}`:'';
+    const mainText=scoped([
+      '.chat-line__message','[data-a-target="chat-line-message"]','.chat-line__message-body',
+      '.chat-line__status','.chat-line__user-notice','.user-notice-line','.chat-line__announcement',
+      '.pinned-chat__message','[data-a-target="pinned-message"]',
+      '.chat-author__display-name','button[data-a-target="chat-message-username"]','.chat-line__username-container',
+      'span.text-fragment','[data-a-target="chat-message-text"]',
+      '[data-a-target="chat-input"]','.chat-wysiwyg-input__editor','.chat-input textarea','.chat-input [contenteditable="true"]','[data-slate-placeholder]'
+    ]);
+    const headerText=scoped(['.stream-chat-header','[data-a-target="chat-room-header-label"]','.chat-room__header','[data-a-target="chat-header"]']);
+    const uiText=scoped(['button','input','textarea','select','label']);
+    const metaText=scoped(['.chat-line__timestamp','[data-a-target="chat-message-timestamp"]']);
+    const placeholderText=scoped(['[data-a-target="chat-input"]::placeholder','.chat-input textarea::placeholder']);
+    style.textContent=`@font-face{font-family:'GenJyuuGothicX';src:url('${TSN_FONT_URL_400}') format('woff2');font-weight:400}@font-face{font-family:'GenJyuuGothicX';src:url('${TSN_FONT_URL_700}') format('woff2');font-weight:700}@font-face{font-family:'LINESeed${lsVariant.toUpperCase()}Local';src:url('${TSN_LINESEED_URLS[lsVariant+400]||''}') format('woff2');font-weight:400}@font-face{font-family:'LINESeed${lsVariant.toUpperCase()}Local';src:url('${TSN_LINESEED_URLS[lsVariant+700]||''}') format('woff2');font-weight:700}@font-face{font-family:'LINESeedTWLocal';src:url('${TSN_LINESEED_URLS['tw-punct400']||''}') format('woff2');font-weight:400;unicode-range:U+2000-206F,U+3000-303F,U+FF00-FFEF}@font-face{font-family:'LINESeedTWLocal';src:url('${TSN_LINESEED_URLS['tw-punct700']||''}') format('woff2');font-weight:700;unicode-range:U+2000-206F,U+3000-303F,U+FF00-FFEF}`
+      +wholePage
+      +`${mainText}{font-size:${size}px !important;line-height:1.45 !important}`
+      +`${placeholderText}{${famRule}font-size:${size}px !important}`
+      +`${headerText}{font-size:calc(15px * ${scale}) !important}`
+      +`${uiText}{font-size:calc(13px * ${scale}) !important}`
+      +`${metaText}{font-size:calc(12px * ${scale}) !important}`
+      +`.translated-message,.tsn-bilingual-translation,.original-text-tooltip,#tsn-input-preview-toast{${famRule}font-size:${size}px !important;font-weight:${weight} !important}`
+      +`#tsn-input-preview{${famRule}font-size:calc(13px * ${scale}) !important}`
+      +`#tsn-input-preview *{${famRule}${boldRule}}`
+      +`#tsn-input-preview .tsn-preview-title{font-size:calc(17px * ${scale}) !important}`
+      +`#tsn-input-preview .tsn-preview-original{font-size:calc(14px * ${scale}) !important}`
+      +`#tsn-input-preview .tsn-preview-text{font-size:calc(15px * ${scale}) !important}`
+      +`#tsn-input-preview .tsn-preview-original-label,#tsn-input-preview .tsn-preview-translation-label{font-size:calc(12.5px * ${scale}) !important}`
+      +`#tsn-input-preview .tsn-preview-annotations button{font-size:calc(12px * ${scale}) !important}`
+      +`#tsn-input-preview .tsn-preview-cancel{font-size:calc(13px * ${scale}) !important}`
+      +`#tsn-input-preview .tsn-preview-confirm{font-size:calc(13.5px * ${scale}) !important}`
+      +`#tsn-input-preview .tsn-preview-langs button,#tsn-input-preview .tsn-preview-lang-more{font-size:calc(13px * ${scale}) !important}`;
+  }
+  function load(){tsnSafe(()=>chrome.storage.local.get(['customFontSettings','tsn_pro_unlocked'],(r)=>{r=r||{};applyFont(r.customFontSettings,r.tsn_pro_unlocked===true);}));}
+  load();
+  tsnSafe(()=>chrome.storage.onChanged.addListener((changes,area)=>{if(tsnAlive()&&area==='local'&&(changes.customFontSettings||changes.tsn_pro_unlocked))load();}));
+  let lastPath=location.pathname;
+  const fontTimer=setInterval(()=>{if(!tsnAlive()){clearInterval(fontTimer);return;}if(location.pathname!==lastPath){lastPath=location.pathname;load();}},1000);
 })();

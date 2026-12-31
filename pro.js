@@ -13,7 +13,7 @@ function formatLocaleMessage(entry, subs) {
     for (const [name, ph] of Object.entries(entry.placeholders)) {
       const m = /^\$(\d+)$/.exec(ph?.content || '');
       const val = m ? (list[Number(m[1]) - 1] ?? '') : '';
-      msg = msg.split('$' + name + '$').join(String(val));
+      msg = msg.replace(new RegExp('\\$' + name + '\\$', 'gi'), () => String(val));
     }
   }
   list.forEach((s, i) => { msg = msg.split('$' + (i + 1)).join(String(s)); });
@@ -102,6 +102,7 @@ function proSettingsFromUI() {
 }
 
 function scheduleSave() {
+  if (!proUnlockedState) return;
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     saveTimer = null;
@@ -502,7 +503,8 @@ async function refreshStatus() {
   const buyBtn = document.getElementById('proBuyBtn');
   if (buyBtn) buyBtn.hidden = !proCheckoutUrlState;
   const features = document.getElementById('proFeatures');
-  if (features) features.classList.toggle('locked', !unlocked);
+  if (features) { features.classList.toggle('locked', !unlocked); features.inert = !unlocked; }
+  document.body.classList.toggle('pro-locked', !unlocked);
   if (unlocked) {
     renderPreview();
     renderLog();

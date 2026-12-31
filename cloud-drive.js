@@ -13,7 +13,7 @@ function tsnFormatLocaleMessage(entry, subs) {
     for (const [name, ph] of Object.entries(entry.placeholders)) {
       const m = /^\$(\d+)$/.exec(ph?.content || '');
       const val = m ? (list[Number(m[1]) - 1] ?? '') : '';
-      msg = msg.split('$' + name + '$').join(String(val));
+      msg = msg.replace(new RegExp('\\$' + name + '\\$', 'gi'), () => String(val));
     }
   }
   list.forEach((s, i) => { msg = msg.split('$' + (i + 1)).join(String(s)); });

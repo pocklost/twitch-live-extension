@@ -1586,6 +1586,9 @@
   "proCheckingBinding": {
     "message": "檢查綁定中…"
   },
+  "proCheckingBindingTimeout": {
+    "message": "檢查綁定逾時，可直接輸入序號，或稍後再試。"
+  },
   "proWeeklyReport": {
     "message": "觀看週報"
   },
@@ -1964,5 +1967,105 @@
   "chatTranslationFlowCopyPasteExample": {
     "message": "Ctrl+V",
     "description": "chatTranslationFlowCopyPasteExample"
+  },
+  "customFont": {
+    "message": "自訂字體",
+    "description": "customFont"
+  },
+  "customFontDefault": {
+    "message": "預設",
+    "description": "customFontDefault"
+  },
+  "customFontSearch": {
+    "message": "搜尋字體",
+    "description": "customFontSearch"
+  },
+  "customFontPreview": {
+    "message": "開播通知 · 聊天室翻譯",
+    "description": "customFontPreview"
+  },
+  "customFontApplyPopup": {
+    "message": "套用到擴充視窗",
+    "description": "customFontApplyPopup"
+  },
+  "customFontApplyChat": {
+    "message": "套用到 Twitch 頁面",
+    "description": "customFontApplyChat"
+  },
+  "customFontSize": {
+    "message": "文字大小",
+    "description": "customFontSize"
+  },
+  "customFontBold": {
+    "message": "粗體",
+    "description": "customFontBold"
+  },
+  "customFontLocalGroup": {
+    "message": "本機字體",
+    "description": "customFontLocalGroup"
+  },
+  "customFontNoResults": {
+    "message": "無符合字體",
+    "description": "customFontNoResults"
+  },
+  "customFontScope": {
+    "message": "套用範圍"
+  },
+  "customFontScopeAll": {
+    "message": "全部"
+  },
+  "customFontScopePopup": {
+    "message": "僅擴充視窗"
+  },
+  "customFontScopeChat": {
+    "message": "僅 Twitch 頁面"
+  },
+  "customFontCatCommon": {
+    "message": "內建"
+  },
+  "customFontRecommended": {
+    "message": "推薦"
+  },
+  "customFontCatRounded": {
+    "message": "圓體"
+  },
+  "customFontCatSans": {
+    "message": "黑體"
+  },
+  "customFontCatSerif": {
+    "message": "明體"
+  },
+  "customFontCatHandwriting": {
+    "message": "手寫"
+  },
+  "customFontCatDisplay": {
+    "message": "裝飾"
+  },
+  "customFontCount": {
+    "message": "$COUNT$ 款",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1",
+        "example": "16"
+      }
+    }
+  },
+  "customFontMoreHint": {
+    "message": "共 $COUNT$ 款，使用搜尋縮小範圍",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1",
+        "example": "16"
+      }
+    }
+  },
+  "optionsSearchSettings": {
+    "message": "搜尋設定…"
+  },
+  "optionsNavAuth": {
+    "message": "授權與自動追蹤"
+  },
+  "optionsNavLicense": {
+    "message": "Pro 授權"
   }
 }

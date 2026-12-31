@@ -886,7 +886,7 @@ function renderKickNotificationToggles(channels, notificationSettings) {
       'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--border-light);';
 
     const left = document.createElement('div');
-    left.style.cssText = 'font-size:13px;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+    left.style.cssText = 'font-size:calc(13px * var(--tsn-font-scale,1));color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
     left.textContent = slug;
 
     const label = document.createElement('label');
@@ -1451,7 +1451,7 @@ function refreshProSection() {
     proCheckFallbackCount = 0;
     proCheckFallbackExhausted = false;
     proBindingExistsState = res?.bindingExists === true;
-    proUnlockedState = unlocked;
+    proUnlockedState = unlocked; if(typeof applyCustomFont==="function")applyCustomFont();
     syncTranslationScopeSeg();
     proCheckoutUrlState = res?.checkoutUrl || '';
     const badge = document.getElementById('proBadge');
@@ -3336,7 +3336,7 @@ function bindProSection() {
   const openPageBtn = document.getElementById('proOpenPageBtn');
   if (openPageBtn) {
     openPageBtn.addEventListener('click', () => {
-      chrome.tabs.create({ url: chrome.runtime.getURL('pro.html') });
+      chrome.tabs.create({ url: chrome.runtime.getURL('options.html?section=pro-notify') });
     });
   }
   refreshProSection();
@@ -3671,7 +3671,7 @@ function createVodItemElement(vod, channelLogin) {
     const badge = document.createElement('span');
     badge.className = 'vod-badge';
     badge.style.cssText =
-      'padding:2px 6px;border-radius:6px;background:#ef4444;color:#ffffff;border:1px solid #ef4444;font-size:10px;';
+      'padding:2px 6px;border-radius:6px;background:#ef4444;color:#ffffff;border:1px solid #ef4444;font-size:calc(10px * var(--tsn-font-scale,1));';
     badge.textContent = t('subscriberOnly') || 'Subscriber-only';
     metaDiv.appendChild(badge);
   }
@@ -5664,11 +5664,11 @@ function showChoiceDialog(title, message, confirmText, onConfirm, onCancel, canc
   contentDiv.style.cssText = 'margin-bottom: var(--spacing-md);';
   
   const titleDiv = document.createElement('div');
-  titleDiv.style.cssText = 'font-size: 16px; font-weight: 600; color: var(--text-primary); margin-bottom: var(--spacing-sm);';
+  titleDiv.style.cssText = 'font-size: calc(16px * var(--tsn-font-scale,1)); font-weight: 600; color: var(--text-primary); margin-bottom: var(--spacing-sm);';
   titleDiv.textContent = title;
   
   const messageDiv = document.createElement('div');
-  messageDiv.style.cssText = 'font-size: 14px; color: var(--text-secondary); line-height: 1.5;';
+  messageDiv.style.cssText = 'font-size: calc(14px * var(--tsn-font-scale,1)); color: var(--text-secondary); line-height: 1.5;';
   if (message && typeof message === 'string' && message.indexOf('<br>') !== -1) {
     const parts = message.split('<br>');
     parts.forEach((part, index) => {
@@ -5689,12 +5689,12 @@ function showChoiceDialog(title, message, confirmText, onConfirm, onCancel, canc
   
   const cancelBtn = document.createElement('button');
   cancelBtn.id = 'choiceCancel';
-  cancelBtn.style.cssText = 'padding: 8px 16px; background: var(--bg-tertiary); color: var(--text-secondary); border: 1px solid var(--border-light); border-radius: var(--radius-sm); cursor: pointer; font-size: 13px; font-weight: 500;';
+  cancelBtn.style.cssText = 'padding: 8px 16px; background: var(--bg-tertiary); color: var(--text-secondary); border: 1px solid var(--border-light); border-radius: var(--radius-sm); cursor: pointer; font-size: calc(13px * var(--tsn-font-scale,1)); font-weight: 500;';
   cancelBtn.textContent = cancelText || t('cancel') || 'Cancel';
   
   const okBtn = document.createElement('button');
   okBtn.id = 'choiceOk';
-  okBtn.style.cssText = 'padding: 8px 16px; background: #7c3aed; color: white; border: 1px solid #7c3aed; border-radius: var(--radius-sm); cursor: pointer; font-size: 13px; font-weight: 600;';
+  okBtn.style.cssText = 'padding: 8px 16px; background: #7c3aed; color: white; border: 1px solid #7c3aed; border-radius: var(--radius-sm); cursor: pointer; font-size: calc(13px * var(--tsn-font-scale,1)); font-weight: 600;';
   okBtn.textContent = confirmText;
   
   buttonDiv.appendChild(cancelBtn);
@@ -5773,11 +5773,11 @@ function showConfirmDialog(message, onConfirm, onCancel, confirmText = null) {
   contentDiv2.style.cssText = 'margin-bottom: var(--spacing-md);';
   
   const titleDiv2 = document.createElement('div');
-  titleDiv2.style.cssText = 'font-size: 16px; font-weight: 600; color: var(--text-primary); margin-bottom: var(--spacing-sm);';
+  titleDiv2.style.cssText = 'font-size: calc(16px * var(--tsn-font-scale,1)); font-weight: 600; color: var(--text-primary); margin-bottom: var(--spacing-sm);';
   titleDiv2.textContent = confirmText || t('confirmDelete') || 'Confirm';
   
   const messageDiv2 = document.createElement('div');
-  messageDiv2.style.cssText = 'font-size: 14px; color: var(--text-secondary); line-height: 1.5;';
+  messageDiv2.style.cssText = 'font-size: calc(14px * var(--tsn-font-scale,1)); color: var(--text-secondary); line-height: 1.5;';
   if (message && typeof message === 'string' && message.indexOf('<br>') !== -1) {
     const parts = message.split('<br>');
     parts.forEach((part, index) => {
@@ -5804,12 +5804,12 @@ function showConfirmDialog(message, onConfirm, onCancel, confirmText = null) {
   
   const cancelBtn2 = document.createElement('button');
   cancelBtn2.id = 'confirmCancel';
-  cancelBtn2.style.cssText = 'padding: 8px 16px; background: var(--bg-tertiary); color: var(--text-secondary); border: 1px solid var(--border-light); border-radius: var(--radius-sm); cursor: pointer; font-size: 13px; font-weight: 500;';
+  cancelBtn2.style.cssText = 'padding: 8px 16px; background: var(--bg-tertiary); color: var(--text-secondary); border: 1px solid var(--border-light); border-radius: var(--radius-sm); cursor: pointer; font-size: calc(13px * var(--tsn-font-scale,1)); font-weight: 500;';
   cancelBtn2.textContent = t('cancel') || 'Cancel';
   
   const okBtn2 = document.createElement('button');
   okBtn2.id = 'confirmOk';
-  okBtn2.style.cssText = 'padding: 8px 16px; background: #ef4444; color: white; border: 1px solid #ef4444; border-radius: var(--radius-sm); cursor: pointer; font-size: 13px; font-weight: 500;';
+  okBtn2.style.cssText = 'padding: 8px 16px; background: #ef4444; color: white; border: 1px solid #ef4444; border-radius: var(--radius-sm); cursor: pointer; font-size: calc(13px * var(--tsn-font-scale,1)); font-weight: 500;';
   okBtn2.textContent = confirmText || t('deleteAllChannels');
   
   buttonDiv2.appendChild(cancelBtn2);
@@ -6550,7 +6550,7 @@ function formatLocaleMessage(entry, subs) {
     for (const [name, ph] of Object.entries(entry.placeholders)) {
       const m = /^\$(\d+)$/.exec(ph?.content || '');
       const val = m ? (list[Number(m[1]) - 1] ?? '') : '';
-      msg = msg.split('$' + name + '$').join(String(val));
+      msg = msg.replace(new RegExp('\\$' + name + '\\$', 'gi'), () => String(val));
     }
   }
   list.forEach((s, i) => { msg = msg.split('$' + (i + 1)).join(String(s)); });
@@ -6585,6 +6585,7 @@ async function loadLocaleOverride(lang) {
 async function applyLanguage(lang) {
   await loadLocaleOverride(lang);
   i18n();
+  if (typeof refreshCustomFontLanguage === 'function') refreshCustomFontLanguage();
   updateTranslationPrefixPreview();
   if (typeof window.refreshDriveBackupI18n === 'function') window.refreshDriveBackupI18n();
   refresh();
@@ -6606,6 +6607,7 @@ document.addEventListener('DOMContentLoaded', () => {
     applyThemeMode(result?.tsn_settings?.themeMode);
     loadLocaleOverride(result?.tsn_settings?.language).then(() => {
       i18n();
+      if (typeof refreshCustomFontLanguage === 'function') refreshCustomFontLanguage();
       updateTranslationPrefixPreview();
       if (typeof window.refreshDriveBackupI18n === 'function') window.refreshDriveBackupI18n();
     });
@@ -7080,7 +7082,7 @@ function setupVodInfiniteScroll(container, channelId, cursor) {
   container.appendChild(sentinel);
   const statusEl = document.createElement('div');
   statusEl.className = 'vod-load-status';
-  statusEl.style.cssText = 'padding: 12px; text-align: center; color: var(--text-muted); font-size: 12px;';
+  statusEl.style.cssText = 'padding: 12px; text-align: center; color: var(--text-muted); font-size: calc(12px * var(--tsn-font-scale,1));';
   container.appendChild(statusEl);
   const loadMore = () => {
     if (loadingMore || !nextCursor) return;
