@@ -5001,8 +5001,8 @@ tsnSafe(()=>chrome.runtime.onMessage.addListener((message, sender, sendResponse)
   window.addEventListener('focus', sendTick);
 })();
 
-// Custom font (Pro) for the whole Twitch page: override Twitch --font-base/
-// --font-display variables, plus universal fallback for non-variable elements.
+// Custom font (Pro) for the whole Twitch page: only override Twitch
+// --font-base/--font-display variables (universal fallback broke icon fonts).
 (function(){
   // 少數字體沒有 400 字重，裸 family 會被 css2 回 text/html 錯誤頁（MIME 錯誤）；依字重組參數，失敗記住不再重試刷屏。
   const NO400={Buda:'300',Molle:'400i',Sunflower:'300 500 700',UnifrakturCook:'700'};
@@ -5054,7 +5054,7 @@ tsnSafe(()=>chrome.runtime.onMessage.addListener((message, sender, sendResponse)
     ];
     const scoped=(list)=>roots.flatMap((r)=>list.map((sel)=>`${r} ${sel}`)).join(',');
     const varRule=isDefault?'':`--font-base:${family} !important;--font-display:${family} !important;`;
-    const wholePage=(famRule||boldRule)?`:root,html,body{${varRule}}html,body,body *,body *::before,body *::after,body *::placeholder{${famRule}${boldRule}}`:'';
+    const wholePage=varRule?`:root,html,body{${varRule}}`:'';
     const mainText=scoped([
       '.chat-line__message','[data-a-target="chat-line-message"]','.chat-line__message-body',
       '.chat-line__status','.chat-line__user-notice','.user-notice-line','.chat-line__announcement',
