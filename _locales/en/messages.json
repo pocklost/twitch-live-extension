@@ -1074,7 +1074,7 @@
     "message": "Google account bound"
   },
   "proBindHint": {
-    "message": "Sign in to Google first — your key binds to your account on activation, so switching computers needs no reset."
+    "message": "Sign in to Google before activating. Your key will bind to your account, so switching computers needs no reset."
   },
   "proBindHintReady": {
     "message": "Signed in to Google. Your key will bind to your account when activated."
@@ -1089,7 +1089,7 @@
     "message": "Enter key without sign-in"
   },
   "proBindSkippedNote": {
-    "message": "Not bound to an account: keep your key safe — switching computers requires a reset with your key and purchase email."
+    "message": "Not bound to an account yet — keep your key safe. Switching computers requires a reset with your key and purchase email."
   },
   "proBindNowBtn": {
     "message": "Bind Google account"
@@ -1506,6 +1506,9 @@
   "proScheduleEmpty": {
     "message": "None of your followed channels have an official schedule set. Schedules appear here automatically once streamers set them."
   },
+  "proScheduleCalculating": {
+    "message": "Calculating…"
+  },
   "proScheduleRefresh": {
     "message": "Refresh"
   },
@@ -1520,6 +1523,9 @@
   },
   "proScheduleTypicalTab": {
     "message": "Typical start"
+  },
+  "proScheduleTypicalTabShort": {
+    "message": "Typical"
   },
   "proScheduleTypicalNote": {
     "message": "Estimated by averaging past VOD start times. For reference only."
@@ -1826,6 +1832,9 @@
   "proClipsWeeklyTab": {
     "message": "Clips weekly"
   },
+  "proClipsTabShort": {
+    "message": "Clips"
+  },
   "proClipsEmpty": {
     "message": "No popular clips this week yet"
   },
@@ -2059,13 +2068,206 @@
       }
     }
   },
-  "optionsSearchSettings": {
-    "message": "Search settings…"
-  },
   "optionsNavAuth": {
     "message": "Authorization & Auto Tracking"
   },
   "optionsNavLicense": {
     "message": "Pro License"
+  },
+  "proTrendThisWeek": {
+    "message": "This week"
+  },
+  "proTrendLastWeek": {
+    "message": "Last week"
+  },
+  "proTrendWeeksAgo": {
+    "message": "$COUNT$ weeks ago",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "proTrendPrevWeek": {
+    "message": "Previous week"
+  },
+  "proTrendNextWeek": {
+    "message": "Next week"
+  },
+  "privacyPolicy": {
+    "message": "Privacy Policy",
+    "description": "隱私政策連結"
+  },
+  "termsOfService": {
+    "message": "Terms of Service",
+    "description": "服務條款連結"
+  },
+  "backToTop": {
+    "message": "Back to top",
+    "description": "Back to top button"
+  },
+  "overviewGroupData": {
+    "message": "Data"
+  },
+  "overviewGroupSchedule": {
+    "message": "Schedule"
+  },
+  "overviewClipsViewAll": {
+    "message": "View all"
+  },
+  "clipsSearchPlaceholder": {
+    "message": "Search clips…"
+  },
+  "clipsSearchNoResults": {
+    "message": "No matching clips"
+  },
+  "clipsAllStreamers": {
+    "message": "All"
+  },
+  "clipsSortHot": {
+    "message": "Hot"
+  },
+  "clipsSortNew": {
+    "message": "Latest"
+  },
+  "clipsNewBadge": {
+    "message": "New"
+  },
+  "clipsCount": {
+    "message": "$COUNT$ clips",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsTimeJustNow": {
+    "message": "Just now"
+  },
+  "clipsTimeMinutesAgo": {
+    "message": "$COUNT$ min ago",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsTimeHoursAgo": {
+    "message": "$COUNT$ hr ago",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsRefresh": {
+    "message": "Refresh"
+  },
+  "clipsPrev": {
+    "message": "Previous clip"
+  },
+  "clipsNext": {
+    "message": "Next clip"
+  },
+  "clipsOpenOnTwitch": {
+    "message": "Open on Twitch"
+  },
+  "clipsClose": {
+    "message": "Close"
+  },
+  "clipsPlaybackFailed": {
+    "message": "Can't play here"
+  },
+  "proLockFeatureStatsTitle": {
+    "message": "Stats & weekly report"
+  },
+  "proLockFeatureStatsDesc": {
+    "message": "Viewer trends and weekly rankings"
+  },
+  "proLockFeatureClipsTitle": {
+    "message": "Clips weekly"
+  },
+  "proLockFeatureClipsDesc": {
+    "message": "Hot and latest clips this week"
+  },
+  "proLockFeatureScheduleTitle": {
+    "message": "Streamer schedule"
+  },
+  "proLockFeatureScheduleDesc": {
+    "message": "Stream times for the next two weeks"
+  },
+  "proLockFeatureTypicalTitle": {
+    "message": "Typical start time"
+  },
+  "proLockFeatureTypicalDesc": {
+    "message": "Usual start times from past streams"
+  },
+  "proLockFeatureNotifyTitle": {
+    "message": "Advanced notifications"
+  },
+  "proLockFeatureNotifyDesc": {
+    "message": "Finer notification controls"
+  },
+  "proLockFeatureBackupTitle": {
+    "message": "Cloud auto backup"
+  },
+  "proLockFeatureBackupDesc": {
+    "message": "Settings sync automatically to Drive"
+  },
+  "proLockSiteBtn": {
+    "message": "Full features on the website"
+  },
+  "clipsOrderLabel": {
+    "message": "Sort"
+  },
+  "clipsOrderViews": {
+    "message": "Most viewed"
+  },
+  "clipsOrderNewest": {
+    "message": "Newest first"
+  },
+  "clipsOrderFavorites": {
+    "message": "Favorites first"
+  },
+  "clipsOrderShortest": {
+    "message": "Shortest clips"
+  },
+  "clipsOrderLongest": {
+    "message": "Longest clips"
+  },
+  "clipsOrderViewsDesc": {
+    "message": "Most views first"
+  },
+  "clipsOrderNewestDesc": {
+    "message": "Latest clips first"
+  },
+  "clipsOrderFavoritesDesc": {
+    "message": "Favorite streamers first"
+  },
+  "clipsOrderShortestDesc": {
+    "message": "Shortest clips first"
+  },
+  "clipsOrderLongestDesc": {
+    "message": "Longest clips first"
+  },
+  "clipsExcludedCount": {
+    "message": "$COUNT$ excluded",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsExcludeStreamer": {
+    "message": "Exclude this streamer"
+  },
+  "clipsRestoreStreamer": {
+    "message": "Show again"
+  },
+  "clipsRestoreAllExcluded": {
+    "message": "Restore all"
+  },
+  "proUnfollowedTag": {
+    "message": "Not following"
   }
 }

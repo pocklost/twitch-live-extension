@@ -1074,7 +1074,7 @@
     "message": "Google アカウントに紐付け済み"
   },
   "proBindHint": {
-    "message": "先に Google にログインすると、アクティベート時にキーがアカウントに紐付きます。PC を替えてもリセット不要です。"
+    "message": "先に Google にログインしてから有効化してください。キーがアカウントに紐付くため、PC を替えてもリセットは不要です。"
   },
   "proBindHintReady": {
     "message": "Google ログイン済み。アクティベート時にキーが紐付きます。"
@@ -1089,7 +1089,7 @@
     "message": "ログインせずにキーを入力"
   },
   "proBindSkippedNote": {
-    "message": "アカウント未紐付け：キーを大切に保管してください。PC 変更時はキーと購入メールでのリセットが必要です。"
+    "message": "アカウントに未紐付けです。キーを大切に保管してください。PC 変更時はキーと購入メールでのリセットが必要です。"
   },
   "proBindNowBtn": {
     "message": "Google アカウントに紐付け"
@@ -1506,6 +1506,9 @@
   "proScheduleEmpty": {
     "message": "登録中の配信者に公式予定が設定されていません。設定されると自動で表示されます。"
   },
+  "proScheduleCalculating": {
+    "message": "計算中…"
+  },
   "proScheduleRefresh": {
     "message": "更新"
   },
@@ -1519,6 +1522,9 @@
     "message": "配信者予定"
   },
   "proScheduleTypicalTab": {
+    "message": "通常の開始"
+  },
+  "proScheduleTypicalTabShort": {
     "message": "通常の開始"
   },
   "proScheduleTypicalNote": {
@@ -1826,6 +1832,9 @@
   "proClipsWeeklyTab": {
     "message": "クリップ週報"
   },
+  "proClipsTabShort": {
+    "message": "クリップ週報"
+  },
   "proClipsEmpty": {
     "message": "今週の人気クリップはまだありません"
   },
@@ -2059,13 +2068,206 @@
       }
     }
   },
-  "optionsSearchSettings": {
-    "message": "設定を検索…"
-  },
   "optionsNavAuth": {
     "message": "認証と自動追跡"
   },
   "optionsNavLicense": {
     "message": "Pro 認証"
+  },
+  "proTrendThisWeek": {
+    "message": "今週"
+  },
+  "proTrendLastWeek": {
+    "message": "先週"
+  },
+  "proTrendWeeksAgo": {
+    "message": "$COUNT$ 週間前",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "proTrendPrevWeek": {
+    "message": "前の週"
+  },
+  "proTrendNextWeek": {
+    "message": "次の週"
+  },
+  "privacyPolicy": {
+    "message": "プライバシーポリシー",
+    "description": "隱私政策連結"
+  },
+  "termsOfService": {
+    "message": "利用規約",
+    "description": "服務條款連結"
+  },
+  "backToTop": {
+    "message": "トップへ戻る",
+    "description": "Back to top button"
+  },
+  "overviewGroupData": {
+    "message": "データ"
+  },
+  "overviewGroupSchedule": {
+    "message": "予定"
+  },
+  "overviewClipsViewAll": {
+    "message": "すべて見る"
+  },
+  "clipsSearchPlaceholder": {
+    "message": "クリップを検索…"
+  },
+  "clipsSearchNoResults": {
+    "message": "該当するクリップがありません"
+  },
+  "clipsAllStreamers": {
+    "message": "すべて"
+  },
+  "clipsSortHot": {
+    "message": "人気"
+  },
+  "clipsSortNew": {
+    "message": "最新"
+  },
+  "clipsNewBadge": {
+    "message": "新着"
+  },
+  "clipsCount": {
+    "message": "$COUNT$ 件",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsTimeJustNow": {
+    "message": "たった今"
+  },
+  "clipsTimeMinutesAgo": {
+    "message": "$COUNT$ 分前",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsTimeHoursAgo": {
+    "message": "$COUNT$ 時間前",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsRefresh": {
+    "message": "更新"
+  },
+  "clipsPrev": {
+    "message": "前のクリップ"
+  },
+  "clipsNext": {
+    "message": "次のクリップ"
+  },
+  "clipsOpenOnTwitch": {
+    "message": "Twitch で開く"
+  },
+  "clipsClose": {
+    "message": "閉じる"
+  },
+  "clipsPlaybackFailed": {
+    "message": "ここでは再生できません"
+  },
+  "proLockFeatureStatsTitle": {
+    "message": "統計と週間レポート"
+  },
+  "proLockFeatureStatsDesc": {
+    "message": "視聴の変化と週間ランキング"
+  },
+  "proLockFeatureClipsTitle": {
+    "message": "クリップ週報"
+  },
+  "proLockFeatureClipsDesc": {
+    "message": "今週の人気・最新クリップ"
+  },
+  "proLockFeatureScheduleTitle": {
+    "message": "配信者スケジュール"
+  },
+  "proLockFeatureScheduleDesc": {
+    "message": "今後2週間の配信時間"
+  },
+  "proLockFeatureTypicalTitle": {
+    "message": "通常の開始時間"
+  },
+  "proLockFeatureTypicalDesc": {
+    "message": "過去の配信から推測した時間帯"
+  },
+  "proLockFeatureNotifyTitle": {
+    "message": "高度な通知"
+  },
+  "proLockFeatureNotifyDesc": {
+    "message": "細かい通知条件"
+  },
+  "proLockFeatureBackupTitle": {
+    "message": "クラウド自動バックアップ"
+  },
+  "proLockFeatureBackupDesc": {
+    "message": "設定を Drive に自動同期"
+  },
+  "proLockSiteBtn": {
+    "message": "公式サイトで詳細を見る"
+  },
+  "clipsOrderLabel": {
+    "message": "並び順"
+  },
+  "clipsOrderViews": {
+    "message": "視聴数が多い順"
+  },
+  "clipsOrderNewest": {
+    "message": "新しい順"
+  },
+  "clipsOrderFavorites": {
+    "message": "お気に入り優先"
+  },
+  "clipsOrderShortest": {
+    "message": "クリップが短い順"
+  },
+  "clipsOrderLongest": {
+    "message": "クリップが長い順"
+  },
+  "clipsOrderViewsDesc": {
+    "message": "視聴数の多いクリップが先"
+  },
+  "clipsOrderNewestDesc": {
+    "message": "新しいクリップが先"
+  },
+  "clipsOrderFavoritesDesc": {
+    "message": "お気に入り配信者が先"
+  },
+  "clipsOrderShortestDesc": {
+    "message": "短いクリップが先"
+  },
+  "clipsOrderLongestDesc": {
+    "message": "長いクリップが先"
+  },
+  "clipsExcludedCount": {
+    "message": "$COUNT$ 人を除外中",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsExcludeStreamer": {
+    "message": "この配信者を除外"
+  },
+  "clipsRestoreStreamer": {
+    "message": "再表示"
+  },
+  "clipsRestoreAllExcluded": {
+    "message": "すべて戻す"
+  },
+  "proUnfollowedTag": {
+    "message": "未フォロー"
   }
 }

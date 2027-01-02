@@ -1,7 +1,4 @@
 'use strict';
-/* Options page: left nav + right cards. Advanced notifications reuse pro.js
-   (t / localeOverride / proUnlockedState / sendMessage are globals from pro.js);
-   Drive backup reuses drive-backup.js; custom font reuses custom-font.js. */
 let currentLanguage = 'auto';
 let optChatSettings = { enabled: false, provider: 'microsoft', language: 'auto', customPrefix: '', customPrefixRaw: true, displayStyle: 'replace', translateBots: false, inputPreview: true, inputPreviewManualOff: false };
 let optSharedChatState = true;
@@ -55,7 +52,6 @@ function optConfirm(message, onConfirm, confirmText) {
   document.body.appendChild(overlay);
 }
 
-/* ---------- i18n / theme ---------- */
 function optApplyI18n() {
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     const msg = t(el.getAttribute('data-i18n'));
@@ -81,6 +77,11 @@ function optApplyI18n() {
   document.title = t('settingsTab') || 'Settings';
   if (typeof refreshCustomFontLanguage === 'function') refreshCustomFontLanguage();
   if (typeof window.refreshDriveBackupI18n === 'function') window.refreshDriveBackupI18n();
+  const uiLang = (chrome.i18n.getUILanguage() || '').toLowerCase();
+  const legalLang = ['zh_TW','zh_CN','en','ja','ko'].includes(currentLanguage) ? currentLanguage : uiLang.startsWith('zh-cn')||uiLang.startsWith('zh-sg')||uiLang.includes('hans') ? 'zh_CN' : uiLang.startsWith('zh') ? 'zh_TW' : uiLang.startsWith('ja') ? 'ja' : uiLang.startsWith('ko') ? 'ko' : 'en';
+  const legalPrefix = { zh_TW:'', zh_CN:'/zh-cn', en:'/en', ja:'/ja', ko:'/ko' }[legalLang] ?? '';
+  const privacyLink = $('privacyPolicyLink'); if (privacyLink) privacyLink.href = 'https://twitnot.qzz.io' + legalPrefix + '/privacy-policy';
+  const termsLink = $('termsOfServiceLink'); if (termsLink) termsLink.href = 'https://twitnot.qzz.io' + legalPrefix + '/terms';
   optSyncTranslationSegs();
   optUpdatePrefixPreview();
   if (typeof renderQuietDays === 'function') renderQuietDays();
@@ -92,45 +93,37 @@ function optApplyTheme(mode) {
   document.body.classList.add('theme-' + valid);
 }
 
-/* ---------- nav / search ---------- */
 function optPanelFor(target) {
   return target === 'pro-notify' ? $('pro-notify') : $('panel-' + target);
 }
+const OPT_SECTIONS = ['appearance', 'auth', 'channels', 'notify', 'translate', 'pro-notify', 'backup', 'license'];
+const OPT_SECTION_ALIASES = { pro: 'pro-notify', advanced: 'pro-notify', translation: 'translate', notification: 'notify', channel: 'channels', proLicense: 'license', authorization: 'auth' };
+let optSwitchSeq = 0;
 function optShowSection(target) {
+  target = OPT_SECTION_ALIASES[target] || target;
+  if (!OPT_SECTIONS.includes(target)) return;
   const panel = optPanelFor(target);
   if (!panel) return;
+  const seq = ++optSwitchSeq;
   optCurrentSection = target;
-  document.querySelectorAll('.opt-panel').forEach((p) => { p.hidden = p !== panel; });
+  try { history.replaceState(null, '', location.pathname + '?section=' + target); } catch (_) {}
   document.querySelectorAll('#optNav button[data-target]').forEach((b) => {
     b.classList.toggle('on', b.dataset.target === target);
   });
-  window.scrollTo({ top: 0 });
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (seq !== optSwitchSeq) return;
+    document.querySelectorAll('.opt-panel').forEach((p) => { p.hidden = p !== panel; });
+    window.scrollTo({ top: 0 });
+  }));
 }
 function optBindNav() {
   document.querySelectorAll('#optNav button[data-target]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const q = $('optSearch');
-      if (q) q.value = '';
-      document.querySelectorAll('#optNav button[data-target]').forEach((b) => { b.hidden = false; });
-      optShowSection(btn.dataset.target);
-    });
-  });
-  const q = $('optSearch');
-  if (q) q.addEventListener('input', () => {
-    const query = q.value.trim().toLowerCase();
-    // 只篩選左導覽，不同時攤開多個面板（維持直接切換、一頁一區）
-    document.querySelectorAll('#optNav button[data-target]').forEach((b) => {
-      const panel = optPanelFor(b.dataset.target);
-      const hit = !query || b.textContent.toLowerCase().includes(query)
-        || (panel && panel.textContent.toLowerCase().includes(query));
-      b.hidden = !hit;
-    });
+    btn.addEventListener('click', () => optShowSection(btn.dataset.target));
   });
   const wanted = new URLSearchParams(location.search).get('section');
-  if (wanted && optPanelFor(wanted)) optShowSection(wanted);
+  if (wanted) optShowSection(wanted);
 }
 
-/* ---------- settings load/save (same fields/messages as popup) ---------- */
 function optMigratePrefix(value, isRaw) {
   const text = String(value || '');
   if (isRaw === true) return text;
@@ -256,7 +249,6 @@ function optBindSettings() {
     .forEach((id) => { const el = $(id); if (el) el.addEventListener('change', optSaveSettings); });
 }
 
-/* ---------- translation seg / prefix preview ---------- */
 function optSyncTranslationSegs() {
   const locked = proUnlockedState !== true;
   const bots = $('translationTranslateBots');
@@ -332,7 +324,6 @@ function optBindTranslationSegs() {
   });
 }
 
-/* ---------- auth / channels ---------- */
 async function optCheckAuth() {
   const res = await sendMessage({ type: 'auth:check' });
   const authorized = res?.authorized === true;
@@ -497,7 +488,6 @@ function optBindChannels() {
   });
 }
 
-/* ---------- backup export/import (Drive panel: drive-backup.js) ---------- */
 function optBindBackup() {
   $('exportSettings')?.addEventListener('click', async () => {
     const res = await sendMessage({ type: 'settings:export' });
@@ -543,7 +533,6 @@ function optBindBackup() {
   });
 }
 
-/* ---------- Pro license + bind gate (same flow as popup) ---------- */
 function optLicMessage(text, isError) {
   const el = $('licMessage');
   if (!el) return;
@@ -579,11 +568,6 @@ function optRenderSummary(s) {
   if (exceptions > 0) parts.push(t('proSummaryExceptions', [String(exceptions)]));
   el.textContent = parts.join(' · ');
 }
-/* Binding-check timeout fallback (same as popup): if pro:status stays
-   unresolved (restorePending / no response), retry a few times, then stop
-   showing "checking" forever — re-enable sign-in, show the skip link and a
-   timeout note so the key can still be entered. Background polling keeps
-   running, so a late resolution still updates the UI. */
 function optSendWithTimeout(msg, ms) {
   return Promise.race([
     sendMessage(msg),
@@ -870,3 +854,5 @@ document.addEventListener('DOMContentLoaded', async () => {
   optLoadKickChannels();
   optRefreshLicense();
 });
+
+(function(){function init(){var b=document.getElementById('backToTop');if(!b)return;var tick=false;function sync(){tick=false;b.classList.toggle('show',window.scrollY>120);if(b.title)b.setAttribute('aria-label',b.title);}window.addEventListener('scroll',function(){if(!tick){tick=true;requestAnimationFrame(sync);}},{passive:true});sync();b.addEventListener('click',function(){var reduce=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;window.scrollTo({top:0,behavior:reduce?'auto':'smooth'});});}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();})();

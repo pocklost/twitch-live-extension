@@ -1520,7 +1520,7 @@ const translationService = {
       this._cacheSaveTimer = null;
       try {
         const entries = Array.from(translatorState.cache.entries()).slice(-1500);
-        chrome.storage.local.set({ [CACHE_STORAGE_KEY]: entries });
+        chrome.storage.local.set({ [CACHE_STORAGE_KEY]: entries }).catch(() => {});
       } catch (_) {}
     }, 15000);
   },
@@ -4004,7 +4004,7 @@ const controlSystem = {
         inputPreview: translatorState.inputPreviewManualOff !== true,
         inputPreviewManualOff: translatorState.inputPreviewManualOff === true
       }
-    }));
+    }).catch(() => {}));
   },
 
   loadSettings() {
@@ -4268,7 +4268,7 @@ const inputPreview = {
       chrome.storage.local.set({
         tsn_input_preview_annotation_v2: this.annotation,
         tsn_input_preview_lang_by_channel: this.langByChannel
-      });
+      }).catch(() => {});
     } catch (_) {}
   },
   languageName(code) {
@@ -4398,7 +4398,7 @@ const inputPreview = {
     btn.textContent = this.strings().translate;
     btn.title = this.strings().title;
     btn.setAttribute('aria-label', this.strings().title);
-    btn.style.cssText = 'position:fixed;z-index:99998;display:none;height:28px;padding:0 14px;border:0;border-radius:999px;background:#9147ff;color:#fff;font-size:12.5px;font-weight:700;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.45);line-height:28px;text-align:center;white-space:nowrap;';
+    btn.style.cssText = 'position:fixed;z-index:99998;display:none;height:28px;padding:0 14px;border:0;border-radius:999px;background:#9147ff;color:#fff;font-size:12.5px;font-weight:700;cursor:pointer;line-height:28px;text-align:center;white-space:nowrap;';
     btn.addEventListener('mousedown', (e) => e.preventDefault());
     btn.addEventListener('click', () => { this.dismissedText = ''; this.update(true); });
     document.body.appendChild(btn);
@@ -4414,12 +4414,18 @@ const inputPreview = {
     const strings = this.strings();
     if (btn.textContent !== strings.translate) btn.textContent = strings.translate;
     if (btn.title !== strings.title) { btn.title = strings.title; btn.setAttribute('aria-label', strings.title); }
+    const room = this.chatRoom();
+    const send = room?.querySelector?.('[data-a-target="chat-send-button"]') || document.querySelector('[data-a-target="chat-send-button"]');
+    const sendRect = send?.getBoundingClientRect();
+    if (sendRect && sendRect.width > 0 && sendRect.height > 0) {
+      btn.style.left = `${Math.max(8, sendRect.left - 8 - btn.offsetWidth)}px`;
+      btn.style.top = `${sendRect.top + (sendRect.height - 28) / 2}px`;
+      return;
+    }
     const box = this.input.closest?.('.chat-wysiwyg-input-box, .chat-input__textarea') || this.input;
     const r = box.getBoundingClientRect();
-    const rightGap = box === this.input ? 8 : 44;
-    const left = r.right - rightGap - btn.offsetWidth;
-    btn.style.left = `${Math.max(r.left + 8, Math.min(left, window.innerWidth - btn.offsetWidth - 8))}px`;
-    btn.style.top = `${r.top + Math.max(4, (Math.min(r.height, 44) - 28) / 2)}px`;
+    btn.style.left = `${Math.max(r.left + 8, r.right - btn.offsetWidth)}px`;
+    btn.style.top = `${r.bottom + 6}px`;
   },
   renderAnnotation() {
     if (!this.bar) return;
@@ -5001,10 +5007,7 @@ tsnSafe(()=>chrome.runtime.onMessage.addListener((message, sender, sendResponse)
   window.addEventListener('focus', sendTick);
 })();
 
-// Custom font (Pro) for the whole Twitch page: only override Twitch
-// --font-base/--font-display variables (universal fallback broke icon fonts).
 (function(){
-  // 少數字體沒有 400 字重，裸 family 會被 css2 回 text/html 錯誤頁（MIME 錯誤）；依字重組參數，失敗記住不再重試刷屏。
   const NO400={Buda:'300',Molle:'400i',Sunflower:'300 500 700',UnifrakturCook:'700'};
   let failedFontHref='';
   function googleFontCssHref(family,weights){

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extensionName__",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "description": "__MSG_extensionDescription__",
   "default_locale": "en",
   "icons": {
@@ -19,8 +19,19 @@
     "notifications",
     "alarms",
     "identity",
-    "offscreen"
+    "offscreen",
+    "unlimitedStorage",
+    "declarativeNetRequestWithHostAccess"
   ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "clips_embed",
+        "enabled": true,
+        "path": "rules.json"
+      }
+    ]
+  },
   "oauth2": {
     "client_id": "1011595612073-unqnsubnio10i4oog79etgfh5ctg8o87.apps.googleusercontent.com",
     "scopes": [
@@ -33,6 +44,7 @@
     "https://api.twitch.tv/*",
     "https://id.twitch.tv/*",
     "https://www.twitch.tv/*",
+    "https://clips.twitch.tv/*",
     "https://gql.twitch.tv/*",
     "https://translate.googleapis.com/*",
     "https://edge.microsoft.com/*",
@@ -105,7 +117,7 @@
     }
   ],
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; media-src 'self' blob: https://usher.ttvnw.net https://*.ttvnw.net; connect-src 'self' https://api.twitch.tv https://id.twitch.tv https://gql.twitch.tv https://usher.ttvnw.net https://*.ttvnw.net https://api.kick.com https://id.kick.com https://translate.googleapis.com https://edge.microsoft.com https://api-edge.cognitive.microsofttranslator.com https://www.googleapis.com https://oauth2.googleapis.com https://payhip.com https://fonts.google.com https://fonts.googleapis.com; frame-ancestors 'none'; base-uri 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; default-src 'self';"
+    "extension_pages": "script-src 'self'; object-src 'self'; media-src 'self' blob: https://usher.ttvnw.net https://*.ttvnw.net https://clips-media-assets2.twitch.tv https://production.assets.clips.twitchcdn.net https://static-cdn.jtvnw.net; frame-src https://clips.twitch.tv https://player.twitch.tv; connect-src 'self' https://production.assets.clips.twitchcdn.net https://clips-media-assets2.twitch.tv https://static-cdn.jtvnw.net https://clips.twitch.tv https://api.twitch.tv https://id.twitch.tv https://gql.twitch.tv https://usher.ttvnw.net https://*.ttvnw.net https://api.kick.com https://id.kick.com https://translate.googleapis.com https://edge.microsoft.com https://api-edge.cognitive.microsofttranslator.com https://www.googleapis.com https://oauth2.googleapis.com https://payhip.com https://fonts.google.com https://fonts.googleapis.com; frame-ancestors 'none'; base-uri 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; default-src 'self';"
   },
   "minimum_chrome_version": "116",
   "options_page": "options.html"

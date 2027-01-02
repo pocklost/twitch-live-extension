@@ -4,10 +4,13 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title data-i18n="extensionTitle">Twitch Live</title>
+    <script src="popup-init.js"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@300;400;500;700&display=swap" rel="stylesheet">
     <style>
+html.tsn-i18n-pending [data-i18n],html.tsn-i18n-pending [data-i18n-placeholder]{visibility:hidden!important}
+
       * { 
         box-sizing: border-box; 
         margin: 0;
@@ -1710,13 +1713,17 @@
       .clips-list .vod-views::before { content: '·'; margin-right: 4px; }
       .clips-list .insights-empty, .clips-list .insights-skeleton-bar { grid-column: 1 / -1; width: 100%; }
       .clips-list .insights-skeleton-bar { margin: 0; }
-      .clips-list .weekly-more-btn { grid-column: 1 / -1; margin-top: 0; }
+      .clips-list .clips-infinite-sentinel { grid-column: 1 / -1; height: 1px; }
+      .clips-list .vod-thumbnail { position: relative; }
+      .clips-list .clip-time-bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; padding: 18px 10px 8px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.82)); color: #fff; font-size: calc(11.5px * var(--tsn-font-scale,1)); font-weight: 600; line-height: 1.35; display: flex; align-items: center; gap: 5px; white-space: nowrap; pointer-events: none; }
+      .clips-list .clip-time-bar svg { width: 13px; height: 13px; flex: none; }
+      .clips-list .vod-duration-badge { z-index: 2; }
       .follower-delta-up { color: #00c853; }
       .follower-delta-down { color: #ff6b6b; }
       .weekly-rank-row { margin-top: 10px; }
       .weekly-rank-head { display: flex; align-items: center; gap: 8px; }
-      .weekly-rank-name { font-size: calc(13px * var(--tsn-font-scale,1)); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .weekly-rank-val { font-size: calc(12px * var(--tsn-font-scale,1)); color: var(--text-muted); white-space: nowrap; }
+      .weekly-rank-name { font-size: calc(13px * var(--tsn-font-scale,1)); flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .weekly-rank-val { font-size: calc(12px * var(--tsn-font-scale,1)); color: var(--text-muted); white-space: nowrap; margin-left: auto; }
       .weekly-rank-track { height: 6px; background: var(--bg-tertiary); border-radius: 3px; margin: 5px 0 0 32px; }
       .weekly-rank-fill { height: 100%; background: #9146ff; border-radius: 3px; }
       .weekly-more-btn { display: block; margin: 10px auto 0; background: none; border: none; color: var(--primary, #9146ff); font-size: calc(12px * var(--tsn-font-scale,1)); cursor: pointer; padding: 4px 8px; }
@@ -1738,7 +1745,8 @@
       .insights-record-desc { font-size: calc(11px * var(--tsn-font-scale,1)); color: var(--text-muted); margin-top: 1px; }
       .insights-card-desc { font-size: calc(12px * var(--tsn-font-scale,1)); color: var(--text-secondary); margin-top: 2px; }
       .insights-stage { position: relative; }
-      .insights-grayed { filter: grayscale(1); opacity: 0.5; pointer-events: none; }
+      .insights-grayed { filter: blur(28px) saturate(.3); opacity: .55; pointer-events: none; }
+      .insights-stage:has(.insights-grayed) { overflow: hidden; border-radius: 20px; }
       .insights-overlay { position: fixed; left: 16px; right: 16px; top: 43%; transform: translateY(-50%); z-index: 30; display: flex; justify-content: center; pointer-events: none; }
       .schedule-container { position: relative; }
       .schedule-container.schedule-noscroll::after { content: ''; position: absolute; left: 0; right: 0; top: 96px; bottom: 0; z-index: 29; pointer-events: none; background: linear-gradient(to bottom, rgba(0,0,0,0), rgba(0,0,0,0.6) 28px, rgba(0,0,0,0.6)); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
@@ -1746,10 +1754,16 @@
       .insights-message { margin-top: 8px; padding: 8px 12px; border: 1px solid rgba(233, 25, 60, 0.35); border-radius: 8px; font-size: calc(12px * var(--tsn-font-scale,1)); line-height: 1.5; background: rgba(233, 25, 60, 0.1); color: #e9193c; }
       .insights-message[hidden] { display: none; }
       .insights-overlay[hidden] { display: none; }
+      html.pro-known-unlocked .insights-overlay { display: none !important; }
+      html.pro-known-unlocked .insights-grayed, html.pro-known-unlocked #scheduleMain.schedule-grayed { filter: none; opacity: 1; pointer-events: auto; }
+      html.pro-known-unlocked .schedule-container.schedule-noscroll { overflow-y: auto; }
+      html.pro-known-unlocked .schedule-container.schedule-noscroll::after { display: none; }
       .insights-overlay-card { background: var(--bg-secondary); border: 1px solid var(--border-light); border-radius: 20px; padding: 18px; width: 100%; box-shadow: var(--shadow-medium); }
       .insights-overlay-title { display: flex; align-items: center; gap: 7px; font-size: calc(15px * var(--tsn-font-scale,1)); font-weight: 700; margin-bottom: 8px; }
-      .insights-overlay-title svg { color: var(--primary); flex: none; }
+      .insights-overlay-title svg { color: var(--text-muted); flex: none; }
       .insights-overlay-card p { font-size: calc(12.5px * var(--tsn-font-scale,1)); color: var(--text-muted); line-height: 1.5; margin: 0 0 14px; }
+      .insights-overlay { top: 50%; }
+      .insights-overlay-card { max-height: calc(100vh - 24px); overflow-y: auto; }
       .insights-overlay-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
       .insights-overlay-actions button { width: 100%; height: 38px; border-radius: 12px; font-size: calc(13px * var(--tsn-font-scale,1)); font-weight: 600; cursor: pointer; }
       .insights-overlay-actions .btn-primary { border: none; }
@@ -1774,6 +1788,7 @@
       .channel-picker-btn svg { flex: none; color: var(--text-muted); }
       .picker-avatar { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; flex: none; }
       .picker-avatar-fallback { width: 24px; height: 24px; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center; background: var(--primary); color: #fff; font-size: calc(11px * var(--tsn-font-scale,1)); font-weight: 700; }
+      .picker-avatar-fallback svg { width: 54%; height: 54%; flex: none; }
       .picker-overlay { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center; padding: 16px; }
       .insights-delete-row { margin-bottom: 12px; }
       .insights-delete-btn { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; border: 1px solid var(--border-light); background: var(--bg-secondary); color: #e9193c; font-size: calc(13px * var(--tsn-font-scale,1)); font-weight: 600; padding: 11px 0; border-radius: 14px; cursor: pointer; transition: border-color .15s, background .15s; }
@@ -1801,6 +1816,13 @@
       .picker-meta-live { color: #e9193c; font-weight: 600; }
       .picker-row-meta svg { flex: none; }
       .picker-empty { font-size: calc(13px * var(--tsn-font-scale,1)); color: var(--text-secondary); text-align: center; padding: 18px 0; }
+      .picker-row.excluded .picker-row-name, .picker-row.excluded .picker-row-meta, .picker-row.excluded .picker-avatar, .picker-row.excluded .picker-avatar-fallback { opacity: .45; }
+      .picker-row-eye { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; color: var(--text-muted); cursor: pointer; }
+      .picker-row-eye:hover { color: var(--text-primary); background: var(--bg-tertiary); }
+      .picker-row-eye svg { width: 16px; height: 16px; }
+      .clips-picker-excluded-bar { display: flex; align-items: center; gap: 8px; padding: 2px 8px 8px; font-size: calc(12px * var(--tsn-font-scale,1)); color: var(--text-muted); }
+      .clips-picker-restore-all { margin-left: auto; border: 0; background: transparent; color: var(--primary); font: inherit; font-weight: 600; cursor: pointer; padding: 2px 4px; }
+      .clips-picker-restore-all:hover { text-decoration: underline; }
       .chart-wrap { width: 100%; position: relative; }
       .chart-wrap svg { width: 100%; height: auto; display: block; }
       .trend-grid { stroke: var(--border-light); stroke-width: 1; stroke-dasharray: 3 4; }
@@ -1816,6 +1838,7 @@
       .trend-bar { fill: var(--primary); opacity: 0.85; }
       .trend-bar-hover { opacity: 1; fill: #b388ff; }
       .trend-bar-empty { fill: var(--bg-tertiary); }
+      .trend-no-data { font-size: calc(13px * var(--tsn-font-scale,1)); font-weight: 600; fill: var(--text-muted); }
       .trend-bar-label { font-size: calc(10px * var(--tsn-font-scale,1)); font-weight: 700; fill: var(--text-secondary); }
       .schedule-container { height: calc(100vh - 50px); overflow-y: auto; padding: 12px; box-sizing: border-box; overflow-x: hidden; }
       #overviewStats .insights-container { height: auto; overflow: visible; padding: 0; }
@@ -1827,9 +1850,13 @@
       .schedule-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 6px 2px 0; }
       .schedule-subtab { flex: 1; border: none; background: none; color: var(--text-secondary); font-size: calc(12.5px * var(--tsn-font-scale,1)); font-weight: 600; padding: 6px 0; border-radius: 999px; cursor: pointer; }
       .schedule-subtab.active { background: var(--primary); color: #fff; }
-      .overview-subtabs { border-radius: 14px; padding: 4px; margin-bottom: 8px; }
-      .overview-subtabs .schedule-subtab { border-radius: 10px; padding: 8px 2px; font-size: calc(12.5px * var(--tsn-font-scale,1)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .15s, color .15s; }
+      .overview-subtabs { height: 44px; box-sizing: border-box; border-radius: 14px; padding: 4px; margin-bottom: 8px; }
+      .overview-subtabs .schedule-subtab { flex: 1; min-width: 0; border-radius: 10px; padding: 9px 2px; font-size: calc(13px * var(--tsn-font-scale,1)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .15s, color .15s; }
       .overview-subtabs .schedule-subtab.active { background: var(--text-primary); color: var(--bg-primary); }
+      .overview-subtabs-row { display: flex; gap: 8px; align-items: stretch; height: 44px; margin-bottom: 8px; }
+      .overview-subtabs-row .overview-subtabs { flex: 1; min-width: 0; margin-bottom: 0; }
+      .overview-open-btn { width: 44px; height: 44px; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; justify-content: center; border: none; background: var(--bg-tertiary); color: var(--text-secondary); border-radius: 14px; cursor: pointer; transition: background .15s, color .15s; }
+      .overview-open-btn:hover { background: var(--border-medium); color: var(--text-primary); }
       .translation-scope-seg, .translation-style-seg { order: 2; display: flex; gap: 4px; width: 196px; flex-shrink: 0; background: var(--bg-tertiary); border-radius: 12px; padding: 3px; box-sizing: border-box; }
       .translation-scope-seg button, .translation-style-seg button { flex: 1; min-width: 0; border: none; background: none; color: var(--text-secondary); font-size: calc(12.5px * var(--tsn-font-scale,1)); font-weight: 600; padding: 6px 2px; border-radius: 9px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .15s ease, color .15s ease; }
       .translation-scope-seg button.active, .translation-style-seg button.active { background: var(--text-primary); color: var(--bg-primary); }
@@ -1890,7 +1917,8 @@
       .schedule-refresh { background: none; border: none; color: var(--text-muted); font-size: calc(11.5px * var(--tsn-font-scale,1)); cursor: pointer; padding: 2px 0; }
       .schedule-refresh:hover { color: var(--text-secondary); }
       .schedule-refresh:disabled { opacity: .5; cursor: default; }
-      #scheduleMain.schedule-grayed { filter: grayscale(1); opacity: .5; pointer-events: none; }
+      #scheduleMain.schedule-grayed { filter: blur(28px) saturate(.3); opacity: .55; pointer-events: none; }
+      .schedule-container:has(#scheduleMain.schedule-grayed) { overflow: hidden; border-radius: 20px; }
       .trend-cross { stroke: var(--text-muted); stroke-width: 1; stroke-dasharray: 3 3; }
       .trend-hover-dot { fill: var(--primary); stroke: var(--bg-secondary); stroke-width: 2; }
       #insightsChart { position: relative; }
@@ -1898,6 +1926,47 @@
       .trend-tip-lbl { font-size: calc(11px * var(--tsn-font-scale,1)); color: var(--text-secondary); }
       .trend-tip-num { font-size: calc(15px * var(--tsn-font-scale,1)); font-weight: 700; line-height: 1.25; }
       .trend-tip-sub { font-size: calc(11px * var(--tsn-font-scale,1)); color: var(--text-secondary); }
+
+      .trend-week-nav { display:grid; grid-template-columns:1fr 1fr 1fr; align-items:center; gap:6px; width:100%; box-sizing:border-box; margin:8px auto 2px; background:var(--bg-secondary); border:1px solid var(--border-light); border-radius:999px; padding:4px; }
+      .trend-week-btn { flex:1; display:inline-flex; align-items:center; justify-content:center; gap:2px; border:none; background:var(--bg-tertiary); border-radius:999px; color:var(--text-secondary); font-size:calc(12.5px * var(--tsn-font-scale,1)); font-weight:600; line-height:1.3; cursor:pointer; padding:7px 0; font-family:inherit; white-space:nowrap; }
+      .trend-week-btn:hover:not(:disabled) { color:var(--text-primary); background:var(--bg-secondary); }
+      .trend-week-btn:disabled { opacity:.35; cursor:default; }
+      .trend-week-label { text-align:center; padding:6px 0; min-width:0; }
+      .trend-week-btn svg { width:calc(15px * var(--tsn-font-scale,1)); height:calc(15px * var(--tsn-font-scale,1)); flex:none; }
+      .trend-week-label b { display:block; font-size:calc(13px * var(--tsn-font-scale,1)); color:var(--text-primary); font-weight:700; line-height:1.3; }
+      .trend-week-label small { display:none; }
+      .clips-week-nav { margin:2px auto 10px; grid-template-columns:auto minmax(0,1fr) auto; }
+
+      .clips-toolbar { display:none; }
+      .clips-toolbar .clips-week-nav { flex:1 1 100%; min-width:0; margin:0; background:transparent; border:0; padding:0; }
+      .clips-toolbar .clips-sort-seg { margin-left:auto; }
+      .clips-search-row { display:flex; align-items:center; gap:6px; margin:0 auto 10px; box-sizing:border-box; }
+      .clips-search-row .clips-search { flex:1 1 auto; min-width:0; background:var(--bg-secondary); border:1px solid var(--border-light); }
+      .clips-search-row .clips-refresh-btn { background:var(--bg-secondary); border:1px solid var(--border-light); }
+      .clips-streamer.channel-picker-btn { width:auto; flex:0 1 auto; min-width:0; max-width:240px; height:38px; margin:0; padding:0 10px 0 7px; gap:7px; box-sizing:border-box; }
+      .clips-streamer .picker-avatar, .clips-streamer .picker-avatar-fallback { width:24px; height:24px; }
+      .clips-streamer .picker-name { flex:0 1 auto; }
+      .clips-streamer-count { flex:none; font-size:calc(11.5px * var(--tsn-font-scale,1)); font-weight:500; color:var(--text-muted); white-space:nowrap; font-variant-numeric:tabular-nums; }
+      .clips-search { display:flex; align-items:center; gap:7px; flex:0 1 220px; min-width:140px; box-sizing:border-box; height:38px; padding:0 14px; background:var(--bg-tertiary); border-radius:999px; color:var(--text-muted); }
+      .clips-search:focus-within { outline:1px solid var(--primary); }
+      .clips-search svg { width:16px; height:16px; flex:none; }
+      .clips-search input { flex:1 1 auto; min-width:0; border:0; outline:0; background:transparent; color:var(--text-primary); font:inherit; font-size:calc(13px * var(--tsn-font-scale,1)); }
+      .clips-search input::placeholder { color:var(--text-muted); }
+      .clips-sort-seg { display:inline-flex; align-items:center; flex:none; width:176px; height:38px; box-sizing:border-box; background:var(--bg-tertiary); border-radius:999px; padding:3px; gap:2px; }
+      .clips-sort-seg button { display:inline-flex; align-items:center; justify-content:center; flex:1 1 0; min-width:0; gap:5px; height:100%; padding:0 8px; border:0; background:transparent; color:var(--text-muted); font:inherit; font-size:calc(12.5px * var(--tsn-font-scale,1)); font-weight:600; border-radius:999px; cursor:pointer; white-space:nowrap; }
+      .clips-sort-seg button svg { width:14px; height:14px; flex:none; }
+      .clips-sort-seg button.active { background:var(--text-primary); color:var(--bg-primary); }
+      .clips-refresh-btn { flex:none; width:38px; height:38px; box-sizing:border-box; border:0; border-radius:999px; background:var(--bg-tertiary); color:var(--text-secondary); display:inline-flex; align-items:center; justify-content:center; cursor:pointer; padding:0; }
+      .clips-refresh-btn svg { width:16px; height:16px; flex:none; }
+      .clips-refresh-btn:hover:not(:disabled) { color:var(--text-primary); }
+      .clips-refresh-btn:disabled { cursor:default; opacity:.75; }
+      .clips-refresh-btn.spinning svg { animation:clips-refresh-spin .8s linear infinite; }
+      @keyframes clips-refresh-spin { to { transform:rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .clips-refresh-btn.spinning svg { animation:none; } }
+      @media (max-width:640px) { .clips-streamer.channel-picker-btn { max-width:170px; } }
+      .clips-week-nav .trend-week-btn { padding:7px 12px; }
+      .clips-loading-text { grid-column:1 / -1; text-align:center; color:var(--text-secondary); font-size:calc(12.5px * var(--tsn-font-scale,1)); padding:4px 0 2px; }
+      .clips-week-nav .trend-week-label small { display:block; font-size:calc(10.5px * var(--tsn-font-scale,1)); color:var(--text-muted); line-height:1.3; white-space:nowrap; }
       .trend-days { display: flex; margin-top: 5px; padding-left: 9.2%; }
       .insights-range-seg { margin: 10px 0; }
       .trend-days span { flex: 1; text-align: center; font-size: calc(10px * var(--tsn-font-scale,1)); color: var(--text-muted); }
@@ -3188,13 +3257,10 @@
         font-size: calc(10.5px * var(--tsn-font-scale,1)); font-weight: 600; padding: 2px 7px; border-radius: 999px;
       }
       .pro-badge {
-        display: inline-flex; align-items: center; gap: 3px; margin-left: 8px;
-        white-space: nowrap; flex-shrink: 0;
-        background: var(--primary, #9146ff); color: #fff;
-        font-size: calc(10px * var(--tsn-font-scale,1)); font-weight: 800; letter-spacing: 0.04em;
-        padding: 2px 7px; border-radius: 999px; vertical-align: middle;
+        display: inline-flex; align-items: center; margin-left: 8px;
+        flex-shrink: 0; color: var(--text-muted); vertical-align: middle;
       }
-      .pro-badge svg { width: 11px; height: 11px; flex-shrink: 0; }
+      .pro-badge svg { width: 13px; height: 13px; flex-shrink: 0; }
       .pro-badge[hidden] { display: none; }
       .pro-status-row { font-size: calc(12.5px * var(--tsn-font-scale,1)); color: var(--text-muted); line-height: 1.5; }
       .pro-license-row { display: flex; gap: 8px; align-items: center; }
@@ -3546,12 +3612,14 @@
       .custom-font-card{position:relative}
       .custom-font-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;font-size:calc(13.5px * var(--tsn-font-scale,1));color:var(--text-primary)}
       .custom-font-label{display:inline-flex;align-items:center;gap:8px;min-width:0}
-      /* 主題／擴充語言框固定寬；自訂字體框依字體名長度自動寬，不設固定寬度 */
       #themeMode,#extensionLanguage{width:200px !important;height:calc(38px * var(--tsn-font-scale,1)) !important;line-height:1.2;flex-shrink:0;box-sizing:border-box;margin-left:0 !important;padding:7px 10px;font-size:calc(13.5px * var(--tsn-font-scale,1))}
       .custom-font-select{order:2;width:auto;height:calc(38px * var(--tsn-font-scale,1));line-height:1.2;box-sizing:border-box;margin-left:0;padding:7px 10px;font-size:calc(13.5px * var(--tsn-font-scale,1));display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--bg-tertiary);border:none;border-radius:10px;color:var(--text-primary);cursor:pointer;text-align:left}
       .custom-font-select:hover{outline:2px solid var(--primary);outline-offset:0}
       .custom-font-select .custom-font-chevron{flex:none;color:var(--text-secondary);font-size:calc(11px * var(--tsn-font-scale,1));transition:transform .15s ease}
       #customFontCurrent{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.legal-nav-row{display:flex;align-items:center;gap:9px;color:var(--text-secondary);text-decoration:none;padding:9px 10px;border-radius:10px;font-size:calc(13.5px * var(--tsn-font-scale,1));text-align:left}.legal-nav-row:hover{background:var(--bg-tertiary);color:var(--text-primary)}.legal-nav-row svg{flex:none;color:var(--text-muted)}.legal-nav-row:hover svg{color:var(--primary)}.legal-nav-row .opt-ext{margin-left:auto}.section-title .opt-ext{margin-left:auto;color:var(--text-muted)}
+
+.unfollowed-tag{flex:none;font-size:calc(11px * var(--tsn-font-scale,1));color:var(--text-muted);border:1px solid var(--border-light);border-radius:999px;padding:1px 7px;white-space:nowrap}
 </style>
   </head>
   <body>
@@ -3747,12 +3815,15 @@
             <span id="scheduleLastUpdate"></span>
           </div>
         </div>
-        <div class="schedule-container" id="scheduleContainer">
+        <div class="schedule-container schedule-noscroll" id="scheduleContainer">
+          <div class="overview-subtabs-row">
           <div class="schedule-subtabs overview-subtabs">
             <button type="button" class="schedule-subtab active" id="scheduleSubStats" data-i18n="proInsightsTab">Stats</button>
-            <button type="button" class="schedule-subtab" id="scheduleSubClips" data-i18n="proClipsWeeklyTab">Clips weekly</button>
-            <button type="button" class="schedule-subtab" id="scheduleSubOfficial" data-i18n="proScheduleOfficialTab">Official schedule</button>
-            <button type="button" class="schedule-subtab" id="scheduleSubTypical" data-i18n="proScheduleTypicalTab">Typical start</button>
+            <button type="button" class="schedule-subtab" id="scheduleSubClips" data-i18n="proClipsTabShort">Clips</button>
+            <button type="button" class="schedule-subtab" id="scheduleSubOfficial" data-i18n="proScheduleOfficialTab">Schedule</button>
+            <button type="button" class="schedule-subtab" id="scheduleSubTypical" data-i18n="proScheduleTypicalTabShort">Typical</button>
+          </div>
+            <button type="button" class="overview-open-btn" id="openOverviewPageBtn" title="overview.html"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></button>
           </div>
           <div id="overviewStats">
         <div class="insights-container">
@@ -3761,7 +3832,7 @@
             <div class="insights-record-title" data-i18n="proInsights">Data insights</div>
             <label class="toggle-switch"><input type="checkbox" id="insightsRecord" checked /><span class="toggle-slider"></span></label>
           </div>
-          <div id="insightsMain" hidden>
+          <div id="insightsMain" class="insights-grayed" hidden>
             <div class="insights-card" id="insightsTrendCard">
               <div class="insights-card-title weekly-title-row"><span data-i18n="proInsightsTrend">Viewer trend</span><span class="weekly-range" id="trendRange"></span><button type="button" class="export-icon-btn" id="trendExportBtn" data-i18n-title="proTrendExport"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button></div>
               <button type="button" class="channel-picker-btn" id="insightsChannelBtn">
@@ -3770,6 +3841,7 @@
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
               </button>
               <div class="chart-wrap" id="insightsChart"></div>
+              <div class="trend-week-nav"><button type="button" class="trend-week-btn" id="trendWeekPrev" data-i18n-title="proTrendPrevWeek" aria-label="Previous week"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg> <span data-i18n="proTrendPrevWeek">上一週</span></button><span class="trend-week-label"><b id="trendWeekLabel"></b><small id="trendWeekDate"></small></span><button type="button" class="trend-week-btn" id="trendWeekNext" data-i18n-title="proTrendNextWeek" aria-label="Next week" disabled><span data-i18n="proTrendNextWeek">下一週</span> <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></div>
               <div class="schedule-subtabs insights-range-seg" id="insightsRangeSeg">
                 <button type="button" class="schedule-subtab active" data-range="7" data-i18n="proInsightsRange7">7 days</button>
                 <button type="button" class="schedule-subtab" data-range="14" data-i18n="proInsightsRange14">14 days</button>
@@ -3781,20 +3853,21 @@
             <div class="insights-card" id="weeklyReportCard">
               <div class="insights-card-title weekly-title-row"><span data-i18n="proWeeklyReport">Weekly report</span><span class="weekly-range" id="weeklyRange"></span><span class="weekly-delta-pill" id="weeklyDelta" hidden></span><button type="button" class="export-icon-btn" id="weeklyExportBtn" data-i18n-title="proWeeklyExport"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button></div>
               <div id="weeklyReportBody"></div>
+              <div class="trend-week-nav" id="weeklyWeekNav"><button type="button" class="trend-week-btn" id="weeklyWeekPrev" data-i18n-title="proTrendPrevWeek" aria-label="Previous week"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg> <span data-i18n="proTrendPrevWeek">上一週</span></button><span class="trend-week-label"><b id="weeklyWeekLabel"></b><small id="weeklyWeekDate"></small></span><button type="button" class="trend-week-btn" id="weeklyWeekNext" data-i18n-title="proTrendNextWeek" aria-label="Next week" disabled><span data-i18n="proTrendNextWeek">下一週</span> <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></div>
             </div>
             <div class="insights-delete-row"><button type="button" class="insights-delete-btn" id="insightsDeleteBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M10 11v6M14 11v6"/></svg><span data-i18n="proInsightsDelete">Delete records</span></button></div>
             <div class="insights-card" id="insightsRecordOffCard" hidden>
               <div class="insights-empty" data-i18n="proInsightsRecordOff">Recording is off. Turn it on to start collecting data.</div>
             </div>
           </div>
-          <div class="insights-overlay" id="insightsOverlay" hidden>
+          <div class="insights-overlay" id="insightsOverlay">
             <div class="insights-overlay-card">
               <div class="insights-overlay-title">
-                <span data-i18n="proUnlockTitle">Advanced features</span><span class="pro-badge">PRO</span>
+                <span data-i18n="proUnlockTitle">Advanced features</span><span class="pro-badge" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
               </div>
               <p id="insightsUnlockCta" data-i18n="proInsightsUnlockCta">Buy Pro or enter a license key to unlock.</p>
               <div class="bind-gate" id="insightsBindGate">
-                <span class="bind-gate-note" data-i18n="proBindHint">Sign in to Google first — your key binds to your account on activation.</span>
+                <span class="bind-gate-note" data-i18n="proBindHint">Sign in to Google before activating. Your key will bind to your account, so switching computers needs no reset.</span>
                 <button type="button" class="bind-signin-btn" id="insightsBindSignInBtn"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg><span data-i18n="proBindSignInBtn">Connect Google</span></button>
                 <span class="bind-skip-link" id="insightsBindSkip" data-i18n="proBindSkip">Enter key without signing in</span>
               </div>
@@ -3832,17 +3905,19 @@
           </div>
           <div id="overviewClips" hidden>
             <div class="insights-stage">
-              <div id="clipsMain">
+              <div id="clipsMain" class="insights-grayed">
+            <div class="clips-toolbar"><div class="trend-week-nav clips-week-nav"><button type="button" class="trend-week-btn" id="clipsWeekPrev" data-i18n-title="proTrendPrevWeek" aria-label="Previous week"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg> <span data-i18n="proTrendPrevWeek">上一週</span></button><span class="trend-week-label"><b id="clipsWeekLabel"></b><small id="clipsWeekDate"></small></span><button type="button" class="trend-week-btn" id="clipsWeekNext" data-i18n-title="proTrendNextWeek" aria-label="Next week" disabled><span data-i18n="proTrendNextWeek">下一週</span> <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></div><button type="button" class="clips-streamer channel-picker-btn" id="clipsStreamerBtn" aria-haspopup="dialog"><span id="clipsStreamerAvatar"></span><span class="picker-name" id="clipsStreamerName" data-i18n="clipsAllStreamers">全部</span><span class="clips-streamer-count" id="clipsStreamerCount"></span><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></button><span class="clips-sort-seg" role="group"><button type="button" data-clips-sort="hot" class="active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg><span data-i18n="clipsSortHot">熱門</span></button><button type="button" data-clips-sort="new"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span data-i18n="clipsSortNew">最新</span></button></span></div><div class="clips-search-row"><label class="clips-search"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><input type="search" id="clipsSearch" data-i18n-placeholder="clipsSearchPlaceholder" placeholder="Search clips…" autocomplete="off" /></label><button type="button" class="clips-refresh-btn" id="clipsRefreshBtn" data-i18n-title="clipsRefresh" aria-label="Refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></button></div>
             <div class="vod-list clips-list" id="clipsWeeklyBody"></div>
+            <div class="picker-overlay" id="clipsPicker" hidden><div class="picker-card"><div class="picker-head"><span class="picker-title" data-i18n="proInsightsPickChannel">選擇頻道</span><button type="button" class="picker-close" id="clipsPickerClose">×</button></div><input type="text" class="picker-search" id="clipsPickerSearch" data-i18n-placeholder="searchChannels" placeholder="Search channels" /><div class="picker-list" id="clipsPickerList"></div></div></div>
               </div>
           <div class="insights-overlay" id="clipsOverlay" hidden>
             <div class="insights-overlay-card">
               <div class="insights-overlay-title">
-                <span data-i18n="proUnlockTitle">Advanced features</span><span class="pro-badge">PRO</span>
+                <span data-i18n="proUnlockTitle">Advanced features</span><span class="pro-badge" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
               </div>
               <p id="clipsUnlockCta" data-i18n="proInsightsUnlockCta">Buy Pro or enter a license key to unlock.</p>
               <div class="bind-gate" id="clipsBindGate">
-                <span class="bind-gate-note" data-i18n="proBindHint">Sign in to Google first — your key binds to your account on activation.</span>
+                <span class="bind-gate-note" data-i18n="proBindHint">Sign in to Google before activating. Your key will bind to your account, so switching computers needs no reset.</span>
                 <button type="button" class="bind-signin-btn" id="clipsBindSignInBtn"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg><span data-i18n="proBindSignInBtn">Connect Google</span></button>
                 <span class="bind-skip-link" id="clipsBindSkip" data-i18n="proBindSkip">Enter key without signing in</span>
               </div>
@@ -3857,7 +3932,7 @@
           </div>
             </div>
           </div>
-          <div id="scheduleMain" hidden>
+          <div id="scheduleMain" class="schedule-grayed" hidden>
             <div class="schedule-subtab-note" id="scheduleOfficialNote" data-i18n="proScheduleOfficialNote">Schedules set by the streamers themselves.</div>
             <div class="schedule-subtab-note" id="scheduleTypicalNote" data-i18n="proScheduleTypicalNote" hidden>Estimated from past VOD start times.</div>
             <div class="schedule-actions">
@@ -3869,11 +3944,11 @@
           <div class="insights-overlay" id="scheduleOverlay" hidden>
             <div class="insights-overlay-card">
               <div class="insights-overlay-title">
-                <span data-i18n="proUnlockTitle">Advanced features</span><span class="pro-badge">PRO</span>
+                <span data-i18n="proUnlockTitle">Advanced features</span><span class="pro-badge" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
               </div>
               <p id="scheduleUnlockCta" data-i18n="proInsightsUnlockCta">Buy Pro or enter a license key to unlock.</p>
               <div class="bind-gate" id="scheduleBindGate">
-                <span class="bind-gate-note" data-i18n="proBindHint">Sign in to Google first — your key binds to your account on activation.</span>
+                <span class="bind-gate-note" data-i18n="proBindHint">Sign in to Google before activating. Your key will bind to your account, so switching computers needs no reset.</span>
                 <button type="button" class="bind-signin-btn" id="scheduleBindSignInBtn"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg><span data-i18n="proBindSignInBtn">Connect Google</span></button>
                 <span class="bind-skip-link" id="scheduleBindSkip" data-i18n="proBindSkip">Enter key without signing in</span>
               </div>
@@ -3971,7 +4046,7 @@
                   </div>
                   <div class="custom-font-card" id="customFontCard">
                     <div class="custom-font-row">
-                      <span class="custom-font-label"><span data-i18n="customFont">Custom font</span><span class="pro-badge" id="customFontProBadge" hidden><span data-i18n="proOnlyBadge">PRO</span></span></span>
+                      <span class="custom-font-label"><span data-i18n="customFont">Custom font</span><span class="pro-badge" id="customFontProBadge" hidden aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span></span>
                       <button type="button" class="custom-font-select" id="customFontOpenBtn" data-i18n-title="customFont" title="Custom font"><span id="customFontCurrent">Default</span><span class="custom-font-chevron" aria-hidden="true">▾</span></button>
                     </div>
                   </div>
@@ -4216,7 +4291,7 @@
                       </div>
                     </div>
                     <div class="option translation-scope-option">
-                      <span data-i18n="chatTranslationScope">Translation scope</span><span class="pro-badge translation-scope-pro-badge" id="translationScopeProBadge"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span data-i18n="proOnlyBadge">PRO</span></span>
+                      <span data-i18n="chatTranslationScope">Translation scope</span><span class="pro-badge translation-scope-pro-badge" id="translationScopeProBadge"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
                       <input type="checkbox" id="translationTranslateBots" hidden />
                       <div class="translation-scope-seg pro-locked" id="translationScopeSeg" role="group">
                         <button type="button" class="active" data-translate-bots="true" aria-pressed="true" data-i18n="chatTranslationScopeAll">All messages</button>
@@ -4229,7 +4304,7 @@
                           <input type="checkbox" id="translationInputPreview" disabled />
                           <span class="checkmark"></span>
                         </div>
-                        <span data-i18n="chatTranslationInputPreview">Translate typed chat &amp; copy</span><span class="pro-badge translation-preview-pro-badge" id="translationInputPreviewProBadge"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span data-i18n="proOnlyBadge">PRO</span></span>
+                        <span data-i18n="chatTranslationInputPreview">Translate typed chat &amp; copy</span><span class="pro-badge translation-preview-pro-badge" id="translationInputPreviewProBadge"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
                       </label>
                       <div class="translation-flow-steps" aria-hidden="true">
                         <div class="translation-flow-step"><span class="translation-flow-label" data-i18n="chatTranslationFlowType">You type</span><span class="translation-flow-example" data-i18n="chatTranslationFlowTypeExample">Hello</span></div>
@@ -4330,13 +4405,13 @@
                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                       <path d="M12 2l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 14.4 7.2 16.9l.9-5.4L4.2 7.7l5.4-.8z"/>
                     </svg>
-                  </span> <span data-i18n="proSectionTitle">Pro Notifications</span><span class="pro-badge" id="proBadge">PRO</span></h3>
+                  </span> <span data-i18n="proSectionTitle">Pro Notifications</span><span class="pro-badge" id="proBadge" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span></h3>
                   <div class="settings-grid">
                     <div class="pro-status-row">
                       <span id="proStatusText" data-i18n="proLockedNote">Sponsor once to unlock precise notifications.</span>
                     </div>
                     <div class="bind-gate" id="proBindGate">
-                      <span class="bind-gate-note" data-i18n="proBindHint">Sign in to Google first — your key binds to your account on activation.</span>
+                      <span class="bind-gate-note" data-i18n="proBindHint">Sign in to Google before activating. Your key will bind to your account, so switching computers needs no reset.</span>
                       <button type="button" class="bind-signin-btn" id="proBindSignInBtn"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg><span data-i18n="proBindSignInBtn">Connect Google</span></button>
                       <span class="bind-skip-link" id="proBindSkip" data-i18n="proBindSkip">Enter key without signing in</span>
                     </div>
@@ -4454,7 +4529,7 @@
                     </div>
                       <div class="sync-panel" id="syncPanel">
                         <div class="sync-panel__head">
-                          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg><span class="sync-panel__title" data-i18n="proSyncTitle">Auto sync</span><span class="pro-badge" id="proBadgeSync">PRO</span>
+                          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg><span class="sync-panel__title" data-i18n="proSyncTitle">Auto sync</span><span class="pro-badge" id="proBadgeSync" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
                         </div>
                         <div class="sync-main-row">
                           <div><div class="sync-lab" data-i18n="proSyncEnabled">Auto sync</div><div class="sync-desc" data-i18n="proSyncEnabledDesc">Upload on change, download on open</div></div>
@@ -4486,23 +4561,10 @@
                 </div>
                 </div>
 
-                <div class="settings-section" id="donationSection">
-                  <h3 class="section-title"><span aria-hidden="true" style="display:inline-flex;align-items:center;gap:6px;vertical-align:middle;">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>
-                    </svg>
-                  </span> <span data-i18n="supportDeveloper"></span></h3>
-                  <div style="text-align: center; padding: 16px 0;">
-                    <p style="color: var(--text-secondary); font-size: calc(14px * var(--tsn-font-scale,1)); margin-bottom: 16px; line-height: 1.5;">
-                      <span data-i18n="supportDeveloperDescription"></span>
-                    </p>
-                    <a href="https://ko-fi.com/pocket377" target="_blank" class="donation-btn">
-                      <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>
-                      </svg>
-                      <span data-i18n="supportDeveloperButton"></span>
-                    </a>
-                  </div>
+                <div class="settings-section" id="donationSection" style="padding:8px;">
+                  <a class="legal-nav-row" id="termsOfServiceLink" href="https://twitnot.qzz.io/terms" target="_blank" rel="noopener"><svg class="opt-nav-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg><span data-i18n="termsOfService"></span><svg class="opt-ext" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a>
+                  <a class="legal-nav-row" id="privacyPolicyLink" href="https://twitnot.qzz.io/privacy-policy" target="_blank" rel="noopener"><svg class="opt-nav-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg><span data-i18n="privacyPolicy"></span><svg class="opt-ext" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a>
+                  <a class="legal-nav-row" href="https://ko-fi.com/pocket377" target="_blank" rel="noopener"><svg class="opt-nav-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg><span data-i18n="supportDeveloper"></span><svg class="opt-ext" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a>
                 </div>
         </div>
         

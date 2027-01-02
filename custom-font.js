@@ -1,6 +1,4 @@
 'use strict';
-// Custom font (Pro)
-// LINE Seed © LY Corporation, SIL OFL 1.1 (fonts/LICENSE-LINESEED.txt), subset per UI language: TW/JP/KR/EN, zh_CN falls back to TW
 let customFontSettings={source:'default',family:'',applyPopup:true,applyChat:true,size:14,bold:false};
 const CUSTOM_FONT_FALLBACK=['Noto Sans TC','Noto Serif TC','Chocolate Classical Sans','LXGW WenKai TC','Noto Sans SC','Noto Sans JP','Noto Sans KR','Zen Maru Gothic','M PLUS Rounded 1c','Kosugi Maru','Inter','Roboto','Open Sans','Lato','Montserrat','Poppins','Noto Sans','Noto Serif','Source Sans 3','Work Sans','DM Sans','Manrope','Playfair Display','Merriweather','JetBrains Mono','Fira Code','IBM Plex Sans','Rubik'];
 let customFontCatalog=null;
@@ -8,7 +6,6 @@ const LINE_SEED_VARIANT={zh_TW:'tw',zh_CN:'tw',ja:'jp',ko:'kr',en:'en'};
 function lineSeedVariant(){return LINE_SEED_VARIANT[customFontUiLang()]||'en';}
 function lineSeedFamilyCss(v){return "'LINESeed"+(v||lineSeedVariant()).toUpperCase()+"Local',sans-serif";}
 function customFontFamilyCss(){if(customFontSettings.source==='lineseed')return lineSeedFamilyCss();if(customFontSettings.source==='local')return "'GenJyuuGothicX',sans-serif";if(customFontSettings.source==='google'&&customFontSettings.family)return `'${customFontSettings.family.replace(/'/g,'')}',sans-serif`;return '';}
-// 少數字體沒有 400 字重（Buda 只有 300、Molle 只有斜體 400 等），裸 family 會被 css2 以 400 回 text/html 錯誤頁（MIME 錯誤）；依目錄字重組參數。
 const CUSTOM_FONT_NO400={Buda:'300',Molle:'400i',Sunflower:'300 500 700',UnifrakturCook:'700'};
 function googleFontCssHref(family,weights){
   const fam=encodeURIComponent(family).replace(/%20/g,'+');
@@ -50,14 +47,14 @@ function applyCustomFont(){
   const scope=customFontSettings.applyPopup!==false&&customFontSettings.applyChat!==false?'all':(customFontSettings.applyPopup!==false?'popup':(customFontSettings.applyChat!==false?'chat':''));
   document.querySelectorAll('#customFontScopeSeg button').forEach(btn=>{const on=btn.dataset.scope===scope;btn.classList.toggle('active',on);btn.setAttribute('aria-pressed',on?'true':'false');});
 }
-function saveCustomFont(){applyCustomFont();chrome.storage.local.set({customFontSettings});}
+function saveCustomFont(){applyCustomFont();chrome.storage.local.set({customFontSettings}).catch(()=>{});}
 async function loadCustomFontCatalog(){
   if(customFontCatalog)return customFontCatalog;
   try{const cached=await chrome.storage.local.get('googleFontsCatalogV3');const c=cached.googleFontsCatalogV3;
     if(c&&Date.now()-c.ts<7*864e5&&Array.isArray(c.families)&&c.families.length>500){customFontCatalog=c.families;return customFontCatalog;}}catch(_){}
   try{const r=await fetch('https://fonts.google.com/metadata/fonts');if(!r.ok)throw 0;const t=await r.text();const data=JSON.parse(t.replace(/^\)\]\}'\n?/,''));
     const fams=(data.familyMetadataList||[]).map(x=>({f:x.family,d:x.displayName||x.family,c:x.category||'',s:(x.subsets||[]).join(' '),w:Object.keys(x.fonts||{}).join(' ')})).filter(x=>x.f);
-    if(fams.length>500){customFontCatalog=fams;chrome.storage.local.set({googleFontsCatalogV3:{ts:Date.now(),families:fams}});return fams;}}catch(_){}
+    if(fams.length>500){customFontCatalog=fams;chrome.storage.local.set({googleFontsCatalogV3:{ts:Date.now(),families:fams}}).catch(()=>{try{chrome.storage.local.remove('googleFontsCatalogV3').catch(()=>{});}catch(_){}});return fams;}}catch(_){}
   customFontCatalog=CUSTOM_FONT_FALLBACK.map(f=>({f,d:'',c:'',s:''}));return customFontCatalog;
 }
 const CUSTOM_FONT_ALIASES={'繁中':'chinese-traditional','繁體':'chinese-traditional','中文':'chinese','簡中':'chinese-simplified','簡體':'chinese-simplified','日文':'japanese','韓文':'korean','圓體':'maru rounded goround huninn','明體':'serif','宋體':'serif','黑體':'sans','手寫':'handwriting','裝飾':'display'};
@@ -86,7 +83,6 @@ function customFontUiLang(){return currentLanguage==='auto'?(detectBrowserLocale
 function customFontInUiLang(item){
   const subset=CUSTOM_FONT_LANG_SUBSET[customFontUiLang()]||'latin';
   if(item.s)return (' '+item.s+' ').includes(' '+subset+' ');
-  // 離線備援清單無 subsets，依名稱推測支援語言
   const name=String(item.f||'');
   if(subset==='chinese-traditional')return /\bTC\b/.test(name);
   if(subset==='chinese-simplified')return /\bSC\b/.test(name);
@@ -94,7 +90,7 @@ function customFontInUiLang(item){
   if(subset==='korean')return /\bKR\b/.test(name);
   return !/\b(TC|SC|JP|KR)\b/.test(name);
 }
-function refreshCustomFontLanguage(){if(customFontSettings.source==='lineseed'&&customFontSettings.family!==lineSeedVariant()){customFontSettings.family=lineSeedVariant();chrome.storage.local.set({customFontSettings});}applyCustomFont();if(document.getElementById('customFontPanel')?.classList.contains('open'))renderCustomFontList(document.getElementById('customFontSearch')?.value||'');}
+function refreshCustomFontLanguage(){if(customFontSettings.source==='lineseed'&&customFontSettings.family!==lineSeedVariant()){customFontSettings.family=lineSeedVariant();chrome.storage.local.set({customFontSettings}).catch(()=>{});}applyCustomFont();if(document.getElementById('customFontPanel')?.classList.contains('open'))renderCustomFontList(document.getElementById('customFontSearch')?.value||'');}
 function customFontCatLabel(cat){return t(CUSTOM_FONT_CAT_KEYS[cat]||'')||cat;}
 function customFontPrimaryCat(item){
   const m=customFontMeta(item);if(m.cat)return m.cat;
@@ -120,7 +116,6 @@ function customFontSample(cat){
   if(cat==='ko')return '방송 알림 · 채팅 번역';
   return t('customFontPreview')||'Live notification · Chat translation';
 }
-// 範句字體節流載入：列停留可見 180ms 才排入佇列（快速捲過不載），同時最多啟動 4 款，避免一次載入大量字體卡頓
 const customFontSampleLoaded=new Set();
 let customFontSampleIO=null,customFontSampleQueue=[],customFontSampleActive=0;
 const customFontSampleTimers=new Map();
@@ -174,7 +169,6 @@ function renderCustomFontChunk(){
     btn.dataset.fontSource=d.source;btn.dataset.fontFamily=d.family||'';
     const main=document.createElement('span');main.className='custom-font-item-main';
     if(d.plain){
-      // 內建組（預設／內建字體）不顯示範例，直接顯示字體名
       const name=document.createElement('span');name.className='custom-font-name';name.textContent=d.name;
       name.style.setProperty('--cf-sample-font',d.source==='lineseed'?lineSeedFamilyCss():(d.source==='local'?"'GenJyuuGothicX',sans-serif":'-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft JhengHei","Noto Sans TC","Noto Sans JP",sans-serif'));
       name.style.fontFamily='var(--cf-sample-font)';
@@ -208,7 +202,6 @@ async function renderCustomFontList(q=''){
   if(seq!==customFontRenderSeq)return;
   const parts=query?customFontQueryParts(query):null;
   const matched=query?fams.filter(item=>customFontMatch(item,query,parts)):fams;
-  // 推薦排序：符合目前擴充語言的字體優先，其餘在後；組內依風格（黑體→明體→圓體→手寫→裝飾）再依目錄順序
   const styleOrder={sans:0,serif:1,rounded:2,handwriting:3,display:4};
   const recommended=[],others=[];
   matched.forEach(item=>{(customFontInUiLang(item)?recommended:others).push(item);});
@@ -247,13 +240,12 @@ function initCustomFont(){
   const anchor=btn||openBtn;if(!anchor||anchor.dataset.bound)return;anchor.dataset.bound='1';
   chrome.storage.local.get('customFontSettings',(r)=>{if(r.customFontSettings)customFontSettings={...customFontSettings,...r.customFontSettings};applyCustomFont();if(document.getElementById('customFontPanel')?.classList.contains('open'))renderCustomFontList(document.getElementById('customFontSearch')?.value||'');});
   chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.customFontSettings?.newValue){customFontSettings={...customFontSettings,...changes.customFontSettings.newValue};applyCustomFont();syncCustomFontSel();}});
-  // popup 只顯示目前字體下拉外觀，點選跳設定頁外觀區選擇；完整選擇器只在 options.html
   if(openBtn)openBtn.onclick=()=>chrome.tabs.create({url:chrome.runtime.getURL('options.html?section=appearance')});
   if(!btn)return;
   const panel=document.getElementById('customFontPanel');
   const setOpen=(open,focus=true,render=true)=>{panel.classList.toggle('open',open);btn.setAttribute('aria-expanded',open?'true':'false');if(open){if(render)renderCustomFontList(document.getElementById('customFontSearch')?.value||'');if(focus)requestAnimationFrame(()=>document.getElementById('customFontSearch')?.focus());}};
   btn.onclick=()=>setOpen(!panel.classList.contains('open'));
-  setOpen(true,false,false); // options.html 預設展開（不搶焦點，清單待設定載入後渲染）；popup 無此面板不受影響
+  setOpen(true,false,false);
   let customFontSearchTimer=null;
   document.getElementById('customFontSearch')?.addEventListener('input',(e)=>{
     clearTimeout(customFontSearchTimer);

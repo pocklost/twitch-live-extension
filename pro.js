@@ -39,10 +39,15 @@ function detectBrowserLocale() {
 async function loadLocaleOverride(lang) {
   const valid = ['zh_TW', 'zh_CN', 'en', 'ja', 'ko'].includes(lang) ? lang : 'auto';
   const target = valid === 'auto' ? detectBrowserLocale() : valid;
+  try { localStorage.setItem('tsn_language', valid); } catch (_) {}
   if (!target) { localeOverride = null; return; }
   try {
-    const res = await fetch(chrome.runtime.getURL(`_locales/${target}/messages.json`));
-    localeOverride = await res.json();
+    const pre = window.__tsnLocalePrefetch;
+    if (pre && pre.target === target) localeOverride = await pre.promise;
+    else {
+      const res = await fetch(chrome.runtime.getURL(`_locales/${target}/messages.json`));
+      localeOverride = await res.json();
+    }
   } catch (_) {
     localeOverride = null;
   }
@@ -60,6 +65,7 @@ function applyI18n() {
   if (exceptionInput) exceptionInput.placeholder = t('proExceptionPlaceholder');
   const keyInput = document.getElementById('proLicenseKey');
   if (keyInput) keyInput.placeholder = t('proLicenseKeyPlaceholder');
+  document.documentElement.classList.remove('tsn-i18n-pending');
 }
 
 function sendMessage(msg) {
@@ -489,7 +495,7 @@ async function refreshStatus() {
   proUnlockedState = unlocked;
   proCheckoutUrlState = res?.checkoutUrl || '';
   const badge = document.getElementById('proBadge');
-  if (badge) badge.hidden = !unlocked;
+  if (badge) badge.hidden = unlocked;
   const statusText = document.getElementById('proStatusText');
   if (statusText) statusText.hidden = unlocked;
   const licenseRow = document.getElementById('proLicenseRow');

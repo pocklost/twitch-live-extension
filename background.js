@@ -50,8 +50,78 @@ const STORAGE = {
   watchStats: 'tsn_watch_stats',
   followerHistory: 'tsn_follower_history',
   clipsCache: 'tsn_clips_cache',
+  clipsWeekCache: 'tsn_clips_week_cache',
+  clipsSync: 'tsn_clips_sync',
   audioTick: 'tsn_audio_tick'
 };
+
+
+const DISPOSABLE_STORAGE_KEYS = [
+  'googleFontsCatalogV3',
+  'chatTranslationCache',
+  'tsn_vod_list_cache',
+  'tsn_user_desc_cache',
+  STORAGE.scheduleCache,
+  STORAGE.clipsCache,
+  'tsn_followed_cache'
+];
+const STORAGE_SAFE_BYTES = 8.5 * 1024 * 1024;
+function isStorageQuotaError(error) {
+  return /quota/i.test(String(error?.message || error || ''));
+}
+async function storageBytesInUse() {
+  try { return await chrome.storage.local.getBytesInUse(null); } catch (_) { return 0; }
+}
+async function pruneDisposableStorage(excludeKeys = new Set(), force = false) {
+  for (const key of DISPOSABLE_STORAGE_KEYS) {
+    if (excludeKeys.has(key)) continue;
+    if (!force) {
+      const bytes = await storageBytesInUse();
+      if (bytes > 0 && bytes <= STORAGE_SAFE_BYTES) break;
+    }
+    try { await chrome.storage.local.remove([key]); } catch (_) {}
+    if (force) {
+      const bytes = await storageBytesInUse();
+      if (bytes > 0 && bytes <= STORAGE_SAFE_BYTES) break;
+    }
+  }
+}
+async function dropOldestClipsWeeksForQuota() {
+  try {
+    const keys = [];
+    for (let offset = 13; offset <= 20; offset++) keys.push(clipsWeekStorageKey(clipsWeekRange(offset).key));
+    await chrome.storage.local.remove(keys);
+  } catch (_) {}
+}
+async function storageLocalSet(values) {
+  try {
+    await chrome.storage.local.set(values);
+    return;
+  } catch (error) {
+    if (!isStorageQuotaError(error)) throw error;
+  }
+  await pruneDisposableStorage(new Set(Object.keys(values || {})), true);
+  try {
+    await chrome.storage.local.set(values);
+    return;
+  } catch (error) {
+    if (!isStorageQuotaError(error)) throw error;
+    if (values && Object.keys(values).some((key) => key.startsWith('tsn_clips_week_'))) {
+      await dropOldestClipsWeeksForQuota();
+      await chrome.storage.local.set(values);
+      return;
+    }
+    throw error;
+  }
+}
+async function cleanupStorageIfNeeded() {
+  try {
+    const unlimited = await chrome.permissions?.contains?.({ permissions: ['unlimitedStorage'] }).catch(() => false);
+    if (unlimited) return;
+    const bytes = await storageBytesInUse();
+    if (bytes > STORAGE_SAFE_BYTES) await pruneDisposableStorage();
+  } catch (_) {}
+}
 
 let rateLimitedUntilCache = 0;
 function rateLimitedResponse() {
@@ -75,7 +145,7 @@ async function noteRateLimit(response) {
   until = Math.max(until, Date.now() + 5000);
   if (until <= rateLimitedUntilCache) return;
   rateLimitedUntilCache = until;
-  await chrome.storage.local.set({ [STORAGE.rateLimitedUntil]: until });
+  try { await storageLocalSet({ [STORAGE.rateLimitedUntil]: until }); } catch (_) {}
   console.warn(`[Twitch API] rate limited, pausing Twitch requests until ${new Date(until).toLocaleTimeString()}`);
 }
 
@@ -86,13 +156,15 @@ async function isRateLimited() {
   return Date.now() < rateLimitedUntilCache;
 }
 
-const TWITCH_PRIORITY = { live: 0, user: 1, normal: 2, low: 3, background: 4 };
+const TWITCH_PRIORITY = { live: 0, channels: 1, user: 2, normal: 3, low: 4, background: 5 };
 const TWITCH_QUEUE_GAP_MS = 350;
 const twitchQueue = [];
 const twitchInflightGets = new Map();
+const twitchInflightItems = new Map();
 let twitchQueueRunning = false;
 let twitchQueueSeq = 0;
 let twitchLastSentAt = 0;
+let twitchForegroundSinceBackground = 0;
 
 function twitchUrlInfo(url) {
   try { return new URL(String(url)); } catch (_) { return null; }
@@ -106,7 +178,7 @@ function isTwitchHelixUrl(url) {
   return !!u && u.hostname === 'api.twitch.tv';
 }
 function normalizeTwitchPriority(value, fallback) {
-  if (typeof value === 'number' && Number.isFinite(value)) return Math.min(4, Math.max(0, Math.round(value)));
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.min(5, Math.max(0, Math.round(value)));
   if (typeof value === 'string' && value in TWITCH_PRIORITY) return TWITCH_PRIORITY[value];
   return fallback;
 }
@@ -123,8 +195,9 @@ function inferTwitchPriority(url, init = {}, explicit) {
   }
   const path = u.pathname;
   if (path.endsWith('/streams')) return TWITCH_PRIORITY.live;
-  if (path.endsWith('/users') || path.endsWith('/channels/followed')) return TWITCH_PRIORITY.user;
-  if (path.endsWith('/clips') || path.endsWith('/schedule') || path.endsWith('/videos') || path.endsWith('/channels/followers')) {
+  if (path.endsWith('/users') || path.endsWith('/channels/followed')) return TWITCH_PRIORITY.channels;
+  if (path.endsWith('/schedule')) return TWITCH_PRIORITY.normal;
+  if (path.endsWith('/clips') || path.endsWith('/videos') || path.endsWith('/channels/followers')) {
     return TWITCH_PRIORITY.background;
   }
   return TWITCH_PRIORITY.normal;
@@ -152,16 +225,26 @@ async function runTwitchQueue() {
       let bestEff = Infinity;
       let bestSeq = Infinity;
       twitchQueue.forEach((item, idx) => {
-        const eff = item.priority > 0
-          ? Math.max(1, item.priority - Math.floor((now - item.enqueuedAt) / 30000))
-          : 0;
+        const eff = item.priority > TWITCH_PRIORITY.normal
+          ? Math.max(TWITCH_PRIORITY.low, item.priority - Math.floor((now - item.enqueuedAt) / 60000))
+          : item.priority;
         if (eff < bestEff || (eff === bestEff && item.seq < bestSeq)) {
           bestEff = eff;
           bestSeq = item.seq;
           bestIdx = idx;
         }
       });
+      if (twitchQueue[bestIdx].priority <= TWITCH_PRIORITY.normal && twitchForegroundSinceBackground >= 20) {
+        let bgIdx = -1;
+        twitchQueue.forEach((item, idx) => {
+          if (item.priority >= TWITCH_PRIORITY.background && now - item.enqueuedAt >= 60000
+            && (bgIdx < 0 || item.seq < twitchQueue[bgIdx].seq)) bgIdx = idx;
+        });
+        if (bgIdx >= 0) bestIdx = bgIdx;
+      }
       const [item] = twitchQueue.splice(bestIdx, 1);
+      if (item.priority >= TWITCH_PRIORITY.background) twitchForegroundSinceBackground = 0;
+      else if (item.priority <= TWITCH_PRIORITY.normal) twitchForegroundSinceBackground++;
       try {
         item.resolve(await item.run());
       } catch (e) {
@@ -173,15 +256,20 @@ async function runTwitchQueue() {
     if (twitchQueue.length) runTwitchQueue();
   }
 }
-function enqueueTwitchRequest(priority, run) {
+function enqueueTwitchRequest(priority, run, onItem) {
   return new Promise((resolve, reject) => {
-    twitchQueue.push({ priority, seq: twitchQueueSeq++, enqueuedAt: Date.now(), run, resolve, reject });
+    const item = { priority, seq: twitchQueueSeq++, enqueuedAt: Date.now(), run, resolve, reject };
+    twitchQueue.push(item);
+    if (onItem) onItem(item);
     runTwitchQueue();
   });
 }
 async function queuedTwitchFetch(url, init = {}, timeoutMs = 12000, explicitPriority) {
   const dedupeKey = twitchGetDedupeKey(url, init);
+  const priority = inferTwitchPriority(url, init, explicitPriority);
   if (dedupeKey && twitchInflightGets.has(dedupeKey)) {
+    const queued = twitchInflightItems.get(dedupeKey);
+    if (queued && priority < queued.priority) queued.priority = priority;
     const shared = await twitchInflightGets.get(dedupeKey);
     return shared.clone();
   }
@@ -195,6 +283,7 @@ async function queuedTwitchFetch(url, init = {}, timeoutMs = 12000, explicitPrio
   }
   const clearDedupe = () => {
     if (dedupeKey && twitchInflightGets.get(dedupeKey)) twitchInflightGets.delete(dedupeKey);
+    if (dedupeKey) twitchInflightItems.delete(dedupeKey);
   };
   if (isHelix && await isRateLimited()) {
     const res = rateLimitedResponse();
@@ -202,7 +291,6 @@ async function queuedTwitchFetch(url, init = {}, timeoutMs = 12000, explicitPrio
     clearDedupe();
     return dedupeKey ? res.clone() : res;
   }
-  const priority = inferTwitchPriority(url, init, explicitPriority);
   const task = enqueueTwitchRequest(priority, async () => {
     if (isHelix && await isRateLimited()) return rateLimitedResponse();
     const waitMs = TWITCH_QUEUE_GAP_MS - (Date.now() - twitchLastSentAt);
@@ -218,7 +306,7 @@ async function queuedTwitchFetch(url, init = {}, timeoutMs = 12000, explicitPrio
     } finally {
       clearTimeout(timeoutId);
     }
-  });
+  }, (item) => { if (dedupeKey) twitchInflightItems.set(dedupeKey, item); });
   if (dedupeKey) {
     task.then(dedupeResolve, dedupeReject);
     try {
@@ -254,7 +342,7 @@ async function getOwnTwitchUserInfo(accessToken) {
   try {
     res = await fetchWithTimeout(`${TWITCH_API_BASE}/users`, {
       headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
-    }, 12000, 'user');
+    }, 12000, 'channels');
   } catch (_) {
     return cached;
   }
@@ -275,7 +363,7 @@ async function getOwnTwitchUserInfo(accessToken) {
     email: user.email,
     created_at: user.created_at
   };
-  await chrome.storage.local.set({
+  await storageLocalSet({
     tsn_twitch_user_info: { fp, ts: Date.now(), info },
     tsn_twitch_user_id: user.id
   });
@@ -347,7 +435,7 @@ async function saveProLicense(license) {
     await chrome.storage.sync.set({ [STORAGE.proLicense]: license });
     await chrome.storage.local.remove([STORAGE.proLicense]);
   } catch (_) {
-    await chrome.storage.local.set({ [STORAGE.proLicense]: license });
+    await storageLocalSet({ [STORAGE.proLicense]: license });
   }
   await syncProUnlockedFlag(license);
 }
@@ -362,7 +450,7 @@ async function getDeviceId() {
   const obj = await chrome.storage.local.get(['tsn_device_id']);
   if (obj.tsn_device_id) return obj.tsn_device_id;
   const id = (crypto?.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
-  await chrome.storage.local.set({ tsn_device_id: id });
+  await storageLocalSet({ tsn_device_id: id });
   return id;
 }
 
@@ -391,7 +479,7 @@ async function syncProUnlockedFlag(license) {
   try {
     const current = await chrome.storage.local.get([PRO_UNLOCKED_FLAG_KEY]);
     if (current[PRO_UNLOCKED_FLAG_KEY] !== unlocked) {
-      await chrome.storage.local.set({ [PRO_UNLOCKED_FLAG_KEY]: unlocked });
+      await storageLocalSet({ [PRO_UNLOCKED_FLAG_KEY]: unlocked });
     }
   } catch (_) {}
   return unlocked;
@@ -417,7 +505,7 @@ async function getProRestoreAttempt() {
 
 async function setProRestoreAttempt(keyHash, error) {
   try {
-    await chrome.storage.local.set({
+    await storageLocalSet({
       [PRO_RESTORE_ATTEMPT_KEY]: { keyHash: String(keyHash || ''), at: Date.now(), error: String(error || '') }
     });
   } catch (_) {}
@@ -438,7 +526,7 @@ async function getProTakenOverMarker() {
 
 async function setProTakenOverMarker() {
   try {
-    await chrome.storage.local.set({ [PRO_TAKEN_OVER_KEY]: { at: Date.now() } });
+    await storageLocalSet({ [PRO_TAKEN_OVER_KEY]: { at: Date.now() } });
   } catch (_) {}
 }
 
@@ -1026,6 +1114,12 @@ function computeWeekdayPattern(sessionsForId) {
 }
 
 const VOD_SESSIONS_CACHE_MS = 6 * 60 * 60 * 1000;
+function vodSessionsTtlMs(entry, now = Date.now()) {
+  const sessions = entry?.sessions || [];
+  if (!sessions.length) return 24 * 60 * 60 * 1000;
+  const latestEnd = Math.max(...sessions.map((x) => Number(x?.end || x?.start || 0)));
+  return latestEnd >= now - 14 * 24 * 60 * 60 * 1000 ? VOD_SESSIONS_CACHE_MS : 24 * 60 * 60 * 1000;
+}
 
 function parseVodDurationMs(duration) {
   const m = String(duration || '').match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
@@ -1033,13 +1127,13 @@ function parseVodDurationMs(duration) {
   return ((Number(m[1]) || 0) * 3600 + (Number(m[2]) || 0) * 60 + (Number(m[3]) || 0)) * 1000;
 }
 
-async function fetchVodSessions(login, accessToken) {
+async function fetchVodSessions(login, accessToken, priority = 'background') {
   try {
-    const userId = await getTwitchUserIdCached(login, accessToken);
+    const userId = await getTwitchUserIdCached(login, accessToken, priority);
     if (!userId) return null;
     const res = await fetchWithRetry(`${TWITCH_API_BASE}/videos?user_id=${userId}&type=archive&first=20&sort=time`, {
       headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
-    }, 'vod sessions', { maxAttempts: 2 });
+    }, 'vod sessions', { maxAttempts: 2, priority });
     if (res.status === 429) {
       await noteRateLimit(res);
       return null;
@@ -1059,6 +1153,8 @@ async function fetchVodSessions(login, accessToken) {
 }
 
 let vodRefreshInFlight = null;
+let vodRefreshState = 'idle';
+let vodRefreshBlockedUntil = 0;
 
 async function readVodSessionsCache(logins) {
   const obj = await tracker.read([STORAGE.vodSessions]);
@@ -1069,15 +1165,16 @@ async function readVodSessionsCache(logins) {
   let hasStale = false;
   logins.forEach((login) => {
     map[login] = cache[login]?.sessions || [];
-    if (!cache[login] || now - Number(cache[login].ts || 0) > VOD_SESSIONS_CACHE_MS) hasStale = true;
+    if (!cache[login] || now - Number(cache[login].ts || 0) > vodSessionsTtlMs(cache[login], now)) hasStale = true;
     if (cache[login] && now - Number(cache[login].ts || 0) < 24 * 60 * 60 * 1000) fetchedFresh.add(login);
   });
   return { map, hasStale, fetchedFresh };
 }
 
-function refreshVodSessionsInBackground(logins) {
-  if (vodRefreshInFlight) return;
-  vodRefreshInFlight = getVodSessionsMap(logins)
+function refreshVodSessionsInBackground(logins, priority = 'background') {
+  if (vodRefreshInFlight || Date.now() < vodRefreshBlockedUntil) return;
+  vodRefreshState = 'pending';
+  vodRefreshInFlight = getVodSessionsMap(logins, priority)
     .then(() => {
       try {
         const p = chrome.runtime.sendMessage({ type: 'insights:update' });
@@ -1085,25 +1182,40 @@ function refreshVodSessionsInBackground(logins) {
       } catch (_) {}
     })
     .catch(() => {})
-    .finally(() => { vodRefreshInFlight = null; });
+    .finally(() => {
+      if (vodRefreshState === 'pending' || vodRefreshState === 'fetching') vodRefreshState = 'idle';
+      vodRefreshInFlight = null;
+    });
 }
 
-async function getVodSessionsMap(logins) {
+async function getVodSessionsMap(logins, priority = 'background') {
   const obj = await tracker.read([STORAGE.vodSessions]);
   const cache = obj[STORAGE.vodSessions] || {};
   const now = Date.now();
-  const stale = [...new Set(logins)].filter((login) => !cache[login] || now - Number(cache[login].ts || 0) > VOD_SESSIONS_CACHE_MS);
-  if (stale.length && !(await isRateLimited())) {
+  const stale = [...new Set(logins)].filter((login) => !cache[login] || now - Number(cache[login].ts || 0) > vodSessionsTtlMs(cache[login], now));
+  if (!stale.length) {
+    vodRefreshState = 'idle';
+    vodRefreshBlockedUntil = 0;
+  } else if (await isRateLimited()) {
+    vodRefreshState = 'blocked';
+    vodRefreshBlockedUntil = Math.max(rateLimitedUntilCache, Date.now() + 5000);
+  } else {
     const accessToken = await tracker.ensureAccessToken({ interactive: false }).catch(() => null);
-    if (accessToken) {
+    if (!accessToken) {
+      vodRefreshState = 'blocked';
+      vodRefreshBlockedUntil = Date.now() + 60000;
+    } else {
+      vodRefreshState = 'fetching';
+      vodRefreshBlockedUntil = 0;
       for (const login of stale) {
         if (await isRateLimited()) break;
-        const sessions = await fetchVodSessions(login, accessToken);
+        const sessions = await fetchVodSessions(login, accessToken, priority);
         if (sessions) {
           cache[login] = { ts: Date.now(), sessions };
           await tracker.write({ [STORAGE.vodSessions]: cache });
         }
       }
+      vodRefreshState = 'idle';
     }
   }
   const map = {};
@@ -1114,13 +1226,9 @@ async function getVodSessionsMap(logins) {
 }
 
 
-const CLIPS_CACHE_MS = 12 * 60 * 60 * 1000;
+const CLIPS_CACHE_MS = 30 * 60 * 1000;
 const CLIPS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
-const CLIPS_CACHE_VERSION = 8;
-function isClipWithinWindow(clip, now = Date.now()) {
-  const createdMs = Date.parse(clip?.createdAt || clip?.created_at || '');
-  return Number.isFinite(createdMs) && createdMs >= now - CLIPS_WINDOW_MS;
-}
+const CLIPS_CACHE_VERSION = 9;
 function followerDayKey(ts = Date.now()) {
   const d = new Date(ts);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -1135,7 +1243,7 @@ async function fetchFollowerTotal(login, accessToken) {
       variables: { login },
       query: 'query GetFollowerTotal($login: String!) { user(login: $login) { followers { totalCount } } }'
     })
-  }).catch(() => null);
+  }, 12000, 'background').catch(() => null);
   if (gqlRes?.ok) {
     const json = await gqlRes.json().catch(() => null);
     const total = json?.data?.user?.followers?.totalCount;
@@ -1146,7 +1254,7 @@ async function fetchFollowerTotal(login, accessToken) {
   if (!userId) return null;
   const res = await fetchWithTimeout(`${TWITCH_API_BASE}/channels/followers?broadcaster_id=${userId}&first=1`, {
     headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
-  }).catch(() => null);
+  }, 12000, 'background').catch(() => null);
   if (res?.status === 429) { await noteRateLimit(res); return null; }
   if (res?.ok) {
     const data = await res.json().catch(() => null);
@@ -1154,29 +1262,507 @@ async function fetchFollowerTotal(login, accessToken) {
   }
   return null;
 }
-async function fetchWeeklyClips(login, accessToken) {
+async function fetchClipsPaged(login, accessToken, startMs, endMs, maxClips = 0, priority = 'background') {
   if (await isRateLimited()) return null;
-  const userId = await getTwitchUserIdCached(login, accessToken);
+  const userId = await getTwitchUserIdCached(login, accessToken, priority);
   if (!userId) return null;
-  const now = Date.now();
-  const startedAt = new Date(now - CLIPS_WINDOW_MS).toISOString();
-  const endedAt = new Date(now).toISOString();
-  const res = await fetchWithTimeout(`${TWITCH_API_BASE}/clips?broadcaster_id=${userId}&first=20&started_at=${encodeURIComponent(startedAt)}&ended_at=${encodeURIComponent(endedAt)}`, {
+  const startedAt = new Date(startMs).toISOString();
+  const endedAt = new Date(Math.min(Date.now(), endMs - 1000)).toISOString();
+  const clips = [];
+  const seenIds = new Set();
+  let cursor = '';
+  for (;;) {
+    if (await isRateLimited()) return null;
+    const after = cursor ? `&after=${encodeURIComponent(cursor)}` : '';
+    const res = await fetchWithTimeout(`${TWITCH_API_BASE}/clips?broadcaster_id=${userId}&first=${maxClips > 0 ? Math.min(100, maxClips) : 100}&started_at=${encodeURIComponent(startedAt)}&ended_at=${encodeURIComponent(endedAt)}${after}`, {
+      headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
+    }, 12000, priority).catch(() => null);
+    if (res?.status === 429) { await noteRateLimit(res); return null; }
+    if (!res?.ok) return null;
+    const data = await res.json().catch(() => null);
+    const page = Array.isArray(data?.data) ? data.data : [];
+    page.forEach((clip) => {
+      const id = String(clip?.id || '');
+      if (id && seenIds.has(id)) return;
+      if (id) seenIds.add(id);
+      clips.push({
+        id,
+        title: String(clip?.title || ''),
+        url: String(clip?.url || ''),
+        thumbnail: String(clip?.thumbnail_url || ''),
+        views: Number(clip?.view_count || 0),
+        duration: Math.round(Number(clip?.duration || 0)),
+        createdAt: String(clip?.created_at || ''),
+        login
+      });
+    });
+    cursor = String(data?.pagination?.cursor || '');
+    if (maxClips > 0 || !cursor || !page.length) break;
+  }
+  return clips.filter((clip) => {
+    const ms = Date.parse(clip.createdAt);
+    return clip.url && Number.isFinite(ms) && ms >= startMs && ms < endMs;
+  });
+}
+
+const CLIPS_MAX_OFFSET_WEEKS = 12;
+const CLIPS_CACHE_MAX_OFFSET_WEEKS = CLIPS_MAX_OFFSET_WEEKS + 4;
+function clipsWeekRange(offsetWeeks = 0) {
+  const offset = Math.max(0, Math.min(CLIPS_CACHE_MAX_OFFSET_WEEKS, Math.floor(Number(offsetWeeks) || 0)));
+  const d = new Date(); d.setHours(0, 0, 0, 0);
+  const dow = d.getDay() || 7;
+  d.setDate(d.getDate() - (dow - 1) - offset * 7);
+  const startMs = d.getTime();
+  const endMs = startMs + 7 * 24 * 60 * 60 * 1000;
+  return { offset, startMs, endMs, key: String(startMs) };
+}
+async function fetchClipsInRange(login, accessToken, startMs, endMs, priority = 'background') {
+  return fetchClipsPaged(login, accessToken, startMs, endMs, 0, priority);
+}
+function clipsWeekKeyForMs(ms) {
+  const d = new Date(ms); d.setHours(0, 0, 0, 0);
+  const dow = d.getDay() || 7;
+  d.setDate(d.getDate() - (dow - 1));
+  return String(d.getTime());
+}
+const CLIPS_THUMB_PREFIXES = [
+  'https://static-cdn.jtvnw.net/twitch-clips-thumbnails-prod/',
+  'https://clips-media-assets2.twitch.tv/'
+];
+function slimClipThumbnail(url) {
+  const value = String(url || '');
+  for (let i = 0; i < CLIPS_THUMB_PREFIXES.length; i++) {
+    if (value.startsWith(CLIPS_THUMB_PREFIXES[i])) return `${i}:${value.slice(CLIPS_THUMB_PREFIXES[i].length)}`;
+  }
+  return value;
+}
+function expandClipThumbnail(value) {
+  const text = String(value || '');
+  const m = /^([01]):(.+)$/.exec(text);
+  return m ? CLIPS_THUMB_PREFIXES[Number(m[1])] + m[2] : text;
+}
+function clipCreatedMs(clip) {
+  const ms = Number(clip?.ts) || Date.parse(clip?.createdAt || clip?.created_at || '');
+  return Number.isFinite(ms) ? ms : 0;
+}
+function slimClip(clip) {
+  if (!clip || typeof clip !== 'object') return clip;
+  return {
+    id: String(clip.id || ''),
+    title: String(clip.title || ''),
+    thumbnail: slimClipThumbnail(clip.thumbnail),
+    views: Number(clip.views || 0),
+    duration: Math.round(Number(clip.duration || 0)),
+    ts: clipCreatedMs(clip)
+  };
+}
+function expandClip(clip, login) {
+  const id = String(clip?.id || '');
+  const ms = clipCreatedMs(clip);
+  return {
+    id,
+    title: String(clip?.title || ''),
+    url: String(clip?.url || (id ? `https://clips.twitch.tv/${id}` : '')),
+    thumbnail: expandClipThumbnail(clip?.thumbnail),
+    views: Number(clip?.views || 0),
+    duration: Math.round(Number(clip?.duration || 0)),
+    createdAt: ms ? new Date(ms).toISOString() : '',
+    login: String(clip?.login || login || '')
+  };
+}
+function slimClipsWeekEntry(entry) {
+  if (!entry || typeof entry !== 'object' || !entry.byLogin) return entry;
+  Object.values(entry.byLogin).forEach((e) => {
+    if (e && Array.isArray(e.clips)) e.clips = e.clips.map(slimClip);
+  });
+  return entry;
+}
+function clipsWeekStorageKey(weekKey) {
+  return `tsn_clips_week_${weekKey}`;
+}
+let clipsCacheMigrationPromise = null;
+function ensureClipsCacheMigrated() {
+  if (clipsCacheMigrationPromise) return clipsCacheMigrationPromise;
+  clipsCacheMigrationPromise = (async () => {
+    const obj = await chrome.storage.local.get([STORAGE.clipsWeekCache, STORAGE.clipsCache]);
+    const legacyWeek = obj[STORAGE.clipsWeekCache];
+    const legacy = obj[STORAGE.clipsCache];
+    if (!legacyWeek && !legacy) return;
+    const weekCache = legacyWeek && typeof legacyWeek === 'object' ? legacyWeek : {};
+    if (legacy && typeof legacy === 'object') {
+      Object.values(legacy).forEach((entry) => {
+        if (entry && typeof entry === 'object') {
+          delete entry.migratedAt;
+          if (entry.v === CLIPS_CACHE_VERSION) entry.v = CLIPS_CACHE_VERSION - 1;
+        }
+      });
+      migrateLegacyClipsCache(legacy, weekCache);
+    }
+    const cutoff = clipsWeekRange(CLIPS_CACHE_MAX_OFFSET_WEEKS).startMs;
+    const writes = {};
+    Object.entries(weekCache).forEach(([key, entry]) => {
+      if (Number(key) >= cutoff) writes[clipsWeekStorageKey(key)] = slimClipsWeekEntry(entry);
+    });
+    const existing = await chrome.storage.local.get(Object.keys(writes));
+    Object.keys(existing || {}).forEach((key) => { delete writes[key]; });
+    if (Object.keys(writes).length) await storageLocalSet(writes);
+    await chrome.storage.local.remove([STORAGE.clipsWeekCache, STORAGE.clipsCache]);
+  })().catch(() => { clipsCacheMigrationPromise = null; });
+  return clipsCacheMigrationPromise;
+}
+async function readClipsWeeks(weekKeys) {
+  await ensureClipsCacheMigrated();
+  const keys = [...new Set((weekKeys || []).map(String))];
+  if (!keys.length) return {};
+  const obj = await chrome.storage.local.get(keys.map(clipsWeekStorageKey));
+  const out = {};
+  keys.forEach((key) => { out[key] = obj[clipsWeekStorageKey(key)]; });
+  return out;
+}
+async function writeClipsWeek(weekKey, entry) {
+  await storageLocalSet({ [clipsWeekStorageKey(weekKey)]: slimClipsWeekEntry(entry) });
+}
+function pruneOldClipsWeekKeys() {
+  const keys = [];
+  for (let offset = CLIPS_CACHE_MAX_OFFSET_WEEKS + 1; offset <= CLIPS_CACHE_MAX_OFFSET_WEEKS + 14; offset++) {
+    keys.push(clipsWeekStorageKey(clipsWeekRange(offset).key));
+  }
+  chrome.storage.local.remove(keys).catch(() => {});
+}
+function migrateLegacyClipsCache(legacy, weekCache) {
+  let changed = false;
+  Object.entries(legacy || {}).forEach(([login, entry]) => {
+    if (!entry || entry.v === CLIPS_CACHE_VERSION || entry.migratedAt || !Array.isArray(entry.clips)) return;
+    entry.clips.forEach((clip) => {
+      const ms = Date.parse(clip?.createdAt || clip?.created_at || '');
+      if (!Number.isFinite(ms)) return;
+      const key = clipsWeekKeyForMs(ms);
+      if (Number(key) < clipsWeekRange(CLIPS_CACHE_MAX_OFFSET_WEEKS).startMs) return;
+      if (!weekCache[key]) weekCache[key] = { attempt: 0, byLogin: {} };
+      weekCache[key].byLogin = weekCache[key].byLogin || {};
+      const prev = weekCache[key].byLogin[login];
+      const normalized = slimClip(clip);
+      if (prev && prev.v === CLIPS_CACHE_VERSION && !prev.partial) {
+        prev.clips = mergeClipsById(prev.clips || [], [normalized]);
+      } else {
+        weekCache[key].byLogin[login] = {
+          ts: Number(prev?.ts || entry.ts || 0),
+          wm: Number(prev?.wm || entry.ts || 0),
+          v: CLIPS_CACHE_VERSION,
+          partial: true,
+          clips: mergeClipsById(prev?.clips || [], [normalized])
+        };
+      }
+      changed = true;
+    });
+    entry.migratedAt = Date.now();
+    changed = true;
+  });
+  return changed;
+}
+function normalizeClipsLatestRange() {
+  return '30d';
+}
+function clipsLatestRange(clipsRange, latestRange = '30d') {
+  const endMs = clipsRange.offset === 0 ? Date.now() + 1000 : clipsRange.endMs;
+  const days = 30;
+  const endDate = new Date(clipsRange.offset === 0 ? Date.now() : clipsRange.endMs - 1);
+  endDate.setHours(0, 0, 0, 0);
+  const startDate = new Date(endDate);
+  startDate.setDate(startDate.getDate() - (days - 1));
+  return { startMs: startDate.getTime(), endMs };
+}
+function clipsLatestWeekOffsets(clipsRange, latestRange = '30d') {
+  const latest = clipsLatestRange(clipsRange, latestRange);
+  const offsets = [];
+  for (let offset = clipsRange.offset; offset <= CLIPS_CACHE_MAX_OFFSET_WEEKS; offset++) {
+    const range = clipsWeekRange(offset);
+    if (range.endMs <= latest.startMs) break;
+    if (range.startMs < latest.endMs) offsets.push(offset);
+  }
+  return offsets;
+}
+const clipsWeekInFlight = new Set();
+const clipsWeekPending = new Map();
+function notifyClipsRefreshDone() {
+  try { const p = chrome.runtime.sendMessage({ type: 'clips:refreshDone' }); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch (_) {}
+}
+
+const CLIPS_WM_OVERLAP_MS = 60 * 60 * 1000;
+const CLIPS_INACTIVE_MS = 2 * 60 * 60 * 1000;
+async function clipsActivityScores(logins, range) {
+  const scores = new Map(logins.map((login) => [login, 3]));
+  try {
+    const obj = await tracker.read([STORAGE.cachedStreams, STORAGE.streamSessions, STORAGE.vodSessions]);
+    const now = Date.now();
+    (Array.isArray(obj[STORAGE.cachedStreams]) ? obj[STORAGE.cachedStreams] : []).forEach((item) => {
+      const login = String(item?.username || '').toLowerCase();
+      if (item?.channel && scores.has(login)) scores.set(login, 0);
+    });
+    const sessions = obj[STORAGE.streamSessions] || {};
+    logins.forEach((login) => {
+      if (scores.get(login) <= 1) return;
+      const hit = (sessions[login] || []).some((x) => x && Number(x.end || x.start || 0) >= range.startMs);
+      if (hit) scores.set(login, 1);
+    });
+    const vod = obj[STORAGE.vodSessions] || {};
+    logins.forEach((login) => {
+      if (scores.get(login) <= 2) return;
+      const hit = (vod[login]?.sessions || []).some((x) => x && Number(x.end || x.start || 0) >= now - 14 * 24 * 60 * 60 * 1000);
+      if (hit) scores.set(login, 2);
+    });
+  } catch (_) {}
+  return scores;
+}
+function orderByClipsActivity(logins, scores) {
+  return logins.map((login, i) => ({ login, i })).sort((a, b) => (scores.get(a.login) - scores.get(b.login)) || (a.i - b.i)).map((x) => x.login);
+}
+async function fetchClipsViewsByIds(ids, accessToken) {
+  const unique = [...new Set((ids || []).map(String).filter(Boolean))].slice(0, 100);
+  if (!unique.length || (await isRateLimited())) return null;
+  const qs = unique.map((id) => `id=${encodeURIComponent(id)}`).join('&');
+  const res = await fetchWithTimeout(`${TWITCH_API_BASE}/clips?${qs}`, {
     headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
-  }).catch(() => null);
+  }, 12000, 'low').catch(() => null);
   if (res?.status === 429) { await noteRateLimit(res); return null; }
   if (!res?.ok) return null;
   const data = await res.json().catch(() => null);
-  return (data?.data || []).map((clip) => ({
-    id: String(clip?.id || ''),
-    title: String(clip?.title || ''),
-    url: String(clip?.url || ''),
-    thumbnail: String(clip?.thumbnail_url || ''),
-    views: Number(clip?.view_count || 0),
-    duration: Math.round(Number(clip?.duration || 0)),
-    createdAt: String(clip?.created_at || ''),
-    login
-  })).filter((clip) => clip.url && isClipWithinWindow(clip, now));
+  const byId = new Map();
+  (Array.isArray(data?.data) ? data.data : []).forEach((clip) => {
+    if (clip?.id) byId.set(String(clip.id), { views: Number(clip.view_count || 0), title: String(clip.title || ''), thumbnail: String(clip.thumbnail_url || '') });
+  });
+  return byId;
+}
+async function updateClipsViewsBatch(range, accessToken) {
+  const cache = await readClipsWeeks([range.key]);
+  const entry = cache[range.key];
+  if (!entry?.byLogin) return;
+  if (Date.now() - Number(entry.viewsTs || 0) < CLIPS_CACHE_MS) return;
+  const candidates = [];
+  Object.values(entry.byLogin).forEach((e) => (e?.clips || []).forEach((clip) => { if (clip?.id) candidates.push(clip); }));
+  candidates.sort((a, b) => Number(b.views || 0) - Number(a.views || 0));
+  const byId = await fetchClipsViewsByIds(candidates.slice(0, 100).map((c) => c.id), accessToken);
+  if (!byId) return;
+  const c2 = await readClipsWeeks([range.key]);
+  const e2 = c2[range.key];
+  if (!e2?.byLogin) return;
+  Object.values(e2.byLogin).forEach((e) => (e?.clips || []).forEach((clip) => {
+    const hit = clip?.id ? byId.get(String(clip.id)) : null;
+    if (hit) { clip.views = hit.views; if (hit.title) clip.title = hit.title; if (hit.thumbnail) clip.thumbnail = hit.thumbnail; }
+  }));
+  e2.viewsTs = Date.now();
+  await writeClipsWeek(range.key, e2);
+}
+async function waitForScheduleRefresh() {
+  while (typeof scheduleRefreshInFlight !== 'undefined' && scheduleRefreshInFlight) {
+    await scheduleRefreshInFlight.catch(() => {});
+  }
+}
+function refreshClipsWeekInBackground(logins, offsetWeeks = 0, force = false, notifyDone = true) {
+  const range = clipsWeekRange(offsetWeeks);
+  const unique = [...new Set((logins || []).map((l) => String(l || '').toLowerCase()).filter(Boolean))];
+  if (!unique.length) { if (force && notifyDone) notifyClipsRefreshDone(); return; }
+  if (clipsWeekInFlight.has(range.key)) {
+    const pending = clipsWeekPending.get(range.key) || { logins: [], offsetWeeks: range.offset, force: false, notifyDone: false };
+    pending.logins = [...new Set([...pending.logins, ...unique])];
+    pending.force = pending.force || force;
+    pending.notifyDone = pending.notifyDone || (force && notifyDone);
+    clipsWeekPending.set(range.key, pending);
+    return;
+  }
+  clipsWeekInFlight.add(range.key);
+  return (async () => {
+    pruneOldClipsWeekKeys();
+    const cache = await readClipsWeeks([range.key]);
+    if (!cache[range.key]) cache[range.key] = { attempt: 0, byLogin: {} };
+    const entry = cache[range.key];
+    entry.byLogin = entry.byLogin || {};
+    const now = Date.now();
+    const scores = await clipsActivityScores(unique, range);
+    const ordered = orderByClipsActivity(unique, scores);
+    const need = force ? ordered : ordered.filter((login) => {
+      const e = entry.byLogin[login];
+      if (!e || e.v !== CLIPS_CACHE_VERSION || e.partial) return true;
+      if (range.offset !== 0) return false;
+      let staleMs = scores.get(login) >= 3 ? CLIPS_INACTIVE_MS : CLIPS_CACHE_MS;
+      if (!(e.clips || []).length && scores.get(login) >= 3) staleMs = 6 * 60 * 60 * 1000;
+      return now - Number(e.ts || 0) > staleMs;
+    });
+    if (!need.length || (await isRateLimited())) { await writeClipsWeek(range.key, entry); if (force && notifyDone) notifyClipsRefreshDone(); return; }
+    if (!force && need.length > 1 && now - Number(entry.attempt || 0) < 60 * 1000 && need.every((login) => !entry.byLogin[login]) && Number(entry.attempt || 0) > 0) return;
+    entry.attempt = now;
+    entry.progress = { done: 0, total: need.length, updatedAt: now };
+    await writeClipsWeek(range.key, entry);
+    const accessToken = await tracker.ensureAccessToken({ interactive: false }).catch(() => null);
+    if (!accessToken) { if (force && notifyDone) notifyClipsRefreshDone(); return; }
+    let fetched = false;
+    const pendingEntries = {};
+    const flushPending = async (doneCount, nextLogin) => {
+      if (!Object.keys(pendingEntries).length) return;
+      const fresh = await readClipsWeeks([range.key]);
+      const target = fresh[range.key] || { attempt: entry.attempt, byLogin: {} };
+      target.byLogin = target.byLogin || {};
+      Object.assign(target.byLogin, pendingEntries);
+      target.progress = { done: doneCount, total: need.length, updatedAt: Date.now(), nextLogin: nextLogin || '' };
+      Object.keys(pendingEntries).forEach((key) => { delete pendingEntries[key]; });
+      await writeClipsWeek(range.key, target);
+    };
+    for (let i = 0; i < need.length; i++) {
+      if (!force) await waitForScheduleRefresh();
+      if (await isRateLimited()) break;
+      const login = need[i];
+      const prev = entry.byLogin[login];
+      const incremental = !force && range.offset === 0 && prev && prev.v === CLIPS_CACHE_VERSION && !prev.partial;
+      const wm = Number(prev?.wm || prev?.ts || 0);
+      const fetchStart = incremental && wm > range.startMs ? Math.max(range.startMs, wm - CLIPS_WM_OVERLAP_MS) : range.startMs;
+      const clips = await fetchClipsInRange(login, accessToken, fetchStart, range.endMs, force ? 'user' : (range.offset === 0 ? 'normal' : 'low'));
+      if (clips) {
+        const merged = incremental ? mergeClipsById(prev.clips || [], clips).filter((clip) => {
+          const ms = clipCreatedMs(clip);
+          return ms >= range.startMs && ms < range.endMs;
+        }) : clips;
+        const doneAt = Date.now();
+        pendingEntries[login] = { ts: doneAt, wm: range.offset === 0 ? doneAt : range.endMs, v: CLIPS_CACHE_VERSION, clips: merged.map(slimClip) };
+        entry.byLogin[login] = pendingEntries[login];
+        fetched = true;
+        if ((i + 1) % 5 === 0 || i === need.length - 1) await flushPending(i + 1, need[i + 1] || '');
+        if ((i + 1) % 5 === 0 && i < need.length - 1) {
+          try {
+            const p = chrome.runtime.sendMessage({ type: 'insights:update' });
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch (_) {}
+        }
+      }
+      if (i < need.length - 1) await new Promise((resolve) => setTimeout(resolve, EXTRAS_STEP_GAP_MS));
+    }
+    await flushPending(need.length, '');
+    if (fetched && range.offset === 0 && !(await isRateLimited())) {
+      await updateClipsViewsBatch(range, accessToken).catch(() => {});
+    }
+    if (fetched || force) {
+      try {
+        const p = chrome.runtime.sendMessage({ type: 'insights:update' });
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (_) {}
+    }
+    if (force && notifyDone) notifyClipsRefreshDone();
+  })().catch(() => { if (force && notifyDone) notifyClipsRefreshDone(); }).finally(() => {
+    clipsWeekInFlight.delete(range.key);
+    const pending = clipsWeekPending.get(range.key);
+    if (pending) { clipsWeekPending.delete(range.key); refreshClipsWeekInBackground(pending.logins, pending.offsetWeeks, pending.force, pending.notifyDone); }
+  });
+}
+
+let clipsLimitedRefreshInFlight = false;
+function mergeClipsById(existing, fresh) {
+  const byId = new Map();
+  (existing || []).forEach((clip, i) => { if (clip) byId.set(clip.id ? String(clip.id) : `__noid_${i}`, clip); });
+  (fresh || []).forEach((clip) => { if (clip && clip.id) byId.set(String(clip.id), clip); });
+  return [...byId.values()];
+}
+async function refreshClipsLimitedInBackground(logins, offsetWeeks = 0, mode = 'hot') {
+  if (clipsLimitedRefreshInFlight) { notifyClipsRefreshDone(); return; }
+  const unique = [...new Set((logins || []).map((l) => String(l || '').toLowerCase()).filter(Boolean))];
+  if (!unique.length) { notifyClipsRefreshDone(); return; }
+  clipsLimitedRefreshInFlight = true;
+  try {
+    const range = clipsWeekRange(Math.max(0, Math.min(CLIPS_MAX_OFFSET_WEEKS, Math.floor(Number(offsetWeeks) || 0))));
+    const endMs = mode === 'new' ? (range.offset === 0 ? Date.now() + 1000 : range.endMs) : range.endMs;
+    const startMs = mode === 'new' ? endMs - 24 * 60 * 60 * 1000 : range.startMs;
+    const accessToken = await tracker.ensureAccessToken({ interactive: false }).catch(() => null);
+    if (!accessToken || (await isRateLimited())) return;
+    const scores = await clipsActivityScores(unique, range);
+    const activityOrdered = orderByClipsActivity(unique, scores);
+    const syncObj = await tracker.read([STORAGE.clipsSync]);
+    const sync = syncObj[STORAGE.clipsSync] || {};
+    const weekEntry = (await readClipsWeeks([range.key]))[range.key]?.byLogin || {};
+    const missing = activityOrdered.filter((login) => !weekEntry[login]);
+    const ordered = missing.length ? [...missing, ...activityOrdered.filter((login) => weekEntry[login])] : activityOrdered;
+    const cursorKey = `${mode}:${range.key}`;
+    let index = missing.length ? 0 : Number(sync[cursorKey] || 0) % ordered.length;
+    const fetchedByLogin = new Map();
+    let total = 0;
+    let scanned = 0;
+    while (total < 30 && scanned < Math.min(30, unique.length)) {
+      if (await isRateLimited()) break;
+      const batch = [];
+      for (let i = 0; i < 3 && scanned + batch.length < Math.min(30, unique.length); i++) {
+        batch.push(ordered[(index + scanned + batch.length) % ordered.length]);
+      }
+      const results = await Promise.all(batch.map(async (login) => {
+        const wm = Number(weekEntry[login]?.wm || 0);
+        const fetchStart = mode === 'new' && wm > startMs ? Math.max(startMs, wm - CLIPS_WM_OVERLAP_MS) : startMs;
+        const clips = await fetchClipsPaged(login, accessToken, fetchStart, endMs, 10, 'user');
+        return { login, clips };
+      }));
+      results.forEach(({ login, clips }) => {
+        scanned++;
+        if (Array.isArray(clips) && clips.length) {
+          fetchedByLogin.set(login, clips);
+          total += clips.length;
+        }
+      });
+    }
+    sync[cursorKey] = (index + scanned) % ordered.length;
+    sync.progress = { mode, weekKey: range.key, scanned, total: ordered.length, updatedAt: Date.now() };
+    await tracker.write({ [STORAGE.clipsSync]: sync });
+    if (fetchedByLogin.size) {
+      const cache = await readClipsWeeks([range.key]);
+      if (!cache[range.key]) cache[range.key] = { attempt: 0, byLogin: {} };
+      cache[range.key].byLogin = cache[range.key].byLogin || {};
+      fetchedByLogin.forEach((clips, login) => {
+        const prev = cache[range.key].byLogin[login];
+        const prevClips = prev?.clips || [];
+        const wasComplete = Boolean(prev && prev.v === CLIPS_CACHE_VERSION && !prev.partial);
+        const notTruncated = clips.length < 10;
+        const complete = wasComplete || (mode === 'hot' && notTruncated);
+        cache[range.key].byLogin[login] = {
+          ts: complete ? Date.now() : Number(prev?.ts || 0),
+          wm: notTruncated ? Math.max(Number(prev?.wm || 0), mode === 'new' ? Date.now() : range.endMs) : Number(prev?.wm || 0),
+          v: CLIPS_CACHE_VERSION,
+          ...(complete ? {} : { partial: true }),
+          clips: mergeClipsById(prevClips, clips).map(slimClip)
+        };
+      });
+      await writeClipsWeek(range.key, cache[range.key]);
+    }
+  } catch (_) {
+  } finally {
+    clipsLimitedRefreshInFlight = false;
+    try {
+      const p = chrome.runtime.sendMessage({ type: 'insights:update' });
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (_) {}
+    notifyClipsRefreshDone();
+  }
+}
+const clipsLatestInFlight = new Set();
+const clipsLatestPending = new Map();
+function refreshClipsLatestInBackground(logins, offsetWeeks = 0, force = false, latestRange = '30d') {
+  const selected = Math.max(0, Math.min(CLIPS_MAX_OFFSET_WEEKS, Math.floor(Number(offsetWeeks) || 0)));
+  const guardKey = `${selected}:${normalizeClipsLatestRange(latestRange)}:${force ? 'force' : 'auto'}`;
+  if (clipsLatestInFlight.has(guardKey)) {
+    const pending = clipsLatestPending.get(guardKey) || { logins: [], offsetWeeks: selected, force, latestRange };
+    pending.logins = [...new Set([...pending.logins, ...(logins || []).map((l) => String(l || '').toLowerCase()).filter(Boolean)])];
+    clipsLatestPending.set(guardKey, pending);
+    return;
+  }
+  clipsLatestInFlight.add(guardKey);
+  (async () => {
+    const offsets = clipsLatestWeekOffsets(clipsWeekRange(selected), latestRange);
+    for (let i = 0; i < offsets.length; i++) {
+      const syncObj = await tracker.read([STORAGE.clipsSync]);
+      const sync = syncObj[STORAGE.clipsSync] || {};
+      sync.latest = { offsetWeeks: offsets[i], index: i, total: offsets.length, updatedAt: Date.now() };
+      await tracker.write({ [STORAGE.clipsSync]: sync });
+      await refreshClipsWeekInBackground(logins, offsets[i], force, i === offsets.length - 1);
+    }
+    if (force && !offsets.length) notifyClipsRefreshDone();
+  })().catch(() => { if (force) notifyClipsRefreshDone(); }).finally(() => {
+    clipsLatestInFlight.delete(guardKey);
+    const pending = clipsLatestPending.get(guardKey);
+    if (pending) { clipsLatestPending.delete(guardKey); refreshClipsLatestInBackground(pending.logins, pending.offsetWeeks, pending.force, pending.latestRange); }
+  });
 }
 let insightsExtrasInFlight = null;
 let extrasPendingLogins = new Set();
@@ -1196,45 +1782,22 @@ function refreshInsightsExtrasInBackground(logins, includeClips = true) {
   insightsExtrasInFlight = (async () => {
     const today = followerDayKey();
     const now = Date.now();
-    const obj = await tracker.read([STORAGE.followerHistory, STORAGE.clipsCache]);
+    const obj = await tracker.read([STORAGE.followerHistory]);
     const followerHistory = obj[STORAGE.followerHistory] || {};
-    const clipsCache = obj[STORAGE.clipsCache] || {};
-    let clipsCacheDirty = false;
-    Object.keys(clipsCache).forEach((login) => {
-      if (clipsCache[login]?.v !== CLIPS_CACHE_VERSION) {
-        delete clipsCache[login];
-        clipsCacheDirty = true;
-        return;
-      }
-      const kept = (clipsCache[login].clips || []).filter((clip) => isClipWithinWindow(clip, now));
-      if (kept.length !== (clipsCache[login].clips || []).length) {
-        clipsCache[login].clips = kept;
-        clipsCacheDirty = true;
-      }
-    });
-    const attemptObj = await chrome.storage.local.get(['tsn_extras_attempt', 'tsn_follower_attempt']);
-    const attempt = attemptObj.tsn_extras_attempt || {};
+    const attemptObj = await chrome.storage.local.get(['tsn_follower_attempt']);
     const followerAttempt = attemptObj.tsn_follower_attempt || {};
     Object.keys(followerAttempt).forEach((login) => {
       if (now - Number(followerAttempt[login] || 0) > 7 * 24 * 60 * 60 * 1000) delete followerAttempt[login];
     });
+    const favObj = await chrome.storage.local.get(['tsn_favorites']).catch(() => ({}));
+    const favMap = favObj.tsn_favorites || {};
     const needFollowers = unique.filter((login) =>
       followerHistory[login]?.days?.[today] === undefined &&
-      now - Number(followerAttempt[login] || 0) >= FOLLOWER_FAIL_COOLDOWN_MS);
-    let needClips = includeClips ? unique.filter((login) => !clipsCache[login] || clipsCache[login].v !== CLIPS_CACHE_VERSION || now - Number(clipsCache[login].ts || 0) > CLIPS_CACHE_MS) : [];
-    if (needClips.length && now - Number(attempt.clips || 0) < 60 * 60 * 1000) needClips = [];
-    if ((!needFollowers.length && !needClips.length) || (await isRateLimited())) {
-      if (clipsCacheDirty) await tracker.write({ [STORAGE.clipsCache]: clipsCache });
-      return;
-    }
+      now - Number(followerAttempt[login] || 0) >= FOLLOWER_FAIL_COOLDOWN_MS)
+      .sort((a, b) => Number(Boolean(favMap[b])) - Number(Boolean(favMap[a])));
+    if (!needFollowers.length || (await isRateLimited())) return;
     const accessToken = await tracker.ensureAccessToken({ interactive: false }).catch(() => null);
-    if (!accessToken) {
-      if (clipsCacheDirty) await tracker.write({ [STORAGE.clipsCache]: clipsCache });
-      return;
-    }
-    if (needClips.length) {
-      await chrome.storage.local.set({ tsn_extras_attempt: { followers: Number(attempt.followers || 0), clips: now } });
-    }
+    if (!accessToken) return;
     const notifyUpdate = () => {
       try {
         const p = chrome.runtime.sendMessage({ type: 'insights:update' });
@@ -1242,6 +1805,7 @@ function refreshInsightsExtrasInBackground(logins, includeClips = true) {
       } catch (_) {}
     };
     for (let i = 0; i < needFollowers.length; i++) {
+      await waitForScheduleRefresh();
       if (await isRateLimited()) break;
       const login = needFollowers[i];
       const total = await fetchFollowerTotal(login, accessToken);
@@ -1254,25 +1818,14 @@ function refreshInsightsExtrasInBackground(logins, includeClips = true) {
         });
         delete followerAttempt[login];
         await tracker.write({ [STORAGE.followerHistory]: followerHistory });
-        await chrome.storage.local.set({ tsn_follower_attempt: followerAttempt });
+        await storageLocalSet({ tsn_follower_attempt: followerAttempt });
         notifyUpdate();
       } else if (!(await isRateLimited())) {
         followerAttempt[login] = Date.now();
-        await chrome.storage.local.set({ tsn_follower_attempt: followerAttempt });
+        await storageLocalSet({ tsn_follower_attempt: followerAttempt });
       }
       if (i < needFollowers.length - 1) await new Promise((resolve) => setTimeout(resolve, EXTRAS_STEP_GAP_MS));
     }
-    for (let i = 0; i < needClips.length; i++) {
-      if (await isRateLimited()) break;
-      const login = needClips[i];
-      const clips = await fetchWeeklyClips(login, accessToken);
-      if (clips) {
-        clipsCache[login] = { ts: Date.now(), v: CLIPS_CACHE_VERSION, clips };
-        await tracker.write({ [STORAGE.clipsCache]: clipsCache });
-      }
-      if (i < needClips.length - 1) await new Promise((resolve) => setTimeout(resolve, EXTRAS_STEP_GAP_MS));
-    }
-    if (clipsCacheDirty) await tracker.write({ [STORAGE.clipsCache]: clipsCache });
     notifyUpdate();
   })().catch(() => {}).finally(() => {
     insightsExtrasInFlight = null;
@@ -1326,12 +1879,91 @@ function isoWeekMondayMs(weekKey) {
   return firstMonday + (Number(m[2]) - 1) * 7 * 86400000;
 }
 
-async function buildInsights(rangeDays = 7) {
-  const range = [7, 14, 30, 90].includes(rangeDays) ? rangeDays : 7;
-  const rangeMs = range * 24 * 60 * 60 * 1000;
-  const obj = await tracker.read([STORAGE.viewerHistory, STORAGE.streamSessions, STORAGE.watchStats, STORAGE.cachedStreams, STORAGE.channels, STORAGE.kickChannels, STORAGE.followerHistory, STORAGE.clipsCache]);
+
+async function deleteInsightsChannelData(id) {
+  const obj = await tracker.read([STORAGE.viewerHistory, STORAGE.streamSessions, STORAGE.vodSessions, STORAGE.watchStats, STORAGE.followerHistory, STORAGE.scheduleCache, STORAGE.scheduleSegments]);
+  const history = obj[STORAGE.viewerHistory] || {};
+  const sessions = obj[STORAGE.streamSessions] || {};
+  const vodSessions = obj[STORAGE.vodSessions] || {};
+  const watchStats = obj[STORAGE.watchStats] || {};
   const followerHistory = obj[STORAGE.followerHistory] || {};
-  const clipsCache = obj[STORAGE.clipsCache] || {};
+  const scheduleCache = obj[STORAGE.scheduleCache] || {};
+  const scheduleSegments = obj[STORAGE.scheduleSegments] || {};
+  delete history[id]; delete sessions[id]; delete vodSessions[id];
+  delete followerHistory[id];
+  delete scheduleCache[id]; delete scheduleSegments[id];
+  Object.values(watchStats).forEach((week) => { if (week && typeof week === 'object') delete week[id]; });
+  await tracker.write({
+    [STORAGE.viewerHistory]: history, [STORAGE.streamSessions]: sessions,
+    [STORAGE.vodSessions]: vodSessions, [STORAGE.watchStats]: watchStats,
+    [STORAGE.followerHistory]: followerHistory, [STORAGE.scheduleCache]: scheduleCache,
+    [STORAGE.scheduleSegments]: scheduleSegments
+  });
+  const weekKeys = [];
+  for (let offset = 0; offset <= CLIPS_CACHE_MAX_OFFSET_WEEKS; offset++) weekKeys.push(clipsWeekRange(offset).key);
+  const clipsWeeks = await readClipsWeeks(weekKeys);
+  for (const key of weekKeys) {
+    const week = clipsWeeks[key];
+    if (week?.byLogin && week.byLogin[id]) {
+      delete week.byLogin[id];
+      await writeClipsWeek(key, week);
+    }
+  }
+}
+
+
+let lastInsightsFollowSyncAt = 0;
+let insightsFollowSyncInFlight = null;
+async function syncFollowedForInsights() {
+  if (insightsFollowSyncInFlight) return insightsFollowSyncInFlight;
+  if (Date.now() - lastInsightsFollowSyncAt < 10000) return false;
+  insightsFollowSyncInFlight = (async () => {
+    try {
+      const settingsObj = await tracker.read([STORAGE.settings]);
+      if (!settingsObj[STORAGE.settings]?.autoFollow) return false;
+      const accessToken = await tracker.getAccessToken().catch(() => null);
+      if (!accessToken) return false;
+      if (await isRateLimited()) { lastInsightsFollowSyncAt = Date.now(); return false; }
+      const followedChannels = await tracker.getFollowedChannels(accessToken, { force: true, fallbackOnNetworkError: false, priority: 'channels' });
+      lastInsightsFollowSyncAt = Date.now();
+      const followedUsernames = followedChannels.map((c) => String(c.username || '').toLowerCase()).filter(Boolean);
+      const existingData = await tracker.getChannelsWithData();
+      const existing = existingData.map((c) => String(c?.username || c || '').toLowerCase()).filter(Boolean);
+      const newChannels = followedUsernames.filter((c) => !existing.includes(c));
+      const removedChannels = existing.filter((c) => !followedUsernames.includes(c));
+      if (!newChannels.length && !removedChannels.length) return false;
+      const notificationData = await tracker.read([STORAGE.notificationSettings]);
+      const updatedNotificationSettings = { ...(notificationData[STORAGE.notificationSettings] || {}) };
+      newChannels.forEach((c) => { if (updatedNotificationSettings[c] === undefined) updatedNotificationSettings[c] = false; });
+      removedChannels.forEach((c) => { delete updatedNotificationSettings[c]; });
+      await tracker.setChannelsWithData(followedChannels);
+      await tracker.write({ [STORAGE.notificationSettings]: updatedNotificationSettings });
+      chrome.runtime.sendMessage({ type: 'insights:update' }).catch(() => {});
+      performPollAndBroadcast().catch(() => {});
+      return true;
+    } catch (_) { return false; }
+    finally { insightsFollowSyncInFlight = null; }
+  })();
+  return insightsFollowSyncInFlight;
+}
+
+async function buildInsights(rangeDays = 7, offsetWeeks = 0, weeklyOffsetWeeks = 0, clipsOffsetWeeks = 0, clipsSortMode = 'hot', clipsLatestRangeInput = '30d', wantClips = true) {
+  const range = [7, 14, 30, 90].includes(rangeDays) ? rangeDays : 7;
+  const maxOffset = Math.max(0, Math.floor((90 - range) / 7));
+  const offset = Math.max(0, Math.min(maxOffset, Math.floor(Number(offsetWeeks) || 0)));
+  const weeklyOffset = Math.max(0, Math.min(13, Math.floor(Number(weeklyOffsetWeeks) || 0)));
+  const rangeMs = range * 24 * 60 * 60 * 1000;
+  const clipsRange = clipsWeekRange(Math.max(0, Math.min(CLIPS_MAX_OFFSET_WEEKS, Math.floor(Number(clipsOffsetWeeks) || 0))));
+  const normalizedClipsLatestRange = normalizeClipsLatestRange(clipsLatestRangeInput);
+  const clipsLatest = clipsLatestRange(clipsRange, normalizedClipsLatestRange);
+  const clipsLatestOffsets = clipsLatestWeekOffsets(clipsRange, normalizedClipsLatestRange);
+  const readKeys = [STORAGE.watchStats, STORAGE.cachedStreams, STORAGE.channels, STORAGE.kickChannels, STORAGE.settings];
+  if (!wantClips) readKeys.push(STORAGE.viewerHistory, STORAGE.streamSessions, STORAGE.followerHistory);
+  const obj = await tracker.read(readKeys);
+  const followerHistory = obj[STORAGE.followerHistory] || {};
+  const clipsWeekCache = wantClips
+    ? await readClipsWeeks((clipsSortMode === 'new' ? clipsLatestOffsets : [clipsRange.offset]).map((offset) => clipsWeekRange(offset).key))
+    : {};
   const history = obj[STORAGE.viewerHistory] || {};
   const sessions = obj[STORAGE.streamSessions] || {};
   const watchStats = obj[STORAGE.watchStats] || {};
@@ -1350,11 +1982,15 @@ async function buildInsights(rangeDays = 7) {
     ...Object.keys(history).filter((id) => !id.startsWith('kick:')),
     ...Object.keys(sessions).filter((id) => !id.startsWith('kick:'))
   ])];
-  const vodCache = await readVodSessionsCache(vodLogins);
+  const vodCache = wantClips ? { map: {}, hasStale: false } : await readVodSessionsCache(vodLogins);
   const vodMap = vodCache.map;
   if (vodCache.hasStale) refreshVodSessionsInBackground(vodLogins);
-  refreshInsightsExtrasInBackground(channelLogins);
-  const scheduleMap = await readScheduleSegmentsCache(vodLogins);
+  refreshInsightsExtrasInBackground(channelLogins, false);
+  if (wantClips) {
+    if (clipsSortMode === 'new') refreshClipsLatestInBackground(channelLogins, clipsRange.offset, false, normalizedClipsLatestRange);
+    else refreshClipsWeekInBackground(channelLogins, clipsRange.offset);
+  }
+  const scheduleMap = {};
   const cached = Array.isArray(obj[STORAGE.cachedStreams]) ? obj[STORAGE.cachedStreams] : [];
   const nameById = {};
   const avatarById = {};
@@ -1370,35 +2006,56 @@ async function buildInsights(rangeDays = 7) {
   channelEntries.forEach((c) => {
     if (c.displayName && !nameById[c.login]) nameById[c.login] = c.displayName;
   });
-  let userInfos = {};
-  try {
-    const accessToken = await tracker.ensureAccessToken({ interactive: false }).catch(() => null);
-    if (accessToken && channelLogins.length) {
-      const fetchPromise = tracker.getUserIds(channelLogins, accessToken).catch(() => ({}));
-      userInfos = await Promise.race([
-        fetchPromise,
-        new Promise((resolve) => setTimeout(() => resolve({}), 700))
-      ]);
-    }
-  } catch (_) {}
-  Object.entries(userInfos).forEach(([login, info]) => {
-    if (info?.profile_image_url && !avatarById[login]) avatarById[login] = info.profile_image_url;
-    if (info?.display_name && !nameById[login]) nameById[login] = info.display_name;
-  });
-  const infoCacheObj = await chrome.storage.local.get([STORAGE.userInfoCache]);
+  const infoCacheObj = await chrome.storage.local.get([STORAGE.userInfoCache, STORAGE.userIdCache]);
   const infoCache = infoCacheObj[STORAGE.userInfoCache] || {};
   Object.entries(infoCache).forEach(([login, info]) => {
     const data = info?.data || info;
     if (data?.profile_image_url && !avatarById[login]) avatarById[login] = data.profile_image_url;
     if (data?.display_name && !nameById[login]) nameById[login] = data.display_name;
   });
+  Object.entries(infoCacheObj[STORAGE.userIdCache] || {}).forEach(([login, info]) => {
+    if (info?.profile_image_url && !avatarById[login]) avatarById[login] = info.profile_image_url;
+    if (info?.display_name && !nameById[login]) nameById[login] = info.display_name;
+  });
+  let userInfos = {};
+  try {
+    const weekIdsForAvatar = Object.keys(watchStats[insightsWeekKey(new Date(Date.now() - weeklyOffset * 7 * 24 * 60 * 60 * 1000))] || {}).filter((id) => !id.startsWith('_') && !id.startsWith('kick:') && /^[a-z0-9_]{1,30}$/.test(id));
+    const nowMs = Date.now();
+    const fetchLogins = [...new Set([...weekIdsForAvatar, ...channelLogins])]
+      .filter((login) => !avatarById[login] && nowMs - Number(insightsAvatarAttempted.get(login) || 0) > 10 * 60 * 1000);
+    const accessToken = fetchLogins.length ? await tracker.ensureAccessToken({ interactive: false }).catch(() => null) : null;
+    if (accessToken && fetchLogins.length) {
+      fetchLogins.forEach((login) => insightsAvatarAttempted.set(login, nowMs));
+      tracker.getUserIds(fetchLogins, accessToken, 'normal').then((late) => {
+        if (late && Object.keys(late).length) chrome.runtime.sendMessage({ type: 'insights:update' }).catch(() => {});
+      }).catch(() => {});
+    }
+  } catch (_) {}
+  Object.entries(userInfos).forEach(([login, info]) => {
+    if (info?.profile_image_url && !avatarById[login]) avatarById[login] = info.profile_image_url;
+    if (info?.display_name && !nameById[login]) nameById[login] = info.display_name;
+  });
 
-  const weekKey = insightsWeekKey();
+  const weekKey = insightsWeekKey(new Date(Date.now() - weeklyOffset * 7 * 24 * 60 * 60 * 1000));
   const week = watchStats[weekKey] || {};
   const watchMinOf = (v) => Math.round((Number(v?.watchMs || 0) + Number(v?.audioMs || 0)) / 60000);
 
   const now = Date.now();
   const nowHour = Math.floor(now / 3600000);
+  const winEndDate = new Date(now); winEndDate.setHours(0,0,0,0);
+  let winStartDate;
+  if (range === 7) {
+    const dow = winEndDate.getDay() || 7;
+    winStartDate = new Date(winEndDate); winStartDate.setDate(winStartDate.getDate() - (dow - 1) - offset * 7);
+    winEndDate.setTime(winStartDate.getTime()); winEndDate.setDate(winEndDate.getDate() + 6);
+  } else {
+    winEndDate.setDate(winEndDate.getDate() - offset * 7);
+    winStartDate = new Date(winEndDate); winStartDate.setDate(winStartDate.getDate() - (range - 1));
+  }
+  const winStartMs = winStartDate.getTime();
+  const winEndMs = Math.min(now + 1, winEndDate.getTime() + 86400000);
+  const seriesStartHour = Math.floor(winStartMs / 3600000);
+  const seriesEndHour = Math.min(nowHour, Math.floor((winEndDate.getTime() + 86400000 - 1) / 3600000));
   const ids = new Set([
     ...channelLogins,
     ...kickSlugs.map((slug) => `kick:${slug}`),
@@ -1413,7 +2070,7 @@ async function buildInsights(rangeDays = 7) {
     let peak = 0;
     let sum = 0;
     let count = 0;
-    for (let h = nowHour - (range * 24 - 1); h <= nowHour; h++) {
+    for (let h = wantClips ? seriesEndHour + 1 : seriesStartHour; h <= seriesEndHour; h++) {
       const v = buckets[String(h)];
       if (v === undefined) {
         series.push(null);
@@ -1424,15 +2081,15 @@ async function buildInsights(rangeDays = 7) {
         count++;
       }
     }
-    const list = id.startsWith('kick:')
+    const list = wantClips ? [] : id.startsWith('kick:')
       ? (sessions[id] || [])
       : mergeSessions(sessions[id] || [], vodMap[id] || []);
-    const closed = list.filter((x) => x.end && x.end > x.start && x.start >= now - rangeMs);
+    const closed = list.filter((x) => x.end && x.end > x.start && x.start >= winStartMs && x.start < winEndMs);
     const avgSessionMin = closed.length
       ? Math.round(closed.reduce((acc, x) => acc + (x.end - x.start), 0) / closed.length / 60000)
       : null;
     const sessionsWeek = list.filter((x) => x.start >= now - 7 * 24 * 60 * 60 * 1000).length;
-    const sessionsRange = list.filter((x) => x.start >= now - rangeMs).length;
+    const sessionsRange = list.filter((x) => x.start >= winStartMs && x.start < winEndMs).length;
     channels.push({
       id,
       name: nameById[id] || id.replace(/^kick:/, ''),
@@ -1444,21 +2101,20 @@ async function buildInsights(rangeDays = 7) {
       peak,
       avg: count ? Math.round(sum / count) : 0,
       series,
-      typicalHours: computePatternHours(list),
-      weekdayPattern: computeWeekdayPattern(list),
-      schedule: id.startsWith('kick:') ? [] : (scheduleMap[id] || []),
-      scheduleReliability: id.startsWith('kick:')
-        ? null
-        : computeScheduleReliability(scheduleMap[id] || [], sessions[id] || [], vodMap[id] || []),
+      seriesStartHour,
+      typicalHours: wantClips ? [] : computePatternHours(list),
+      weekdayPattern: wantClips ? [] : computeWeekdayPattern(list),
+      schedule: [],
+      scheduleReliability: null,
       avgSessionMin,
-      watchMin: range <= 7 ? watchMinOf(week[id]) : Object.entries(watchStats).reduce((acc, [wk, wv]) => {
+      watchMin: range === 7 ? watchMinOf((watchStats[insightsWeekKey(winStartDate)] || {})[id]) : Object.entries(watchStats).reduce((acc, [wk, wv]) => {
         const monday = isoWeekMondayMs(wk);
-        if (monday === null || monday > now || monday + 7 * 86400000 <= now - rangeMs) return acc;
+        if (monday === null || monday >= winEndMs || monday + 7 * 86400000 <= winStartMs) return acc;
         return acc + watchMinOf(wv?.[id]);
       }, 0),
       sessionsWeek,
       sessionsRange,
-      ...(id.startsWith('kick:') ? { followerTotal: null, followerDelta: null, followerDays: 0 } : followerSummary(followerHistory[id], range)),
+      ...(wantClips || id.startsWith('kick:') ? { followerTotal: null, followerDelta: null, followerDays: 0 } : followerSummary(followerHistory[id], range)),
       lastStart: list.length ? Math.max(...list.map((x) => x.start)) : null
     });
   });
@@ -1466,14 +2122,14 @@ async function buildInsights(rangeDays = 7) {
 
   const weeklyTop = Object.entries(week)
     .filter(([id]) => !id.startsWith('_'))
-    .map(([id, v]) => ({ id, name: nameById[id] || id.replace(/^kick:/, ''), avatar: avatarById[id] || '', watchMin: watchMinOf(v) }))
+    .map(([id, v]) => ({ id, name: nameById[id] || id.replace(/^kick:/, ''), avatar: avatarById[id] || '', watchMin: watchMinOf(v), tracked: id.startsWith('kick:') ? kickSlugs.includes(id.slice(5)) : channelLogins.includes(id) }))
     .filter((x) => x.watchMin > 0)
     .sort((a, b) => b.watchMin - a.watchMin)
     .slice(0, 30);
   const totalWatchMin = Object.entries(week).filter(([id]) => !id.startsWith('_')).reduce((acc, [, v]) => acc + watchMinOf(v), 0);
   const watchChannelCount = Object.entries(week).filter(([id, v]) => !id.startsWith('_') && watchMinOf(v) > 0).length;
 
-  const prevWeekKey = insightsWeekKey(new Date(now - 7 * 24 * 60 * 60 * 1000));
+  const prevWeekKey = insightsWeekKey(new Date(now - (weeklyOffset + 1) * 7 * 24 * 60 * 60 * 1000));
   const prevWeek = watchStats[prevWeekKey] || {};
   const prevTotalWatchMin = Object.entries(prevWeek).filter(([id]) => !id.startsWith('_')).reduce((acc, [, v]) => acc + watchMinOf(v), 0);
   const hoursMap = week._hours || {};
@@ -1483,26 +2139,68 @@ async function buildInsights(rangeDays = 7) {
     if (Number(ms) > peakHourMs) { peakHourMs = Number(ms); peakHour = Number(h); }
   });
   const weekStart = (() => {
-    const d = new Date(now);
+    const d = new Date(now - weeklyOffset * 7 * 24 * 60 * 60 * 1000);
     const day = d.getDay() || 7;
     d.setHours(0, 0, 0, 0);
     d.setDate(d.getDate() - (day - 1));
     return d.getTime();
   })();
+
+  const clipsChannelLogins = channelLogins;
+  const clipsLatestList = wantClips && clipsSortMode === 'new' ? (() => {
+    const seen = new Set();
+    const list = [];
+    clipsLatestOffsets.forEach((offset) => {
+      const range = clipsWeekRange(offset);
+      clipsChannelLogins.forEach((login) => {
+        const cached = clipsWeekCache[range.key]?.byLogin?.[login]?.clips || [];
+        cached.forEach((clip) => {
+          const ms = clipCreatedMs(clip);
+          if (!ms || ms < clipsLatest.startMs || ms >= clipsLatest.endMs) return;
+          const dedupeKey = String(clip?.id || '');
+          if (dedupeKey && seen.has(dedupeKey)) return;
+          if (dedupeKey) seen.add(dedupeKey);
+          list.push({ ...expandClip(clip, login), name: nameById[login] || login, avatar: avatarById[login] || '' });
+        });
+      });
+    });
+    return list.sort((a, b) => (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0));
+  })() : [];
   return {
     rangeDays: range,
+    offsetWeeks: offset,
+    windowStart: winStartMs,
+    windowEnd: winEndDate.getTime(),
     channels: channels.slice(0, 300),
     weekly: {
       top: weeklyTop,
       totalWatchMin,
       watchChannelCount
     },
-    clips: channelLogins.flatMap((login) => (clipsCache[login]?.v === CLIPS_CACHE_VERSION ? (clipsCache[login].clips || []).filter((clip) => isClipWithinWindow(clip)) : []).map((clip) => ({
-      ...clip,
+    clips: !wantClips ? [] : clipsChannelLogins.flatMap((login) => (clipsWeekCache[clipsRange.key]?.byLogin?.[login]?.clips || []).filter((clip) => {
+      const ms = clipCreatedMs(clip);
+      return ms >= clipsRange.startMs && ms < clipsRange.endMs;
+    }).map((clip) => ({
+      ...expandClip(clip, login),
       name: nameById[login] || login,
       avatar: avatarById[login] || ''
-    }))).sort((a, b) => b.views - a.views).slice(0, 100),
+    }))).sort((a, b) => b.views - a.views),
+    clipsLatest: clipsLatestList,
+    clipsWeek: {
+      offsetWeeks: clipsRange.offset,
+      weekStart: clipsRange.startMs,
+      weekEnd: clipsRange.endMs - 1,
+      latestStart: clipsLatest.startMs,
+      latestEnd: clipsLatest.endMs - 1,
+      latestRange: normalizedClipsLatestRange,
+      loading: wantClips && clipsChannelLogins.some((login) => !clipsWeekCache[clipsRange.key]?.byLogin?.[login]),
+      latestLoading: wantClips && clipsLatestOffsets.some((offset) => {
+        const range = clipsWeekRange(offset);
+        return clipsChannelLogins.some((login) => !clipsWeekCache[range.key]?.byLogin?.[login]);
+      })
+    },
     report: {
+      offsetWeeks: weeklyOffset,
       weekStart,
       weekEnd: weekStart + 7 * 24 * 60 * 60 * 1000 - 1,
       totalWatchMin,
@@ -1544,7 +2242,7 @@ async function getSyncState() {
 
 async function setSyncState(patch) {
   const state = await getSyncState();
-  await chrome.storage.local.set({ [SYNC_STATE_KEY]: { ...state, ...patch } });
+  await storageLocalSet({ [SYNC_STATE_KEY]: { ...state, ...patch } });
 }
 
 async function findSyncFileId() {
@@ -1717,11 +2415,11 @@ async function runDriveSync(force = false) {
         return { ok: true, skipped: 'throttled', lastSyncAt: state.lastSyncAt };
       }
       const localObjEarly = await tracker.read([STORAGE.channels, STORAGE.kickChannels, STORAGE.watchStats, STORAGE.followDates, STORAGE.notificationSettings]);
-      const localExtraEarly = await chrome.storage.local.get(['tsn_favorites', 'chatTranslationSettings']);
+      const localExtraEarly = await chrome.storage.local.get(['tsn_favorites', 'chatTranslationSettings', 'tsn_clips_excluded']);
       const { proSyncEnabled: _e, proSyncFavorites: _f, proSyncSettings: _s, proSyncStats: _t, ...syncableEarly } = settings;
       const localHash = await hashSyncPayload(JSON.stringify({
         favorites: opts.favorites ? { channels: localObjEarly[STORAGE.channels] || [], kickChannels: localObjEarly[STORAGE.kickChannels] || [], favorites: localExtraEarly.tsn_favorites || {}, followDates: localObjEarly[STORAGE.followDates] || {} } : null,
-        settings: opts.settings ? { settings: syncableEarly, notificationSettings: localObjEarly[STORAGE.notificationSettings] || {}, chatTranslationSettings: localExtraEarly.chatTranslationSettings || {} } : null,
+        settings: opts.settings ? { settings: syncableEarly, notificationSettings: localObjEarly[STORAGE.notificationSettings] || {}, chatTranslationSettings: localExtraEarly.chatTranslationSettings || {}, clipsExcluded: localExtraEarly.tsn_clips_excluded || {} } : null,
         stats: opts.stats ? (localObjEarly[STORAGE.watchStats] || {}) : null
       }));
       const meta = await findSyncFileMeta();
@@ -1732,7 +2430,7 @@ async function runDriveSync(force = false) {
       const remote = await downloadSyncFile();
       const remoteSections = remote?.sections || {};
       const localObj = await tracker.read([STORAGE.channels, STORAGE.kickChannels, STORAGE.watchStats, STORAGE.followDates, STORAGE.notificationSettings]);
-      const localExtra = await chrome.storage.local.get(['tsn_favorites', 'chatTranslationSettings']);
+      const localExtra = await chrome.storage.local.get(['tsn_favorites', 'chatTranslationSettings', 'tsn_clips_excluded']);
       const now = Date.now();
       const nextSections = { ...(remoteSections || {}) };
       let uploadNeeded = false;
@@ -1790,6 +2488,29 @@ async function runDriveSync(force = false) {
         }
       }
 
+      if (opts.settings) {
+        const localExcluded = normalizeClipsExcluded(localExtra.tsn_clips_excluded);
+        const remoteSec = remoteSections.clipsExcluded;
+        const remoteExcluded = remoteSec?.data ? normalizeClipsExcluded(remoteSec.data.clipsExcluded ?? remoteSec.data) : null;
+        const localUpdatedAt = Number(state.sections?.clipsExcluded?.updatedAt || 0);
+        const remoteUpdatedAt = Number(remoteSec?.updatedAt || 0);
+        const neverSynced = !state.sections?.clipsExcluded;
+        if (remoteExcluded && neverSynced && Object.keys(localExcluded).length && JSON.stringify(localExcluded) !== JSON.stringify(remoteExcluded)) {
+          const mergedExcluded = { ...remoteExcluded, ...localExcluded };
+          applied.tsn_clips_excluded = mergedExcluded;
+          nextSections.clipsExcluded = { updatedAt: now, deviceId, data: { clipsExcluded: mergedExcluded } };
+          state.sections.clipsExcluded = { updatedAt: now };
+          uploadNeeded = true;
+        } else if (remoteExcluded && remoteUpdatedAt > localUpdatedAt) {
+          applied.tsn_clips_excluded = remoteExcluded;
+          state.sections.clipsExcluded = { updatedAt: remoteUpdatedAt };
+        } else if (!remoteSec || localUpdatedAt > remoteUpdatedAt) {
+          nextSections.clipsExcluded = { updatedAt: Math.max(localUpdatedAt, now), deviceId, data: { clipsExcluded: localExcluded } };
+          state.sections.clipsExcluded = { updatedAt: nextSections.clipsExcluded.updatedAt };
+          uploadNeeded = true;
+        }
+      }
+
       if (opts.stats) {
         const localStats = localObj[STORAGE.watchStats] || {};
         const remoteSec = remoteSections.stats;
@@ -1830,12 +2551,12 @@ async function runDriveSync(force = false) {
         await uploadSyncFile({ v: 1, updatedAt: now, deviceId, sections: nextSections });
       }
       const finalObj = await tracker.read([STORAGE.channels, STORAGE.kickChannels, STORAGE.watchStats, STORAGE.followDates, STORAGE.notificationSettings]);
-      const finalExtra = await chrome.storage.local.get(['tsn_favorites', 'chatTranslationSettings']);
+      const finalExtra = await chrome.storage.local.get(['tsn_favorites', 'chatTranslationSettings', 'tsn_clips_excluded']);
       const finalSettingsObj = await tracker.read([STORAGE.settings]);
       const { proSyncEnabled: _e2, proSyncFavorites: _f2, proSyncSettings: _s2, proSyncStats: _t2, ...syncableFinal } = finalSettingsObj[STORAGE.settings] || {};
       const finalHash = await hashSyncPayload(JSON.stringify({
         favorites: opts.favorites ? { channels: finalObj[STORAGE.channels] || [], kickChannels: finalObj[STORAGE.kickChannels] || [], favorites: finalExtra.tsn_favorites || {}, followDates: finalObj[STORAGE.followDates] || {} } : null,
-        settings: opts.settings ? { settings: syncableFinal, notificationSettings: finalObj[STORAGE.notificationSettings] || {}, chatTranslationSettings: finalExtra.chatTranslationSettings || {} } : null,
+        settings: opts.settings ? { settings: syncableFinal, notificationSettings: finalObj[STORAGE.notificationSettings] || {}, chatTranslationSettings: finalExtra.chatTranslationSettings || {}, clipsExcluded: finalExtra.tsn_clips_excluded || {} } : null,
         stats: opts.stats ? (finalObj[STORAGE.watchStats] || {}) : null
       }));
       const finalMeta = await findSyncFileMeta().catch(() => ({ modifiedTime: '' }));
@@ -1978,36 +2699,50 @@ async function appendProLog(entry) {
     const obj = await chrome.storage.local.get([STORAGE.proDecisionLog]);
     const log = Array.isArray(obj[STORAGE.proDecisionLog]) ? obj[STORAGE.proDecisionLog] : [];
     log.unshift({ ts: Date.now(), ...entry });
-    await chrome.storage.local.set({ [STORAGE.proDecisionLog]: log.slice(0, 30) });
+    await storageLocalSet({ [STORAGE.proDecisionLog]: log.slice(0, 30) });
   } catch (_) {}
 }
 
 async function getTwitchUserIdCached(login, accessToken, priority = 'background') {
   const key = String(login || '').toLowerCase();
   if (!key) return null;
-  const obj = await chrome.storage.local.get([STORAGE.userIdCache]);
+  const obj = await chrome.storage.local.get([STORAGE.userIdCache, STORAGE.userInfoCache]);
   const cache = obj[STORAGE.userIdCache] || {};
+  const infoCache = obj[STORAGE.userInfoCache] || {};
   const entry = cache[key];
   const cachedId = typeof entry === 'string' ? entry : entry?.id;
-  if (cachedId) return cachedId;
-  if (await isRateLimited()) return null;
+  const entryTs = typeof entry === 'string' ? 0 : Number(entry?.ts || 0);
+  const infoEntry = infoCache[key];
+  const infoId = infoEntry?.data?.id || infoEntry?.id || null;
+  const infoTs = Number(infoEntry?.ts || infoEntry?.data?.ts || 0);
+  const now = Date.now();
+  if (cachedId && now - entryTs < 30 * 24 * 60 * 60 * 1000) return cachedId;
+  if (!cachedId && infoId && now - infoTs < 30 * 24 * 60 * 60 * 1000) return infoId;
+  if (!cachedId && !infoId && entry?.notFound && now - entryTs < 24 * 60 * 60 * 1000) return null;
+  if (await isRateLimited()) return cachedId || infoId || null;
   const res = await fetchWithRetry(`${TWITCH_API_BASE}/users?login=${encodeURIComponent(key)}`, {
     headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
   }, 'user lookup (pro)', { maxAttempts: 2, priority }).catch(() => null);
-  if (!res) return null;
+  if (!res) return cachedId || infoId || null;
   if (res.status === 429) {
     await noteRateLimit(res);
-    return null;
+    return cachedId || infoId || null;
   }
-  if (!res.ok) return null;
+  if (!res.ok) return cachedId || infoId || null;
   const data = await res.json().catch(() => null);
   const user = data?.data?.[0];
   const id = user?.id || null;
   if (id) {
     cache[key] = { id, profile_image_url: user.profile_image_url || '', display_name: user.display_name || '', ts: Date.now() };
-    await chrome.storage.local.set({ [STORAGE.userIdCache]: cache });
+    infoCache[key] = { id, login: user.login || key, display_name: user.display_name || '', description: user.description || '', profile_image_url: user.profile_image_url || '', ts: Date.now() };
+    await storageLocalSet({ [STORAGE.userIdCache]: cache, [STORAGE.userInfoCache]: infoCache });
+    return id;
   }
-  return id;
+  if (!cachedId && !infoId) {
+    cache[key] = { id: null, notFound: true, ts: Date.now() };
+    await storageLocalSet({ [STORAGE.userIdCache]: cache });
+  }
+  return cachedId || infoId || null;
 }
 
 async function getNextStreamSchedule(login) {
@@ -2022,14 +2757,14 @@ async function getNextStreamSchedule(login) {
   if (await isRateLimited()) return { nextStart: hit?.nextStart || null, title: hit?.title || '' };
   const accessToken = await tracker.ensureAccessToken({ interactive: false });
   if (!accessToken) return { nextStart: hit?.nextStart || null, title: hit?.title || '' };
-  const userId = await getTwitchUserIdCached(key, accessToken);
+  const userId = await getTwitchUserIdCached(key, accessToken, 'user');
   let nextStart = null;
   let title = '';
   let fetchOk = false;
   if (userId) {
     const res = await fetchWithTimeout(`${TWITCH_API_BASE}/schedule?broadcaster_id=${userId}&first=5`, {
       headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
-    }).catch(() => null);
+    }, 12000, 'user').catch(() => null);
     if (res?.status === 429) await noteRateLimit(res);
     if (res?.ok) {
       fetchOk = true;
@@ -2047,22 +2782,22 @@ async function getNextStreamSchedule(login) {
   }
   if (!fetchOk) return { nextStart: hit?.nextStart || null, title: hit?.title || '' };
   cache[key] = { nextStart, title, ts: Date.now() };
-  await chrome.storage.local.set({ [STORAGE.scheduleCache]: cache });
+  await storageLocalSet({ [STORAGE.scheduleCache]: cache });
   return { nextStart, title };
 }
 
 const SCHEDULE_SEGMENTS_CACHE_MS = 60 * 60 * 1000;
 
-async function fetchScheduleSegments(login, accessToken) {
+async function fetchScheduleSegments(login, accessToken, priority) {
   const key = String(login || '').toLowerCase();
   if (!key || !accessToken) return null;
-  const userId = await getTwitchUserIdCached(key, accessToken);
+  const userId = await getTwitchUserIdCached(key, accessToken, priority);
   if (!userId) return null;
   const fetchPage = async (params) => {
     if (await isRateLimited()) return null;
     const res = await fetchWithTimeout(`${TWITCH_API_BASE}/schedule?broadcaster_id=${userId}&first=25${params}`, {
       headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
-    }).catch(() => null);
+    }, 12000, priority).catch(() => null);
     if (!res) return null;
     if (res.status === 429) { await noteRateLimit(res); return null; }
     if (!res.ok) return null;
@@ -2167,41 +2902,90 @@ function scheduleHiddenReason(ownSessions, vodSessions) {
 }
 
 let scheduleRefreshInFlight = null;
+let scheduleRefreshState = 'idle';
+let scheduleRefreshBlockedUntil = 0;
+let scheduleRefreshPendingLogins = new Set();
+let scheduleRefreshPendingForce = false;
+const insightsAvatarAttempted = new Map();
+
+function scheduleCacheEntryStale(hit, now = Date.now()) {
+  if (!hit || !Array.isArray(hit.segments)) return true;
+  if ('futureTs' in hit || 'pastTs' in hit || 'futureRetryAt' in hit || 'pastRetryAt' in hit) return true;
+  return now - Number(hit.ts || 0) >= SCHEDULE_SEGMENTS_CACHE_MS;
+}
 
 async function refreshScheduleSegmentsInBackground(logins, force = false) {
-  if (scheduleRefreshInFlight) return scheduleRefreshInFlight;
+  if (scheduleRefreshInFlight) {
+    (logins || []).forEach((login) => scheduleRefreshPendingLogins.add(String(login || '').toLowerCase()));
+    scheduleRefreshPendingLogins.delete('');
+    scheduleRefreshPendingForce = scheduleRefreshPendingForce || force;
+    const current = scheduleRefreshInFlight;
+    return force ? current.catch(() => {}).then(() => scheduleRefreshInFlight).then(() => {}) : current;
+  }
+  if (!force && Date.now() < scheduleRefreshBlockedUntil) return Promise.resolve();
+  scheduleRefreshState = 'pending';
   scheduleRefreshInFlight = (async () => {
     try {
       const accessToken = await tracker.ensureAccessToken({ interactive: false });
-      if (!accessToken) return;
+      if (!accessToken) {
+        scheduleRefreshState = 'blocked';
+        scheduleRefreshBlockedUntil = Date.now() + 60000;
+        return;
+      }
       const obj = await chrome.storage.local.get([STORAGE.scheduleSegments]);
       const cache = obj[STORAGE.scheduleSegments] || {};
       const now = Date.now();
-      const stale = logins.filter((login) => {
-        if (force) return true;
+      const unique = [...new Set((logins || []).map((l) => String(l || '').toLowerCase()).filter(Boolean))];
+      const stale = unique.filter((login) => force || scheduleCacheEntryStale(cache[login], now));
+      if (!stale.length) {
+        scheduleRefreshState = 'idle';
+        scheduleRefreshBlockedUntil = 0;
+        return;
+      }
+      if (await isRateLimited()) {
+        scheduleRefreshState = 'blocked';
+        scheduleRefreshBlockedUntil = Math.max(rateLimitedUntilCache, Date.now() + 5000);
+        return;
+      }
+      const repairingSplitCache = stale.some((login) => {
         const hit = cache[login];
-        return !hit || now - Number(hit.ts || 0) >= SCHEDULE_SEGMENTS_CACHE_MS;
+        return hit && ('futureTs' in hit || 'pastTs' in hit || 'futureRetryAt' in hit || 'pastRetryAt' in hit);
       });
-      if (!stale.length || await isRateLimited()) return;
-      if (!force) {
+      if (!force && !repairingSplitCache) {
         const attemptObj = await chrome.storage.local.get(['tsn_schedule_attempt']);
-        if (Date.now() - Number(attemptObj.tsn_schedule_attempt || 0) < 30 * 60 * 1000) return;
+        const attemptAt = Number(attemptObj.tsn_schedule_attempt || 0);
+        if (Date.now() - attemptAt < 30 * 60 * 1000) {
+          scheduleRefreshState = 'blocked';
+          scheduleRefreshBlockedUntil = attemptAt + 30 * 60 * 1000;
+          return;
+        }
       }
       await chrome.storage.local.set({ tsn_schedule_attempt: Date.now() });
+      scheduleRefreshState = 'fetching';
+      scheduleRefreshBlockedUntil = 0;
       for (const login of stale) {
         if (await isRateLimited()) break;
-        const segments = await fetchScheduleSegments(login, accessToken);
+        const segments = await fetchScheduleSegments(login, accessToken, force ? 'user' : 'normal');
         if (segments !== null) {
           cache[login] = { segments, ts: Date.now() };
-          await chrome.storage.local.set({ [STORAGE.scheduleSegments]: cache });
+          await storageLocalSet({ [STORAGE.scheduleSegments]: cache });
           chrome.runtime.sendMessage({ type: 'insights:update' }).catch(() => {});
         }
       }
       chrome.runtime.sendMessage({ type: 'insights:update' }).catch(() => {});
     } catch (e) {
+      scheduleRefreshState = 'idle';
       debugLog('schedule segments refresh failed', e);
     } finally {
+      if (scheduleRefreshState === 'fetching') scheduleRefreshState = 'idle';
       scheduleRefreshInFlight = null;
+      if (scheduleRefreshPendingLogins.size) {
+        const pending = [...scheduleRefreshPendingLogins];
+        const pendingForce = scheduleRefreshPendingForce;
+        scheduleRefreshPendingLogins = new Set();
+        scheduleRefreshPendingForce = false;
+        refreshScheduleSegmentsInBackground(pending, pendingForce).catch(() => {});
+      }
     }
   })();
   return scheduleRefreshInFlight;
@@ -2217,13 +3001,13 @@ async function readScheduleSegmentsCache(logins) {
     const hit = cache[login];
     if (hit && Array.isArray(hit.segments)) {
       result[login] = hit.segments;
-      if (now - Number(hit.ts || 0) >= SCHEDULE_SEGMENTS_CACHE_MS) hasStale = true;
+      if (scheduleCacheEntryStale(hit, now)) hasStale = true;
     } else {
       hasStale = true;
     }
   });
   if (hasStale) refreshScheduleSegmentsInBackground(logins);
-  return result;
+  return { map: result, hasStale };
 }
 
 async function buildScheduleUpcoming() {
@@ -2231,9 +3015,9 @@ async function buildScheduleUpcoming() {
   const logins = [...new Set((Array.isArray(obj[STORAGE.channels]) ? obj[STORAGE.channels] : [])
     .map((c) => String(typeof c === 'string' ? c : (c?.login || c?.username || '')).toLowerCase())
     .filter((s) => /^[a-z0-9_]{1,30}$/.test(s)))];
-  const scheduleMap = await readScheduleSegmentsCache(logins);
+  const scheduleMap = (await readScheduleSegmentsCache(logins)).map;
   const vodCache = await readVodSessionsCache(logins);
-  if (vodCache.hasStale) refreshVodSessionsInBackground(logins);
+  if (vodCache.hasStale) refreshVodSessionsInBackground(logins, 'low');
   const sessions = obj[STORAGE.streamSessions] || {};
   const infoCache = obj[STORAGE.userInfoCache] || {};
   const liveSet = new Set();
@@ -2254,11 +3038,21 @@ async function buildScheduleUpcoming() {
     if (item.channel?.display_name) nameById[login] = item.channel.display_name;
     if (item.channel?.profile_image_url) avatarById[login] = item.channel.profile_image_url;
   });
+  Object.entries(infoCache).forEach(([login, info]) => {
+    const data = info?.data || info;
+    if (data?.profile_image_url && !avatarById[login]) avatarById[login] = data.profile_image_url;
+    if (data?.display_name && !nameById[login]) nameById[login] = data.display_name;
+  });
   let userInfos = {};
   try {
-    const accessToken = await tracker.ensureAccessToken({ interactive: false }).catch(() => null);
-    if (accessToken && logins.length) {
-      userInfos = await tracker.getUserIds(logins, accessToken);
+    const shownLogins = logins.filter((login) => (scheduleMap[login] || []).length || (vodCache.map[login] || []).length >= 3);
+    const missingLogins = shownLogins.filter((login) => !avatarById[login] || !nameById[login]);
+    const accessToken = missingLogins.length ? await tracker.ensureAccessToken({ interactive: false }).catch(() => null) : null;
+    if (accessToken && missingLogins.length) {
+      userInfos = await Promise.race([
+        tracker.getUserIds(missingLogins, accessToken, 'normal').catch(() => ({})),
+        new Promise((resolve) => setTimeout(() => resolve({}), 1500))
+      ]);
     }
   } catch (_) {}
   Object.entries(userInfos).forEach(([login, info]) => {
@@ -2382,13 +3176,15 @@ async function buildScheduleUpcoming() {
     });
   });
   typical.sort((a, b) => a.nextStartTs - b.nextStartTs);
-  return { items, hiddenItems, typical };
+  const calculating = scheduleRefreshState === 'pending' || scheduleRefreshState === 'fetching'
+    || vodRefreshState === 'pending' || vodRefreshState === 'fetching';
+  return { items, hiddenItems, typical, calculating };
 }
 
 async function maybeCheckNewVods() {
   const license = await getProLicense();
   if (!isProUnlocked(license)) return;
-  const settingsObj = await tracker.read([STORAGE.settings, STORAGE.proVodLastCheck, STORAGE.proVodSeen, STORAGE.notificationSettings]);
+  const settingsObj = await tracker.read([STORAGE.settings, STORAGE.proVodLastCheck, STORAGE.proVodSeen, STORAGE.notificationSettings, STORAGE.lastStreamTimes]);
   const settings = settingsObj[STORAGE.settings] || {};
   if (!settings.proVodNotify || settings.muteNotifications) return;
   const lastCheck = Number(settingsObj[STORAGE.proVodLastCheck] || 0);
@@ -2400,9 +3196,21 @@ async function maybeCheckNewVods() {
   const channels = await tracker.getChannels();
   const notificationSettings = settingsObj[STORAGE.notificationSettings] || {};
   const seen = settingsObj[STORAGE.proVodSeen] || {};
+  const lastStreamTimes = settingsObj[STORAGE.lastStreamTimes] || {};
+  const vodCheckObj = await chrome.storage.local.get(['tsn_pro_vod_check_by_login']).catch(() => ({}));
+  const vodCheckByLogin = vodCheckObj.tsn_pro_vod_check_by_login || {};
+  const nowMs = Date.now();
   const targets = (channels || [])
     .map((c) => String(typeof c === 'string' ? c : c?.username || '').toLowerCase())
     .filter((login) => login && notificationSettings[login] === true)
+    .sort((a, b) => Number(lastStreamTimes[b] || 0) - Number(lastStreamTimes[a] || 0))
+    .filter((login) => {
+      const lastStream = Number(lastStreamTimes[login] || 0);
+      const interval = lastStream >= nowMs - 24 * 60 * 60 * 1000 ? PRO_VOD_CHECK_MS
+        : lastStream >= nowMs - 7 * 24 * 60 * 60 * 1000 ? 2 * 60 * 60 * 1000
+        : 6 * 60 * 60 * 1000;
+      return nowMs - Number(vodCheckByLogin[login] || 0) >= interval;
+    })
     .slice(0, 100);
   if (!targets.length) return;
 
@@ -2412,12 +3220,13 @@ async function maybeCheckNewVods() {
 
   for (const login of targets) {
     if (await isRateLimited()) break;
+    vodCheckByLogin[login] = Date.now();
     try {
-      const userId = await getTwitchUserIdCached(login, accessToken);
+      const userId = await getTwitchUserIdCached(login, accessToken, 'background');
       if (!userId) continue;
       const res = await fetchWithTimeout(`${TWITCH_API_BASE}/videos?user_id=${userId}&type=archive&first=1`, {
         headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
-      });
+      }, 12000, 'background');
       if (!res.ok) continue;
       const data = await res.json().catch(() => null);
       const vod = data?.data?.[0];
@@ -2426,7 +3235,7 @@ async function maybeCheckNewVods() {
         try {
           const sRes = await fetchWithTimeout(`${TWITCH_API_BASE}/streams?user_login=${encodeURIComponent(login)}`, {
             headers: { 'Authorization': `Bearer ${accessToken}`, 'Client-Id': TWITCH_CLIENT_ID }
-          });
+          }, 12000, 'low');
           if (sRes.ok) {
             const sData = await sRes.json().catch(() => null);
             const live = sData?.data?.[0];
@@ -2491,7 +3300,7 @@ async function maybeCheckNewVods() {
   if (urlKeys.length > 20) {
     urlKeys.slice(0, urlKeys.length - 20).forEach((k) => delete notifUrls[k]);
   }
-  await chrome.storage.local.set({ [STORAGE.proVodNotifUrls]: notifUrls });
+  await storageLocalSet({ [STORAGE.proVodNotifUrls]: notifUrls, tsn_pro_vod_check_by_login: vodCheckByLogin });
   if (seenChanged) await tracker.write({ [STORAGE.proVodSeen]: seen });
 }
 
@@ -2556,6 +3365,20 @@ function normalizeChannelName(value) {
   const raw = typeof value === 'string' ? value : (value?.username || value?.login || '');
   return String(raw).trim().toLowerCase().replace(/^@/, '');
 }
+function normalizeClipsExcluded(value) {
+  const out = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+  Object.entries(value).slice(0, 5000).forEach(([key, info]) => {
+    const login = normalizeChannelName(key);
+    if (!login) return;
+    out[login] = {
+      label: String(info?.label || login).slice(0, 100),
+      avatar: String(info?.avatar || '').slice(0, 500)
+    };
+  });
+  return out;
+}
+
 function normalizeFavorites(value) {
   const out = {};
   if (Array.isArray(value)) {
@@ -2596,10 +3419,7 @@ class StreamStateManager {
   }
 
   async write(values) {
-    return new Promise((resolve, reject) => chrome.storage.local.set(values, () => {
-      const err = chrome.runtime.lastError;
-      if (err) reject(new Error(err.message)); else resolve();
-    }));
+    await storageLocalSet(values);
   }
 
   async getChannels() {
@@ -2695,7 +3515,7 @@ class StreamStateManager {
   }
 
   async handleUnauthorizedToken(reason = 'token_invalid') {
-    await chrome.storage.local.remove(['tsn_twitch_user_info', 'tsn_twitch_user_id', 'tsn_token_validated']);
+    await chrome.storage.local.remove(['tsn_twitch_user_info', 'tsn_twitch_user_id', 'tsn_token_validated', 'tsn_followed_cache']);
     await this.write({
       [STORAGE.accessToken]: null,
       [STORAGE.tokenExpiry]: null
@@ -2720,7 +3540,7 @@ class StreamStateManager {
         }
       });
       if (response.ok) {
-        await chrome.storage.local.set({ tsn_token_validated: { fp, ts: Date.now() } });
+        await storageLocalSet({ tsn_token_validated: { fp, ts: Date.now() } });
         return { valid: true };
       }
       if (response.status === 401 || response.status === 403) {
@@ -2822,7 +3642,7 @@ class StreamStateManager {
                 return;
               }
               if (accessToken) {
-                await chrome.storage.local.remove(['tsn_twitch_user_info', 'tsn_twitch_user_id', 'tsn_token_validated']);
+                await chrome.storage.local.remove(['tsn_twitch_user_info', 'tsn_twitch_user_id', 'tsn_token_validated', 'tsn_followed_cache']);
                 await this.write({
                   [STORAGE.accessToken]: accessToken,
                   [STORAGE.tokenExpiry]: Date.now() + (Math.max(60, Number(params.get('expires_in')) || 60 * 60 * 24 * 30) * 1000),
@@ -2877,7 +3697,7 @@ class StreamStateManager {
       }
       const lower = Array.from(new Set(usernames.map((u) => u.toLowerCase())));
 
-      const userIds = await this.getUserIds(lower, accessToken);
+      const userIds = await this.getUserIds(lower, accessToken, 'live');
       if (Object.keys(userIds).length === 0) {
         console.warn('No valid user IDs found for the requested usernames');
         const result = {};
@@ -2909,7 +3729,7 @@ class StreamStateManager {
             'Authorization': `Bearer ${accessToken}`,
             'Client-Id': TWITCH_CLIENT_ID
           }
-        }, 'streams batch', { maxAttempts: 3 });
+        }, 'streams batch', { maxAttempts: 3, priority: 'live' });
 
         if (!response.ok) {
           const errorText = await response.text();
@@ -2963,29 +3783,41 @@ class StreamStateManager {
     }
   }
 
-  async getUserIds(usernames, accessToken) {
+  async getUserIds(usernames, accessToken, priority = 'channels') {
     const batchSize = 100;
     const result = {};
-    const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+    const ID_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+    const NEGATIVE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
-    const cacheObj = await chrome.storage.local.get([STORAGE.userIdCache]);
+    const cacheObj = await chrome.storage.local.get([STORAGE.userIdCache, STORAGE.userInfoCache]);
     const cache = cacheObj[STORAGE.userIdCache] || {};
+    const infoCache = cacheObj[STORAGE.userInfoCache] || {};
     const now = Date.now();
     const rateLimited = await isRateLimited();
     const missing = [];
+    let cacheDirty = false;
     for (const name of usernames) {
       const login = String(name || '').toLowerCase();
       if (!login) continue;
       const entry = cache[login];
       const normalized = typeof entry === 'string' ? { id: entry, profile_image_url: '', ts: 0 } : entry;
-      if (normalized?.id && (normalized.display_name || rateLimited) && now - Number(normalized.ts || 0) < CACHE_TTL_MS) {
-        result[login] = { id: normalized.id, profile_image_url: normalized.profile_image_url || '', display_name: normalized.display_name || '' };
+      const infoEntry = infoCache[login];
+      const infoData = infoEntry?.data || infoEntry || {};
+      const infoTs = Number(infoEntry?.ts || infoData.ts || 0);
+      if (normalized?.id && now - Number(normalized.ts || 0) < ID_CACHE_TTL_MS) {
+        result[login] = { id: normalized.id, profile_image_url: normalized.profile_image_url || infoData.profile_image_url || '', display_name: normalized.display_name || infoData.display_name || '' };
+      } else if (infoData.id && now - infoTs < ID_CACHE_TTL_MS) {
+        result[login] = { id: infoData.id, profile_image_url: infoData.profile_image_url || '', display_name: infoData.display_name || '' };
+        cache[login] = { id: infoData.id, profile_image_url: infoData.profile_image_url || '', display_name: infoData.display_name || '', ts: infoTs || now };
+        cacheDirty = true;
+      } else if (normalized?.notFound && now - Number(normalized.ts || 0) < NEGATIVE_CACHE_TTL_MS) {
+      } else if (rateLimited && (normalized?.id || infoData.id)) {
+        result[login] = { id: normalized?.id || infoData.id, profile_image_url: normalized?.profile_image_url || infoData.profile_image_url || '', display_name: normalized?.display_name || infoData.display_name || '' };
       } else {
         missing.push(login);
       }
     }
 
-    let cacheDirty = false;
     for (let i = 0; i < missing.length; i += batchSize) {
       const batch = missing.slice(i, i + batchSize);
       const url = new URL(`${TWITCH_API_BASE}/users`);
@@ -3002,7 +3834,7 @@ class StreamStateManager {
             'Authorization': `Bearer ${accessToken}`,
             'Client-Id': TWITCH_CLIENT_ID
           }
-        }, 'user lookup', { maxAttempts: 3 });
+        }, 'user lookup', { maxAttempts: 3, priority });
       } catch (e) {
         console.warn('User lookup network error, using cached IDs only:', e?.message || e);
         break;
@@ -3024,20 +3856,29 @@ class StreamStateManager {
       const data = await response.json();
       const users = data.data || [];
 
+      const found = new Set();
       for (const user of users) {
         const login = user.login.toLowerCase();
+        found.add(login);
         result[login] = {
           id: user.id,
           profile_image_url: user.profile_image_url,
           display_name: user.display_name || ''
         };
         cache[login] = { id: user.id, profile_image_url: user.profile_image_url || '', display_name: user.display_name || '', ts: now };
+        infoCache[login] = { id: user.id, login: user.login, display_name: user.display_name || '', description: user.description || '', profile_image_url: user.profile_image_url || '', ts: now };
         cacheDirty = true;
       }
+      batch.forEach((login) => {
+        if (!found.has(login)) {
+          cache[login] = { id: null, notFound: true, ts: now };
+          cacheDirty = true;
+        }
+      });
     }
 
     if (cacheDirty) {
-      await chrome.storage.local.set({ [STORAGE.userIdCache]: cache });
+      await storageLocalSet({ [STORAGE.userIdCache]: cache, [STORAGE.userInfoCache]: infoCache });
     }
 
     debugLog(`Found user IDs for: ${Object.keys(result).join(', ')}`);
@@ -3045,7 +3886,17 @@ class StreamStateManager {
   }
 
   async getFollowedChannels(accessToken, options = {}) {
-    const { fallbackOnNetworkError = true } = options;
+    const { fallbackOnNetworkError = true, force = false, priority = 'channels' } = options;
+    if (!force) {
+      try {
+        const cachedObj = await chrome.storage.local.get(['tsn_followed_cache']);
+        const cachedFollowed = cachedObj.tsn_followed_cache;
+        if (cachedFollowed && Array.isArray(cachedFollowed.channels)
+          && Date.now() - Number(cachedFollowed.ts || 0) < 45 * 60 * 1000) {
+          return cachedFollowed.channels.map((c) => ({ ...c }));
+        }
+      } catch (_) {}
+    }
     try {
       if (!accessToken) {
         throw new Error('Missing Twitch access token');
@@ -3091,7 +3942,7 @@ class StreamStateManager {
             'Authorization': `Bearer ${accessToken}`,
             'Client-Id': TWITCH_CLIENT_ID
           }
-        }, `get followed channels page ${page}`, { maxAttempts: 2, timeoutMs: 8000 });
+        }, `get followed channels page ${page}`, { maxAttempts: 2, timeoutMs: 8000, priority });
 
         debugLog(`Followed channels page ${page} response status:`, followResponse.status);
 
@@ -3150,6 +4001,9 @@ class StreamStateManager {
       }).filter(Boolean);
 
       debugLog('Processed followed channels with dates:', result);
+      try {
+        await storageLocalSet({ tsn_followed_cache: { ts: Date.now(), channels: result } });
+      } catch (_) {}
       return result;
 
     } catch (error) {
@@ -3579,7 +4433,7 @@ async function handleVodRequest(msg, sendResponse) {
             const cur = await chrome.storage.local.get([VOD_LIST_CACHE_KEY]).catch(() => ({}));
             const map = cur?.[VOD_LIST_CACHE_KEY] || {};
             map[login] = { items, cursor, ts: Date.now() };
-            await chrome.storage.local.set({ [VOD_LIST_CACHE_KEY]: map });
+            await storageLocalSet({ [VOD_LIST_CACHE_KEY]: map });
           }).catch(() => {});
         return;
       }
@@ -3590,7 +4444,7 @@ async function handleVodRequest(msg, sendResponse) {
       const cur = await chrome.storage.local.get([VOD_LIST_CACHE_KEY]).catch(() => ({}));
       const map = cur?.[VOD_LIST_CACHE_KEY] || {};
       map[login] = { items, cursor, ts: Date.now() };
-      await chrome.storage.local.set({ [VOD_LIST_CACHE_KEY]: map }).catch(() => {});
+      await storageLocalSet({ [VOD_LIST_CACHE_KEY]: map }).catch(() => {});
     }
     debugLog('VODs retrieved successfully:', items.length, 'cursor:', cursor);
     sendResponse({ ok: true, items, cursor });
@@ -3648,7 +4502,7 @@ async function fetchKickAccessToken(force = false) {
   const json = await res.json();
   const expiresAt = now + Math.max(300, Number(json.expires_in) || 3600) * 1000;
   kickTokenCache = { token: json.access_token, expiresAt };
-  try { await chrome.storage.local.set({ tsn_kick_token: kickTokenCache }); } catch (_) {}
+  try { await storageLocalSet({ tsn_kick_token: kickTokenCache }); } catch (_) {}
   return json.access_token;
 }
 
@@ -4022,6 +4876,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
     [STORAGE.settings]: 'settings',
     [STORAGE.notificationSettings]: 'settings',
     chatTranslationSettings: 'settings',
+    tsn_clips_excluded: 'clipsExcluded',
     [STORAGE.watchStats]: 'stats',
     [STORAGE.viewerHistory]: 'stats',
     [STORAGE.streamSessions]: 'stats',
@@ -4060,6 +4915,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 chrome.runtime.onInstalled.addListener(async () => {
+  await chrome.storage.local.remove(['tsn_unfollow_pending', 'tsn_unfollow_kept']).catch(() => {});
+  await cleanupStorageIfNeeded();
   await syncProUnlockedFlag(await getProLicense());
   debugLog('Extension installed, setting up background polling...');
   const settingsObj = await tracker.read([STORAGE.settings]);
@@ -4086,6 +4943,7 @@ chrome.runtime.onInstalled.addListener(async () => {
 });
 
 chrome.runtime.onStartup.addListener(async () => {
+  await cleanupStorageIfNeeded();
   await syncProUnlockedFlag(await getProLicense());
   runDriveSync().catch(() => {});
   debugLog('Extension startup, setting up background polling...');
@@ -4173,6 +5031,7 @@ async function applySettingsImport(importData) {
   if (isPlainObject(importData.followDates)) writes[STORAGE.followDates] = importData.followDates;
   if (importData.tsn_favorites && typeof importData.tsn_favorites === 'object') writes.tsn_favorites = normalizeFavorites(importData.tsn_favorites);
   if (isPlainObject(importData.chatTranslationSettings)) writes.chatTranslationSettings = importData.chatTranslationSettings;
+  if (isPlainObject(importData.tsn_clips_excluded)) writes.tsn_clips_excluded = normalizeClipsExcluded(importData.tsn_clips_excluded);
   if (isPlainObject(importData.insights)) {
     if (isPlainObject(importData.insights.viewerHistory)) writes[STORAGE.viewerHistory] = importData.insights.viewerHistory;
     if (isPlainObject(importData.insights.streamSessions)) writes[STORAGE.streamSessions] = importData.insights.streamSessions;
@@ -4255,6 +5114,7 @@ async function buildSettingsExportPayload() {
   const localData = await chrome.storage.local.get([
     'tsn_favorites',
     'chatTranslationSettings',
+    'tsn_clips_excluded',
     STORAGE.viewerHistory,
     STORAGE.streamSessions,
     STORAGE.vodSessions,
@@ -4282,6 +5142,7 @@ async function buildSettingsExportPayload() {
     followDates: allData[STORAGE.followDates] || {},
     tsn_favorites: normalizeFavorites(localData.tsn_favorites),
     chatTranslationSettings: localData.chatTranslationSettings || {},
+    tsn_clips_excluded: normalizeClipsExcluded(localData.tsn_clips_excluded),
     insights: {
       viewerHistory: localData[STORAGE.viewerHistory] || {},
       streamSessions: localData[STORAGE.streamSessions] || {},
@@ -4743,21 +5604,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       try {
         const id = String(msg.id || '').toLowerCase();
         if (!id) { sendResponse({ ok: false }); return; }
-        const obj = await tracker.read([STORAGE.viewerHistory, STORAGE.streamSessions, STORAGE.vodSessions, STORAGE.watchStats]);
-        const history = obj[STORAGE.viewerHistory] || {};
-        const sessions = obj[STORAGE.streamSessions] || {};
-        const vodSessions = obj[STORAGE.vodSessions] || {};
-        const watchStats = obj[STORAGE.watchStats] || {};
-        delete history[id];
-        delete sessions[id];
-        delete vodSessions[id];
-        Object.values(watchStats).forEach((week) => { if (week && typeof week === 'object') delete week[id]; });
-        await tracker.write({
-          [STORAGE.viewerHistory]: history,
-          [STORAGE.streamSessions]: sessions,
-          [STORAGE.vodSessions]: vodSessions,
-          [STORAGE.watchStats]: watchStats
-        });
+        await deleteInsightsChannelData(id);
         sendResponse({ ok: true });
       } catch (e) {
         sendResponse({ ok: false, error: String(e?.message || e) });
@@ -4866,6 +5713,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
         sendResponse({ payload, cachedAt });
 
+        if (settings.autoFollow) syncFollowedForInsights().catch(() => {});
         if (isStale) {
           setTimeout(() => {
             performPollAndBroadcast();
@@ -4948,7 +5796,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     if (msg?.type === 'auth:revoke') {
       try {
-        await chrome.storage.local.remove(['tsn_twitch_user_info', 'tsn_twitch_user_id', 'tsn_token_validated']);
+        await chrome.storage.local.remove(['tsn_twitch_user_info', 'tsn_twitch_user_id', 'tsn_token_validated', 'tsn_followed_cache']);
         await tracker.write({
           [STORAGE.accessToken]: null,
           [STORAGE.tokenExpiry]: null,
@@ -5474,7 +6322,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         [STORAGE.cachedStreams]: kickOnlyPayload,
         [STORAGE.cachedAt]: Date.now()
       });
-      try { await chrome.storage.local.set({ tsn_user_desc_cache: {} }); } catch (_) {}
+      try { await storageLocalSet({ tsn_user_desc_cache: {} }); } catch (_) {}
       sendResponse({ ok: true, channels: [] });
       await tracker.updateBadge(0);
       try {
@@ -5496,7 +6344,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         debugLog('Access token obtained for test, fetching followed channels...');
 
-        const followedChannels = await tracker.getFollowedChannels(accessToken, { fallbackOnNetworkError: false });
+        const followedChannels = await tracker.getFollowedChannels(accessToken, { fallbackOnNetworkError: false, force: true, priority: 'channels' });
         debugLog('Test - Followed channels:', followedChannels);
 
         const followedUsernames = followedChannels.map(channel => channel.username);
@@ -5571,17 +6419,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: true, users: {} });
           return;
         }
-        const INFO_TTL_MS = 12 * 60 * 60 * 1000;
-        const cacheData = await tracker.read([STORAGE.userInfoCache]);
+        const INFO_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+        const cacheData = await tracker.read([STORAGE.userInfoCache, STORAGE.userIdCache]);
         const infoCache = (cacheData[STORAGE.userInfoCache] && typeof cacheData[STORAGE.userInfoCache] === 'object')
           ? cacheData[STORAGE.userInfoCache] : {};
+        const idCache = (cacheData[STORAGE.userIdCache] && typeof cacheData[STORAGE.userIdCache] === 'object')
+          ? cacheData[STORAGE.userIdCache] : {};
         const resultMap = {};
         const stale = [];
         const now = Date.now();
         logins.forEach((login) => {
           const entry = infoCache[login];
-          if (entry && entry.ts && now - entry.ts < INFO_TTL_MS) {
+          const idEntry = idCache[login];
+          if (entry && entry.id && entry.ts && now - entry.ts < INFO_TTL_MS) {
             resultMap[login] = { id: entry.id, login: entry.login, display_name: entry.display_name, description: entry.description || '', profile_image_url: entry.profile_image_url || '' };
+          } else if (idEntry?.id && idEntry.ts && now - idEntry.ts < INFO_TTL_MS && idEntry.display_name) {
+            resultMap[login] = { id: idEntry.id, login, display_name: idEntry.display_name, description: entry?.description || '', profile_image_url: idEntry.profile_image_url || '' };
+          } else if (idEntry?.notFound && idEntry.ts && now - idEntry.ts < 24 * 60 * 60 * 1000) {
           } else {
             stale.push(login);
           }
@@ -5599,7 +6453,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                   'Authorization': `Bearer ${accessToken}`,
                   'Client-Id': TWITCH_CLIENT_ID
                 }
-              });
+              }, 12000, 'channels');
               if (!resp.ok) {
                 if (resp.status === 429) {
                   await noteRateLimit(resp);
@@ -5615,6 +6469,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               }
               const data = await resp.json();
               const users = data?.data || [];
+              const found = new Set(users.map((u) => String(u.login).toLowerCase()));
+              batch.forEach((login) => {
+                if (!found.has(login)) idCache[login] = { id: null, notFound: true, ts: now };
+              });
               users.forEach((u) => {
                 const key = String(u.login).toLowerCase();
                 const entry = {
@@ -5626,18 +6484,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                   ts: now
                 };
                 infoCache[key] = entry;
+                idCache[key] = { id: entry.id, profile_image_url: entry.profile_image_url, display_name: entry.display_name, ts: now };
                 resultMap[key] = { id: entry.id, login: entry.login, display_name: entry.display_name, description: entry.description, profile_image_url: entry.profile_image_url };
               });
               if (i + batchSize < stale.length) {
                 await new Promise((r) => setTimeout(r, 60));
               }
             }
-            await tracker.write({ [STORAGE.userInfoCache]: infoCache });
+            await tracker.write({ [STORAGE.userInfoCache]: infoCache, [STORAGE.userIdCache]: idCache });
           }
           stale.forEach((login) => {
             if (resultMap[login]) return;
             const entry = infoCache[login];
-            if (entry) resultMap[login] = { id: entry.id, login: entry.login, display_name: entry.display_name, description: entry.description || '', profile_image_url: entry.profile_image_url || '' };
+            if (entry?.id) resultMap[login] = { id: entry.id, login: entry.login, display_name: entry.display_name, description: entry.description || '', profile_image_url: entry.profile_image_url || '' };
           });
         }
         sendResponse({ ok: true, users: resultMap });
@@ -5780,7 +6639,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           name: file.name,
           modifiedTime: file.modifiedTime
         };
-        await chrome.storage.local.set({ tsn_drive_last_backup: lastBackup });
+        await storageLocalSet({ tsn_drive_last_backup: lastBackup });
         sendResponse({ ok: true, file, lastBackup });
       } catch (e) {
         sendResponse({ ok: false, error: String(e?.message || e) });
@@ -5863,6 +6722,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const state = await getSyncState();
         const license = await getProLicense();
         const unlocked = isProUnlocked(license);
+        await Promise.race([syncFollowedForInsights(), new Promise((r) => setTimeout(r, 600))]);
         if (opts.enabled && unlocked && Date.now() - state.lastSyncAt > 5 * 60 * 1000) {
           runDriveSync().catch(() => {});
         }
@@ -5933,7 +6793,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         let patternText = '';
         if (!schedule.nextStart) {
           const login = String(msg.username || '').toLowerCase();
-          const vodMap = await getVodSessionsMap([login]).catch(() => ({}));
+          const vodMap = await getVodSessionsMap([login], 'normal').catch(() => ({}));
           const sessObj = await tracker.read([STORAGE.streamSessions]);
           const merged = mergeSessions(
             sessObj[STORAGE.streamSessions]?.[login] || [],
@@ -5966,11 +6826,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       return;
     }
+    if (msg?.type === 'clips:refresh') {
+      try {
+        const obj = await tracker.read([STORAGE.channels]);
+        const logins = (Array.isArray(obj[STORAGE.channels]) ? obj[STORAGE.channels] : [])
+          .map((c) => String(c?.username || c?.login || c || '').toLowerCase())
+          .filter((login) => /^[a-z0-9_]{1,30}$/.test(login));
+        if (!logins.length) notifyClipsRefreshDone();
+        else refreshClipsLimitedInBackground(logins, msg.clipsOffsetWeeks, msg.clipsSortMode === 'new' ? 'new' : 'hot');
+        sendResponse({ ok: true });
+      } catch (e) {
+        notifyClipsRefreshDone();
+        sendResponse({ ok: false, error: String(e?.message || e) });
+      }
+      return;
+    }
     if (msg?.type === 'insights:get') {
       try {
+        if (msg.backgroundRefresh) syncFollowedForInsights().catch(() => {});
+        else await Promise.race([syncFollowedForInsights(), new Promise((r) => setTimeout(r, 600))]);
         const license = await getProLicense();
         const unlocked = isProUnlocked(license);
-        sendResponse({ ok: true, unlocked, ...(await buildInsights(msg.rangeDays)) });
+        sendResponse({ ok: true, unlocked, ...(await buildInsights(msg.rangeDays, msg.offsetWeeks, msg.weeklyOffsetWeeks, msg.clipsOffsetWeeks, msg.clipsSortMode, msg.clipsLatestRange, msg.wantClips !== false)) });
       } catch (e) {
         sendResponse({ ok: false, error: String(e?.message || e) });
       }
@@ -5978,7 +6855,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     if (msg?.type === 'insights:clear') {
       try {
-        await chrome.storage.local.remove([STORAGE.viewerHistory, STORAGE.streamSessions, STORAGE.vodSessions, STORAGE.watchStats, STORAGE.audioTick, STORAGE.followerHistory]);
+        const clipsWeekKeys = [STORAGE.clipsCache, STORAGE.clipsWeekCache];
+        for (let offset = 0; offset <= CLIPS_CACHE_MAX_OFFSET_WEEKS + 14; offset++) clipsWeekKeys.push(clipsWeekStorageKey(clipsWeekRange(offset).key));
+        await chrome.storage.local.remove([STORAGE.viewerHistory, STORAGE.streamSessions, STORAGE.vodSessions, STORAGE.watchStats, STORAGE.audioTick, STORAGE.followerHistory, STORAGE.clipsSync, ...clipsWeekKeys]);
         watchTickByTab.clear();
         sendResponse({ ok: true });
       } catch (e) {

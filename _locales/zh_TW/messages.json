@@ -1074,7 +1074,7 @@
     "message": "已綁定 Google 帳號"
   },
   "proBindHint": {
-    "message": "建議先登入 Google，啟用後序號會自動綁定帳號，換電腦免重置。"
+    "message": "先登入 Google 再啟用，序號會綁定帳號，換電腦不用重置。"
   },
   "proBindHintReady": {
     "message": "已登入 Google，啟用序號後將自動綁定帳號。"
@@ -1089,7 +1089,7 @@
     "message": "不登入，直接輸入序號"
   },
   "proBindSkippedNote": {
-    "message": "未綁定帳號：請保管好序號，換電腦需用序號＋購買信箱重置。"
+    "message": "尚未綁定帳號，序號請留好。換電腦時，要用序號和購買信箱重置。"
   },
   "proBindNowBtn": {
     "message": "綁定 Google 帳號"
@@ -1506,6 +1506,9 @@
   "proScheduleEmpty": {
     "message": "你追蹤的頻道目前都沒有設定官方排程。實況主設定排程後，會自動出現在這裡。"
   },
+  "proScheduleCalculating": {
+    "message": "計算中..."
+  },
   "proScheduleRefresh": {
     "message": "重新整理"
   },
@@ -1519,6 +1522,9 @@
     "message": "實況主排程"
   },
   "proScheduleTypicalTab": {
+    "message": "通常開播"
+  },
+  "proScheduleTypicalTabShort": {
     "message": "通常開播"
   },
   "proScheduleTypicalNote": {
@@ -1826,6 +1832,9 @@
   "proClipsWeeklyTab": {
     "message": "剪輯週報"
   },
+  "proClipsTabShort": {
+    "message": "剪輯週報"
+  },
   "proClipsEmpty": {
     "message": "本週還沒有熱門剪輯"
   },
@@ -2059,13 +2068,206 @@
       }
     }
   },
-  "optionsSearchSettings": {
-    "message": "搜尋設定…"
-  },
   "optionsNavAuth": {
     "message": "授權與自動追蹤"
   },
   "optionsNavLicense": {
     "message": "Pro 授權"
+  },
+  "proTrendThisWeek": {
+    "message": "本週"
+  },
+  "proTrendLastWeek": {
+    "message": "上週"
+  },
+  "proTrendWeeksAgo": {
+    "message": "$COUNT$ 週前",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "proTrendPrevWeek": {
+    "message": "上一週"
+  },
+  "proTrendNextWeek": {
+    "message": "下一週"
+  },
+  "privacyPolicy": {
+    "message": "隱私政策",
+    "description": "隱私政策連結"
+  },
+  "termsOfService": {
+    "message": "服務條款",
+    "description": "服務條款連結"
+  },
+  "backToTop": {
+    "message": "回頁頂",
+    "description": "Back to top button"
+  },
+  "overviewGroupData": {
+    "message": "數據"
+  },
+  "overviewGroupSchedule": {
+    "message": "排程"
+  },
+  "overviewClipsViewAll": {
+    "message": "查看全部"
+  },
+  "clipsSearchPlaceholder": {
+    "message": "搜尋剪輯…"
+  },
+  "clipsSearchNoResults": {
+    "message": "沒有符合的剪輯"
+  },
+  "clipsAllStreamers": {
+    "message": "全部"
+  },
+  "clipsSortHot": {
+    "message": "熱門"
+  },
+  "clipsSortNew": {
+    "message": "最新"
+  },
+  "clipsNewBadge": {
+    "message": "新"
+  },
+  "clipsCount": {
+    "message": "$COUNT$ 段",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsTimeJustNow": {
+    "message": "剛剛"
+  },
+  "clipsTimeMinutesAgo": {
+    "message": "$COUNT$ 分鐘前",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsTimeHoursAgo": {
+    "message": "$COUNT$ 小時前",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsRefresh": {
+    "message": "重新整理"
+  },
+  "clipsPrev": {
+    "message": "上一段"
+  },
+  "clipsNext": {
+    "message": "下一段"
+  },
+  "clipsOpenOnTwitch": {
+    "message": "在 Twitch 開啟"
+  },
+  "clipsClose": {
+    "message": "關閉"
+  },
+  "clipsPlaybackFailed": {
+    "message": "無法直接播放"
+  },
+  "proLockFeatureStatsTitle": {
+    "message": "統計趨勢與觀看週報"
+  },
+  "proLockFeatureStatsDesc": {
+    "message": "看觀看變化與每週排行"
+  },
+  "proLockFeatureClipsTitle": {
+    "message": "剪輯週報"
+  },
+  "proLockFeatureClipsDesc": {
+    "message": "本週熱門與最新剪輯"
+  },
+  "proLockFeatureScheduleTitle": {
+    "message": "實況主排程"
+  },
+  "proLockFeatureScheduleDesc": {
+    "message": "未來兩週開播時間"
+  },
+  "proLockFeatureTypicalTitle": {
+    "message": "通常開播時間"
+  },
+  "proLockFeatureTypicalDesc": {
+    "message": "依紀錄推估常開時段"
+  },
+  "proLockFeatureNotifyTitle": {
+    "message": "進階通知"
+  },
+  "proLockFeatureNotifyDesc": {
+    "message": "更細的通知條件"
+  },
+  "proLockFeatureBackupTitle": {
+    "message": "雲端自動備份"
+  },
+  "proLockFeatureBackupDesc": {
+    "message": "設定自動同步到 Drive"
+  },
+  "proLockSiteBtn": {
+    "message": "官網詳細功能"
+  },
+  "clipsOrderLabel": {
+    "message": "排序"
+  },
+  "clipsOrderViews": {
+    "message": "觀看最多"
+  },
+  "clipsOrderNewest": {
+    "message": "時間新到舊"
+  },
+  "clipsOrderFavorites": {
+    "message": "我的最愛優先"
+  },
+  "clipsOrderShortest": {
+    "message": "片長最短"
+  },
+  "clipsOrderLongest": {
+    "message": "片長最長"
+  },
+  "clipsOrderViewsDesc": {
+    "message": "觀看數多到少"
+  },
+  "clipsOrderNewestDesc": {
+    "message": "最新剪輯在前"
+  },
+  "clipsOrderFavoritesDesc": {
+    "message": "最愛實況主在前"
+  },
+  "clipsOrderShortestDesc": {
+    "message": "短剪輯在前"
+  },
+  "clipsOrderLongestDesc": {
+    "message": "長剪輯在前"
+  },
+  "clipsExcludedCount": {
+    "message": "已排除 $COUNT$ 位",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsExcludeStreamer": {
+    "message": "排除這位實況主"
+  },
+  "clipsRestoreStreamer": {
+    "message": "恢復顯示"
+  },
+  "clipsRestoreAllExcluded": {
+    "message": "全部恢復"
+  },
+  "proUnfollowedTag": {
+    "message": "無追蹤"
   }
 }

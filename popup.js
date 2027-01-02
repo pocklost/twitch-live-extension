@@ -1,3 +1,6 @@
+const tsnNativeGetMessage = chrome.i18n.getMessage.bind(chrome.i18n);
+let localeOverride = null;
+let currentLanguage = 'auto';
 const TSN_DEBUG = false;
 const debugLog = (...args) => { if (TSN_DEBUG) debugLog(...args); };
 function escapeHtml(value) {
@@ -25,7 +28,7 @@ let trendStatsKey = '';
 let trendStatsPrev = [];
 let viewerCountSettings = { useKDisplay: false };
 let chatTranslationSettings = { enabled: false, provider: 'microsoft', language: 'auto', customPrefix: '', customPrefixRaw: true, displayStyle: 'replace', translateBots: false, inputPreview: true, inputPreviewManualOff: false };
-let proUnlockedState = false;
+let proUnlockedState = (() => { try { return localStorage.getItem('tsn_pro_unlocked') === '1'; } catch (_) { return false; } })();
 function migrateLegacyCustomPrefix(value, isRaw) {
   const text = String(value || '');
   if (isRaw === true) return text;
@@ -1358,15 +1361,21 @@ function applyBindGate(prefix) {
     note.classList.toggle('bind-note-warn', !signedIn);
   }
 }
-function refreshBindGate(prefix) {
+const bindGateAuthAt = {};
+function refreshBindGate(prefix, force = false) {
+  if (!force && bindGateAuth[prefix] && Date.now() - Number(bindGateAuthAt[prefix] || 0) < 30000) {
+    applyBindGate(prefix);
+    return;
+  }
   chrome.runtime.sendMessage({ type: 'cloudDrive:authStatus' }, (res) => {
     const signedIn = !chrome.runtime.lastError && res?.status?.signedIn === true;
     bindGateAuth[prefix] = { signedIn };
+    bindGateAuthAt[prefix] = Date.now();
     applyBindGate(prefix);
   });
 }
 function refreshAllBindGates() {
-  Object.keys(BIND_GATE_IDS).forEach(refreshBindGate);
+  Object.keys(BIND_GATE_IDS).forEach((prefix) => refreshBindGate(prefix, true));
 }
 window.onDriveAuthChanged = function onDriveAuthChanged() {
   proStatusResolved = false;
@@ -1436,6 +1445,7 @@ function refreshProSection() {
   chrome.runtime.sendMessage({ type: 'pro:status' }, (res) => {
     if (chrome.runtime.lastError) {
       proStatusResolved = false;
+      applyPopupLock(proUnlockedState, false);
       armProCheckFallback();
       refreshAllBindGates();
       return;
@@ -1443,6 +1453,7 @@ function refreshProSection() {
     const unlocked = res?.unlocked === true;
     if (!unlocked && res?.restorePending === true) {
       proStatusResolved = false;
+      applyPopupLock(proUnlockedState, false);
       armProCheckFallback();
       refreshAllBindGates();
       return;
@@ -1451,7 +1462,7 @@ function refreshProSection() {
     proCheckFallbackCount = 0;
     proCheckFallbackExhausted = false;
     proBindingExistsState = res?.bindingExists === true;
-    proUnlockedState = unlocked; if(typeof applyCustomFont==="function")applyCustomFont();
+    proUnlockedState = unlocked; applyPopupLock(unlocked, true); if(typeof applyCustomFont==="function")applyCustomFont();
     syncTranslationScopeSeg();
     proCheckoutUrlState = res?.checkoutUrl || '';
     const badge = document.getElementById('proBadge');
@@ -1459,7 +1470,9 @@ function refreshProSection() {
     const licenseRow = document.getElementById('proLicenseRow');
     const unlockedRow = document.getElementById('proUnlockedRow');
     const buyRow = document.getElementById('proBuyRow');
-    if (badge) badge.hidden = false;
+    if (badge) badge.hidden = unlocked;
+    const syncBadge = document.getElementById('proBadgeSync');
+    if (syncBadge) syncBadge.hidden = unlocked;
     if (statusText) {
       statusText.textContent = t('proLockedNote');
       statusText.parentElement.hidden = unlocked;
@@ -1588,11 +1601,31 @@ function formatInsightsMinutes(totalMin) {
 
 let scheduleTabLoaded = false;
 let scheduleSubTab = 'stats';
+function applyPopupLock(unlocked, definitive) {
+  proUnlockedState = unlocked === true;
+  if (definitive) {
+    try { if (proUnlockedState) localStorage.setItem('tsn_pro_unlocked', '1'); else localStorage.removeItem('tsn_pro_unlocked'); } catch (_) {}
+    document.documentElement.classList.toggle('pro-known-unlocked', proUnlockedState);
+  }
+  document.getElementById('insightsMain')?.classList.toggle('insights-grayed', !proUnlockedState);
+  document.getElementById('clipsMain')?.classList.toggle('insights-grayed', !proUnlockedState);
+  document.getElementById('scheduleMain')?.classList.toggle('schedule-grayed', !proUnlockedState);
+  const io = document.getElementById('insightsOverlay'); if (io) io.hidden = proUnlockedState || scheduleSubTab !== 'stats';
+  const co = document.getElementById('clipsOverlay'); if (co) co.hidden = proUnlockedState || scheduleSubTab !== 'clips';
+  const so = document.getElementById('scheduleOverlay'); if (so) so.hidden = proUnlockedState || (scheduleSubTab !== 'official' && scheduleSubTab !== 'typical');
+  const container = document.getElementById('scheduleContainer');
+  if (container) { container.classList.toggle('schedule-noscroll', !proUnlockedState); if (!proUnlockedState) container.scrollTop = 0; }
+}
 let scheduleLastRes = null;
 let scheduleHiddenExpanded = false;
 let insightsSelectedId = '';
 let insightsWeeklyExpanded = false;
 let insightsRangeDays = 7;
+let insightsOffsetWeeks = 0;
+let weeklyOffsetWeeks = 0;
+let clipsOffsetWeeks = 0;
+let clipsSortMode = 'hot';
+const clipsLatestRange = '30d';
 try {
   chrome.storage.local.get(['tsn_insights_range'], (obj) => {
     const saved = Number(obj?.tsn_insights_range);
@@ -1608,24 +1641,383 @@ function syncInsightsRangeSeg() {
     btn.classList.toggle('active', Number(btn.dataset.range) === insightsRangeDays);
   });
 }
+function weekOffsetLabel(offset) {
+  if (offset === 0) return t('proTrendThisWeek');
+  if (offset === 1) return t('proTrendLastWeek');
+  return t('proTrendWeeksAgo', [String(offset)]);
+}
+function trendWeekLabel() { return weekOffsetLabel(insightsOffsetWeeks); }
+function weekDateRangeText(offsetWeeks, rangeDays) {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  let start; let end;
+  if (rangeDays === 7) {
+    const dow = today.getDay() || 7;
+    start = new Date(today); start.setDate(start.getDate() - (dow - 1) - offsetWeeks * 7);
+    end = new Date(start); end.setDate(end.getDate() + 6);
+  } else {
+    end = new Date(today); end.setDate(end.getDate() - offsetWeeks * 7);
+    start = new Date(end); start.setDate(start.getDate() - (rangeDays - 1));
+  }
+  const fmt = (d) => t('proWeeklyDateFmt', [String(d.getMonth() + 1), String(d.getDate())]);
+  return `${fmt(start)} – ${fmt(end)}`;
+}
+function syncWeeklyWeekNav() {
+  const prev = document.getElementById('weeklyWeekPrev');
+  const next = document.getElementById('weeklyWeekNext');
+  const label = document.getElementById('weeklyWeekLabel');
+  const date = document.getElementById('weeklyWeekDate');
+  if (prev) prev.disabled = weeklyOffsetWeeks >= 13;
+  if (next) next.disabled = weeklyOffsetWeeks <= 0;
+  if (label) label.textContent = weekOffsetLabel(weeklyOffsetWeeks);
+  if (date) date.textContent = weekDateRangeText(weeklyOffsetWeeks, 7);
+}
+document.getElementById('weeklyWeekPrev')?.addEventListener('click', () => {
+  if (weeklyOffsetWeeks >= 13) return;
+  weeklyOffsetWeeks++; insightsWeeklyExpanded = false; syncWeeklyWeekNav(); loadInsights();
+});
+document.getElementById('weeklyWeekNext')?.addEventListener('click', () => {
+  if (weeklyOffsetWeeks <= 0) return;
+  weeklyOffsetWeeks--; insightsWeeklyExpanded = false; syncWeeklyWeekNav(); loadInsights();
+});
+syncWeeklyWeekNav();
+function syncClipsWeekNav() {
+  const prev = document.getElementById('clipsWeekPrev');
+  const next = document.getElementById('clipsWeekNext');
+  const label = document.getElementById('clipsWeekLabel');
+  const date = document.getElementById('clipsWeekDate');
+  if (prev) prev.disabled = clipsOffsetWeeks >= 12;
+  if (next) next.disabled = clipsOffsetWeeks <= 0;
+  if (label) label.textContent = weekOffsetLabel(clipsOffsetWeeks);
+  if (date) date.textContent = clipsSortMode === 'new' ? clipsLatestDateRangeText(clipsOffsetWeeks) : weekDateRangeText(clipsOffsetWeeks, 7);
+}
+function clipsLatestDateRangeText(offsetWeeks) {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  let end;
+  if (!offsetWeeks) end = today;
+  else { const dow = today.getDay() || 7; end = new Date(today); end.setDate(end.getDate() - (dow - 1) - offsetWeeks * 7 + 6); }
+  const start = new Date(end); start.setDate(start.getDate() - 29);
+  const fmt = (d) => t('proWeeklyDateFmt', [String(d.getMonth() + 1), String(d.getDate())]);
+  return `${fmt(start)} – ${fmt(end)}`;
+}
+document.getElementById('clipsWeekPrev')?.addEventListener('click', () => {
+  if (clipsOffsetWeeks >= 12) return;
+  clipsOffsetWeeks++; syncClipsWeekNav(); loadInsights();
+});
+document.getElementById('clipsWeekNext')?.addEventListener('click', () => {
+  if (clipsOffsetWeeks <= 0) return;
+  clipsOffsetWeeks--; syncClipsWeekNav(); loadInsights();
+});
+syncClipsWeekNav();
+let clipsRefreshing = false;
+let clipsRefreshTimer = null;
+function stopClipsRefreshing() {
+  clipsRefreshing = false;
+  if (clipsRefreshTimer) { clearTimeout(clipsRefreshTimer); clipsRefreshTimer = null; }
+  const btn = document.getElementById('clipsRefreshBtn');
+  if (btn) { btn.disabled = false; btn.classList.remove('spinning'); }
+}
+document.getElementById('clipsRefreshBtn')?.addEventListener('click', () => {
+  if (clipsRefreshing) return;
+  clipsRefreshing = true;
+  const btn = document.getElementById('clipsRefreshBtn');
+  if (btn) { btn.disabled = true; btn.classList.add('spinning'); }
+  clipsRefreshTimer = setTimeout(stopClipsRefreshing, 180000);
+  try {
+    chrome.runtime.sendMessage({ type: 'clips:refresh', clipsOffsetWeeks, clipsSortMode, clipsLatestRange }, () => {
+      if (chrome.runtime.lastError) stopClipsRefreshing();
+    });
+  } catch (_) { stopClipsRefreshing(); }
+});
+
+let clipsStreamerFilter = '';
+let clipsStreamerLabel = '';
+let clipsStreamerAvatar = '';
+let clipsStreamerItems = [];
+let clipsStreamerTotal = 0;
+let clipsExcluded = {};
+function clipsExcludedCount() { return Object.keys(clipsExcluded).length; }
+function clipsExcludedText() { return clipsExcludedCount() ? (t('clipsExcludedCount', [String(clipsExcludedCount())]) || '') : ''; }
+function saveClipsExcluded() { try { chrome.storage.local.set({ tsn_clips_excluded: clipsExcluded }).catch(() => {}); } catch (_) {} }
+function syncClipsExcludedInfo() {
+  const el = document.getElementById('clipsExcludedInfo');
+  if (el) el.textContent = clipsExcludedText();
+}
+function toggleClipsExcluded(item) {
+  if (!item?.key) return;
+  if (clipsExcluded[item.key]) delete clipsExcluded[item.key];
+  else {
+    clipsExcluded[item.key] = { label: item.label || item.key, avatar: item.avatar || '' };
+    if (clipsStreamerFilter === item.key) { clipsStreamerFilter = ''; clipsStreamerLabel = ''; clipsStreamerAvatar = ''; }
+  }
+  saveClipsExcluded();
+  syncClipsExcludedInfo();
+  renderClipsPicker(document.getElementById('clipsPickerSearch')?.value || '');
+  renderClipsWeekly();
+}
+try {
+  chrome.storage.local.get(['tsn_clips_excluded'], (obj) => {
+    const saved = obj?.tsn_clips_excluded;
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) clipsExcluded = saved;
+    syncClipsExcludedInfo();
+    if (popupInsightsData) renderClipsWeekly();
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local' || !changes.tsn_clips_excluded) return;
+    const next = changes.tsn_clips_excluded.newValue;
+    const normalized = (next && typeof next === 'object' && !Array.isArray(next)) ? next : {};
+    if (JSON.stringify(normalized) === JSON.stringify(clipsExcluded)) return;
+    clipsExcluded = normalized;
+    if (clipsStreamerFilter && clipsExcluded[clipsStreamerFilter]) { clipsStreamerFilter = ''; clipsStreamerLabel = ''; clipsStreamerAvatar = ''; }
+    syncClipsExcludedInfo();
+    if (!document.getElementById('clipsPicker')?.hasAttribute('hidden')) renderClipsPicker(document.getElementById('clipsPickerSearch')?.value || '');
+    if (popupInsightsData) renderClipsWeekly();
+  });
+} catch (_) {}
+function clipsStreamerKey(clip) {
+  return String(clip?.login || clip?.name || '').trim().toLowerCase();
+}
+function clipsCountText(count) {
+  return t('clipsCount', [Number(count || 0).toLocaleString(uiLocaleTag())]) || String(count || 0);
+}
+function clipsAllAvatarEl() {
+  const span = document.createElement('span');
+  span.className = 'picker-avatar-fallback';
+  span.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>';
+  return span;
+}
+function updateClipsStreamerButton() {
+  const avatarSlot = document.getElementById('clipsStreamerAvatar');
+  const nameEl = document.getElementById('clipsStreamerName');
+  const countEl = document.getElementById('clipsStreamerCount');
+  const item = clipsStreamerItems.find((x) => x.key === clipsStreamerFilter);
+  if (avatarSlot) {
+    avatarSlot.textContent = '';
+    avatarSlot.style.display = '';
+    if (clipsStreamerFilter) avatarSlot.appendChild(insightsAvatarEl({ name: item?.label || clipsStreamerLabel || clipsStreamerFilter, avatar: item?.avatar || clipsStreamerAvatar }));
+    else avatarSlot.appendChild(clipsAllAvatarEl());
+  }
+  if (nameEl) nameEl.textContent = clipsStreamerFilter ? (item?.label || clipsStreamerLabel || clipsStreamerFilter) : (t('clipsAllStreamers') || 'All');
+  if (countEl) countEl.textContent = `(${Number(clipsStreamerFilter ? (item?.count || 0) : clipsStreamerTotal).toLocaleString(uiLocaleTag())})`;
+}
+function syncClipsStreamerOptions(clips) {
+  const byKey = new Map();
+  (Array.isArray(clips) ? clips : []).forEach((clip) => {
+    const key = clipsStreamerKey(clip);
+    if (!key) return;
+    const label = String(clip?.name || clip?.login || '').trim();
+    const item = byKey.get(key) || { key, label, avatar: '', count: 0 };
+    if (label && !item.label) item.label = label;
+    if (clip?.avatar && !item.avatar) item.avatar = String(clip.avatar);
+    item.count++;
+    byKey.set(key, item);
+  });
+  Object.entries(clipsExcluded).forEach(([key, info]) => {
+    if (!byKey.has(key)) byKey.set(key, { key, label: info?.label || key, avatar: info?.avatar || '', count: 0 });
+  });
+  if (clipsStreamerFilter && !byKey.has(clipsStreamerFilter)) {
+    byKey.set(clipsStreamerFilter, { key: clipsStreamerFilter, label: clipsStreamerLabel || clipsStreamerFilter, avatar: clipsStreamerAvatar, count: 0 });
+  }
+  clipsStreamerItems = [...byKey.values()].sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label));
+  clipsStreamerTotal = (Array.isArray(clips) ? clips.filter((clip) => !clipsExcluded[clipsStreamerKey(clip)]).length : 0);
+  const current = clipsStreamerItems.find((x) => x.key === clipsStreamerFilter);
+  if (current) { clipsStreamerLabel = current.label; clipsStreamerAvatar = current.avatar; }
+  updateClipsStreamerButton();
+}
+function closeClipsPicker() {
+  document.getElementById('clipsPicker')?.setAttribute('hidden', '');
+  document.getElementById('scheduleContainer')?.classList.remove('schedule-noscroll');
+}
+function renderClipsPicker(filterText) {
+  const list = document.getElementById('clipsPickerList');
+  if (!list) return;
+  list.textContent = '';
+  if (clipsExcludedCount()) {
+    const bar = document.createElement('div');
+    bar.className = 'clips-picker-excluded-bar';
+    const barText = document.createElement('span');
+    barText.textContent = clipsExcludedText();
+    const restoreAll = document.createElement('button');
+    restoreAll.type = 'button';
+    restoreAll.className = 'clips-picker-restore-all';
+    restoreAll.textContent = t('clipsRestoreAllExcluded') || '';
+    restoreAll.addEventListener('click', () => {
+      clipsExcluded = {};
+      saveClipsExcluded();
+      syncClipsExcludedInfo();
+      renderClipsPicker(document.getElementById('clipsPickerSearch')?.value || '');
+      renderClipsWeekly();
+    });
+    bar.appendChild(barText);
+    bar.appendChild(restoreAll);
+    list.appendChild(bar);
+  }
+  const query = String(filterText || '').trim().toLowerCase();
+  const rows = [{ key: '', label: t('clipsAllStreamers') || 'All', avatar: '', count: clipsStreamerTotal }, ...clipsStreamerItems]
+    .filter((item) => !query || item.label.toLowerCase().includes(query) || item.key.includes(query));
+  if (!rows.length) {
+    const empty = document.createElement('div');
+    empty.className = 'picker-empty';
+    empty.textContent = t('noChannels');
+    list.appendChild(empty);
+    return;
+  }
+  rows.forEach((item) => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'picker-row' + (item.key === clipsStreamerFilter ? ' selected' : '') + (item.key && clipsExcluded[item.key] ? ' excluded' : '');
+    if (item.key) row.appendChild(insightsAvatarEl({ name: item.label, avatar: item.avatar }));
+    else row.appendChild(clipsAllAvatarEl());
+    const name = document.createElement('span');
+    name.className = 'picker-row-name';
+    name.textContent = item.label || item.key;
+    row.appendChild(name);
+    const meta = document.createElement('span');
+    meta.className = 'picker-row-meta';
+    meta.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2" ry="2"/></svg>';
+    meta.appendChild(document.createTextNode(clipsCountText(item.count)));
+    row.appendChild(meta);
+    if (item.key === clipsStreamerFilter) {
+      const check = document.createElement('span');
+      check.className = 'picker-row-meta';
+      check.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+      row.appendChild(check);
+    }
+    if (item.key) {
+      const excluded = !!clipsExcluded[item.key];
+      const eye = document.createElement('span');
+      eye.className = 'picker-row-eye' + (excluded ? ' excluded' : '');
+      eye.setAttribute('role', 'button');
+      eye.setAttribute('tabindex', '0');
+      eye.title = t(excluded ? 'clipsRestoreStreamer' : 'clipsExcludeStreamer') || '';
+      eye.setAttribute('aria-label', eye.title);
+      eye.innerHTML = excluded ? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>' : '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>';
+      const onEye = (e) => { e.preventDefault(); e.stopPropagation(); toggleClipsExcluded(item); };
+      eye.addEventListener('click', onEye);
+      eye.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') onEye(e); });
+      row.appendChild(eye);
+    }
+    row.addEventListener('click', () => {
+      if (item.key && clipsExcluded[item.key]) { delete clipsExcluded[item.key]; saveClipsExcluded(); syncClipsExcludedInfo(); }
+      clipsStreamerFilter = item.key;
+      clipsStreamerLabel = item.key ? item.label : '';
+      clipsStreamerAvatar = item.key ? item.avatar : '';
+      closeClipsPicker();
+      updateClipsStreamerButton();
+      renderClipsWeekly();
+    });
+    list.appendChild(row);
+  });
+}
+document.getElementById('clipsStreamerBtn')?.addEventListener('click', () => {
+  document.getElementById('scheduleContainer')?.classList.add('schedule-noscroll');
+  renderClipsPicker('');
+  const search = document.getElementById('clipsPickerSearch');
+  if (search) search.value = '';
+  document.getElementById('clipsPicker')?.removeAttribute('hidden');
+  search?.focus();
+});
+document.getElementById('clipsPickerClose')?.addEventListener('click', closeClipsPicker);
+document.getElementById('clipsPicker')?.addEventListener('click', (e) => {
+  if (e.target.id === 'clipsPicker') closeClipsPicker();
+});
+document.getElementById('clipsPickerSearch')?.addEventListener('input', (e) => {
+  renderClipsPicker(e.target.value);
+});
+updateClipsStreamerButton();
+function syncClipsSortSeg() {
+  document.querySelectorAll('[data-clips-sort]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.clipsSort === clipsSortMode);
+  });
+}
+document.querySelectorAll('[data-clips-sort]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (clipsSortMode === btn.dataset.clipsSort) return;
+    clipsSortMode = btn.dataset.clipsSort;
+    syncClipsSortSeg();
+    try { chrome.storage.local.set({ tsn_clips_sort: clipsSortMode }).catch(() => {}); } catch (_) {}
+    syncClipsWeekNav();
+    if (popupInsightsData) renderClipsWeekly();
+    loadInsights();
+  });
+});
+function sortVisibleClips(list) {
+  const created = (clip) => Date.parse(clip?.createdAt || clip?.created_at || '') || 0;
+  return list.sort((a, b) => clipsSortMode === 'new'
+    ? (created(b) - created(a)) || (Number(b.views || 0) - Number(a.views || 0))
+    : (Number(b.views || 0) - Number(a.views || 0)) || (created(b) - created(a)));
+}
+let clipsSearchQuery = '';
+document.getElementById('clipsSearch')?.addEventListener('input', (e) => {
+  clipsSearchQuery = String(e.target.value || '').trim().toLowerCase();
+  renderClipsWeekly();
+});
+document.getElementById('clipsSearch')?.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  e.target.value = '';
+  clipsSearchQuery = '';
+  renderClipsWeekly();
+});
+function syncTrendWeekNav() {
+  const maxOffset = Math.max(0, Math.floor((90 - insightsRangeDays) / 7));
+  const prev = document.getElementById('trendWeekPrev');
+  const next = document.getElementById('trendWeekNext');
+  const label = document.getElementById('trendWeekLabel');
+  const date = document.getElementById('trendWeekDate');
+  if (prev) prev.disabled = insightsOffsetWeeks >= maxOffset;
+  if (next) next.disabled = insightsOffsetWeeks <= 0;
+  if (label) label.textContent = trendWeekLabel();
+  if (date) date.textContent = weekDateRangeText(insightsOffsetWeeks, insightsRangeDays);
+}
+document.getElementById('trendWeekPrev')?.addEventListener('click', () => {
+  const maxOffset = Math.max(0, Math.floor((90 - insightsRangeDays) / 7));
+  if (insightsOffsetWeeks >= maxOffset) return;
+  insightsOffsetWeeks++; syncTrendWeekNav(); loadInsights();
+});
+document.getElementById('trendWeekNext')?.addEventListener('click', () => {
+  if (insightsOffsetWeeks <= 0) return;
+  insightsOffsetWeeks--; syncTrendWeekNav(); loadInsights();
+});
 document.querySelectorAll('#insightsRangeSeg .schedule-subtab').forEach((btn) => {
   btn.addEventListener('click', () => {
     const days = Number(btn.dataset.range);
     if (![7, 14, 30, 90].includes(days) || days === insightsRangeDays) return;
     insightsRangeDays = days;
-    syncInsightsRangeSeg();
-    try { chrome.storage.local.set({ tsn_insights_range: days }); } catch (_) {}
+    insightsOffsetWeeks = Math.min(insightsOffsetWeeks, Math.max(0, Math.floor((90 - days) / 7)));
+    syncInsightsRangeSeg(); syncTrendWeekNav();
+    try { chrome.storage.local.set({ tsn_insights_range: days }).catch(() => {}); } catch (_) {}
     loadInsights();
   });
 });
 let insightsCheckoutUrl = '';
 const PRO_RESET_URL = 'https://twitnot.qzz.io/reset';
 
+let loadScheduleInFlight = false;
+let loadScheduleQueued = false;
 async function loadScheduleTab() {
+  if (loadScheduleInFlight) { loadScheduleQueued = true; return; }
   const body = document.getElementById('scheduleBody');
   if (!body) return;
+  loadScheduleInFlight = true;
+  try {
+    await loadScheduleTabInner(body);
+  } finally {
+    loadScheduleInFlight = false;
+    if (loadScheduleQueued) { loadScheduleQueued = false; loadScheduleTab(); }
+  }
+}
+let scheduleCalculatingTimer = null;
+function appendScheduleCalculating(body) {
+  const el = document.createElement('div');
+  el.className = 'insights-empty schedule-calculating';
+  el.setAttribute('role', 'status');
+  el.setAttribute('aria-busy', 'true');
+  el.textContent = t('proScheduleCalculating');
+  body.appendChild(el);
+}
+async function loadScheduleTabInner(body) {
   if (!scheduleTabLoaded) {
     body.textContent = '';
+    appendScheduleCalculating(body);
     for (let i = 0; i < 3; i++) {
       const row = document.createElement('div');
       row.className = 'skeleton-row';
@@ -1640,22 +2032,18 @@ async function loadScheduleTab() {
     });
   } catch (_) {}
   scheduleTabLoaded = true;
-  const unlocked = res?.ok === false ? true : res?.unlocked === true;
-  const main = document.getElementById('scheduleMain');
-  const overlay = document.getElementById('scheduleOverlay');
-  const container = document.getElementById('scheduleContainer');
-  if (main) main.classList.toggle('schedule-grayed', !unlocked);
-  if (overlay) overlay.hidden = unlocked;
-  const insightsOverlayEl2 = document.getElementById('insightsOverlay');
-  if (insightsOverlayEl2) insightsOverlayEl2.hidden = true;
-  const clipsOverlayEl2 = document.getElementById('clipsOverlay');
-  if (clipsOverlayEl2) clipsOverlayEl2.hidden = true;
-  if (container) {
-    container.classList.toggle('schedule-noscroll', !unlocked);
-    if (!unlocked) container.scrollTop = 0;
-  }
+  const definitive = !!res && res.ok !== false;
+  const unlocked = definitive ? res.unlocked === true : proUnlockedState;
+  applyPopupLock(unlocked, definitive);
   scheduleLastRes = res;
   renderScheduleBody();
+  if (scheduleCalculatingTimer) { clearTimeout(scheduleCalculatingTimer); scheduleCalculatingTimer = null; }
+  if (res?.calculating && (scheduleSubTab === 'official' || scheduleSubTab === 'typical')) {
+    scheduleCalculatingTimer = setTimeout(() => {
+      scheduleCalculatingTimer = null;
+      if (scheduleSubTab === 'official' || scheduleSubTab === 'typical') loadScheduleTab();
+    }, 2500);
+  }
 }
 
 function renderScheduleBody() {
@@ -1671,8 +2059,11 @@ function renderScheduleBody() {
   const hiddenToggleBtn = document.getElementById('scheduleHiddenToggle');
   if (hiddenToggleBtn && scheduleSubTab !== 'official') hiddenToggleBtn.hidden = true;
   body.textContent = '';
+  const calculating = res?.calculating === true;
   if (scheduleSubTab === 'typical') {
-    renderScheduleTypical(body, res?.typical || []);
+    const typical = res?.typical || [];
+    if (calculating && !typical.length) appendScheduleCalculating(body);
+    renderScheduleTypical(body, typical, calculating);
     return;
   }
   const items = res?.items || [];
@@ -1694,7 +2085,9 @@ function renderScheduleBody() {
   }
   const displayItems = scheduleHiddenExpanded ? items.concat(hiddenItems) : items;
   const hasVisible = appendScheduleGroups(body, displayItems, false);
-  if (!hasVisible) {
+  if (!hasVisible && calculating) {
+    appendScheduleCalculating(body);
+  } else if (!hasVisible) {
     const empty = document.createElement('div');
     empty.className = 'insights-empty';
     empty.textContent = t('proScheduleEmpty');
@@ -1843,8 +2236,9 @@ function ensureElapsedTicker() {
     nodes.forEach((el) => { el.textContent = formatElapsedLive(Number(el.dataset.startedAt)); });
   }, 1000);
 }
-function renderScheduleTypical(body, typical) {
+function renderScheduleTypical(body, typical, calculating = false) {
   if (!typical.length) {
+    if (calculating) return;
     const empty = document.createElement('div');
     empty.className = 'insights-empty';
     empty.textContent = t('proScheduleTypicalEmpty');
@@ -1953,22 +2347,29 @@ function insightsBuckets(channel) {
   const bucketCount = Math.ceil(rangeDays / bucketDays);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const startDate = new Date(today);
-  startDate.setDate(startDate.getDate() - (rangeDays - 1));
+  let startDate; let endCap;
+  if (rangeDays === 7) {
+    const dow = today.getDay() || 7;
+    startDate = new Date(today); startDate.setDate(startDate.getDate() - (dow - 1) - insightsOffsetWeeks * 7);
+    endCap = new Date(startDate); endCap.setDate(endCap.getDate() + 6);
+  } else {
+    endCap = new Date(today); endCap.setDate(endCap.getDate() - insightsOffsetWeeks * 7);
+    startDate = new Date(endCap); startDate.setDate(startDate.getDate() - (rangeDays - 1));
+  }
   const buckets = [];
   for (let i = 0; i < bucketCount; i++) {
     const date = new Date(startDate);
     date.setDate(date.getDate() + i * bucketDays);
     const endDate = new Date(date);
     endDate.setDate(endDate.getDate() + bucketDays - 1);
-    if (endDate > today) endDate.setTime(today.getTime());
+    if (endDate > endCap) endDate.setTime(endCap.getTime());
     buckets.push({ date, endDate, values: [], peak: 0, avg: 0, hours: 0 });
   }
   const series = Array.isArray(channel?.series) ? channel.series : [];
-  const nowHour = Math.floor(Date.now() / 3600000);
+  const seriesStartHour = Number.isFinite(channel?.seriesStartHour) ? channel.seriesStartHour : Math.floor(Date.now() / 3600000) - (series.length - 1);
   series.forEach((v, i) => {
     if (v === null || v === undefined) return;
-    const bucketDate = new Date((nowHour - (series.length - 1 - i)) * 3600000);
+    const bucketDate = new Date((seriesStartHour + i) * 3600000);
     bucketDate.setHours(0, 0, 0, 0);
     const dayOffset = Math.round((bucketDate - startDate) / 86400000);
     const idx = Math.floor(dayOffset / bucketDays);
@@ -1979,16 +2380,16 @@ function insightsBuckets(channel) {
     b.avg = b.values.length ? Math.round(b.values.reduce((a, x) => a + x, 0) / b.values.length) : 0;
     b.hours = b.values.length;
   });
-  return { buckets, bucketDays, rangeDays, startDate, endDate: today };
+  return { buckets, bucketDays, rangeDays, startDate, endDate: endCap };
 }
 
 function insightsBucketLabel(bucket, idx, bucketCount) {
   const rangeDays = insightsRangeDays;
   if (rangeDays === 7) {
-    return idx === bucketCount - 1 ? t('proInsightsNow') : bucket.date.toLocaleDateString(uiLocaleTag(), { weekday: 'short' });
+    return (insightsOffsetWeeks === 0 && bucket.date.toDateString() === new Date().toDateString()) ? t('proInsightsNow') : bucket.date.toLocaleDateString(uiLocaleTag(), { weekday: 'short' });
   }
   if (rangeDays === 14) {
-    if (idx === bucketCount - 1) return t('proInsightsNow');
+    if (insightsOffsetWeeks === 0 && idx === bucketCount - 1) return t('proInsightsNow');
     if (idx % 2 !== 0) return '';
     return idx === 0
       ? bucket.date.toLocaleDateString(uiLocaleTag(), { month: 'numeric', day: 'numeric' })
@@ -1999,16 +2400,17 @@ function insightsBucketLabel(bucket, idx, bucketCount) {
 }
 
 
-function insightsAvgPeak(channel, startDate) {
+function insightsAvgPeak(channel, startDate, endDate) {
   const series = Array.isArray(channel?.series) ? channel.series : [];
-  const nowHour = Math.floor(Date.now() / 3600000);
+  const seriesStartHour = Number.isFinite(channel?.seriesStartHour) ? channel.seriesStartHour : Math.floor(Date.now() / 3600000) - (series.length - 1);
   const byDay = new Map();
   let peak = 0;
   series.forEach((v, i) => {
     if (v === null || v === undefined) return;
-    const d = new Date((nowHour - (series.length - 1 - i)) * 3600000);
+    const d = new Date((seriesStartHour + i) * 3600000);
     d.setHours(0, 0, 0, 0);
     if (startDate && d < startDate) return;
+    if (endDate && d > endDate) return;
     peak = Math.max(peak, v);
     const k = d.getTime();
     const e = byDay.get(k) || { sum: 0, count: 0 };
@@ -2031,13 +2433,14 @@ function renderInsightsChart(channel) {
   const rangeEl = document.getElementById('trendRange');
   if (rangeEl) {
     const fmtDate = (d) => t('proWeeklyDateFmt', [String(d.getMonth() + 1), String(d.getDate())]);
-    rangeEl.textContent = `${fmtDate(startDate)} – ${fmtDate(endDate)}`;
+    rangeEl.textContent = `${trendWeekLabel()} · ${fmtDate(startDate)} – ${fmtDate(endDate)}`;
+    syncTrendWeekNav();
   }
   wrap.textContent = '';
   statsEl.textContent = '';
   if (!channel) return;
-  const hasSeries = Array.isArray(channel.series) && channel.series.some((v) => v !== null);
-  if (hasSeries) {
+  const hasRangeData = days.some((d) => d.values.length > 0);
+  {
     const W = 368;
     const H = 132;
     const PAD_L = 34;
@@ -2047,7 +2450,7 @@ function renderInsightsChart(channel) {
     const iw = W - PAD_L - PAD_R;
     const ih = H - PAD_T - PAD_B;
     trendExportData = { channel, days, cells: null, rangeDays };
-    const max = Math.max(channel.peak, 1);
+    const max = Math.max(...days.map((d) => d.peak || 0), 1);
     const magnitude = Math.pow(10, Math.floor(Math.log10(max)));
     const steps = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
     const yMax = (steps.find((st) => st * magnitude >= max * 1.08) || 10) * magnitude;
@@ -2073,9 +2476,12 @@ function renderInsightsChart(channel) {
     [0.25, 0.5, 0.75, 1].forEach((f) => {
       const gy = y(yMax * f);
       svgInner += `<line x1="${PAD_L}" y1="${gy}" x2="${W - PAD_R}" y2="${gy}" class="trend-grid"/>`
-        + `<text x="${PAD_L - 5}" y="${gy + 3}" text-anchor="end" class="trend-axis">${fmtK(Math.round(yMax * f))}</text>`;
+        + (hasRangeData ? `<text x="${PAD_L - 5}" y="${gy + 3}" text-anchor="end" class="trend-axis">${fmtK(Math.round(yMax * f))}</text>` : '');
     });
     svgInner += `<line x1="${PAD_L}" y1="${PAD_T + ih}" x2="${W - PAD_R}" y2="${PAD_T + ih}" class="trend-baseline"/>`;
+    if (!hasRangeData) {
+      svgInner += `<text x="${PAD_L + iw / 2}" y="${PAD_T + ih / 2}" text-anchor="middle" dominant-baseline="middle" class="trend-no-data">${t('proInsightsNoDataDay')}</text>`;
+    }
     days.forEach((d, dI) => {
       const cx = cxOf(dI);
       if (d.peak > 0) {
@@ -2086,7 +2492,7 @@ function renderInsightsChart(channel) {
       }
     });
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    const fadeKey = `${channel.login || channel.name || ''}|${rangeDays}`;
+    const fadeKey = `${channel.login || channel.name || ''}|${rangeDays}|${insightsOffsetWeeks}`;
     if (fadeKey !== trendFadeKey) { trendFadeKey = fadeKey; svg.classList.add('trend-fade'); }
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     svg.setAttribute('role', 'img');
@@ -2186,7 +2592,7 @@ function renderInsightsChart(channel) {
     ? (channel.typicalHours.length === 1 ? fmtHour(channel.typicalHours[0]) : `${fmtHour(channel.typicalHours[0])}–${fmtHour(channel.typicalHours[channel.typicalHours.length - 1])}`)
     : '—';
   const sessionsVal = channel.sessionsRange ?? channel.sessionsWeek;
-  const avgPeak = insightsAvgPeak(channel, startDate);
+  const avgPeak = insightsAvgPeak(channel, startDate, endDate);
   const cells = [
     [avgPeak.peak ? avgPeak.peak.toLocaleString(uiLocaleTag()) : '—', t('proInsightsPeak')],
     [avgPeak.avg ? avgPeak.avg.toLocaleString(uiLocaleTag()) : '—', t('proInsightsAvg')],
@@ -2196,7 +2602,7 @@ function renderInsightsChart(channel) {
     [sessionsVal ? String(sessionsVal) : '—', t(rangeDays === 7 ? 'proInsightsSessionsWeek' : 'proInsightsSessionsRange')]
   ];
   if (trendExportData && trendExportData.channel === channel) trendExportData.cells = cells;
-  const statsKey = `${channel.login || channel.name || ''}|${rangeDays}`;
+  const statsKey = `${channel.login || channel.name || ''}|${rangeDays}|${insightsOffsetWeeks}`;
   const statsSwitched = statsKey !== trendStatsKey;
   trendStatsKey = statsKey;
   const fmtInt = (v) => Math.round(v).toLocaleString(uiLocaleTag());
@@ -2331,8 +2737,11 @@ function renderInsightsPlaceholder() {
 }
 
 function renderWeeklyReport() {
+  syncWeeklyWeekNav();
   const body = document.getElementById('weeklyReportBody');
   if (!body) return;
+  const weekNav = document.getElementById('weeklyWeekNav');
+  if (weekNav && weekNav.parentNode === body) body.parentNode.appendChild(weekNav);
   body.textContent = '';
   const report = popupInsightsData?.report;
   const weekly = popupInsightsData?.weekly;
@@ -2360,6 +2769,7 @@ function renderWeeklyReport() {
     empty.className = 'insights-empty';
     empty.textContent = t('proInsightsWatchEmpty');
     body.appendChild(empty);
+    if (weekNav) body.appendChild(weekNav);
     return;
   }
 
@@ -2383,6 +2793,7 @@ function renderWeeklyReport() {
   statGrid.appendChild(makeStat(String(report.watchChannelCount || 0), t('proInsightsWatchChannels')));
   statGrid.appendChild(makeStat(report.peakHour === null || report.peakHour === undefined ? '—' : `${String(report.peakHour).padStart(2, '0')}:00`, t('proWeeklyPeakHour')));
   body.appendChild(statGrid);
+  if (weekNav) body.appendChild(weekNav);
 
   const top = Array.isArray(weekly?.top) && weekly.top.length ? weekly.top : (Array.isArray(report.top) ? report.top : []);
   if (top.length) {
@@ -2401,6 +2812,12 @@ function renderWeeklyReport() {
       val.className = 'weekly-rank-val';
       val.textContent = formatSessionLength(entry.watchMin);
       head.appendChild(name);
+      if (entry.tracked === false) {
+        const tag = document.createElement('span');
+        tag.className = 'unfollowed-tag';
+        tag.textContent = t('proUnfollowedTag');
+        head.appendChild(tag);
+      }
       head.appendChild(val);
       const track = document.createElement('div');
       track.className = 'weekly-rank-track';
@@ -2445,38 +2862,132 @@ function bindClipPreviewCleanup() {
   window.addEventListener('blur', hideClipHoverPreviews);
 }
 
-let clipsVisibleCount = 20;
+const CLIPS_BATCH_SIZE = 20;
+let clipsPendingClips = [];
+let clipsRenderedCount = 0;
+let clipsRenderKey = '';
+let clipsInfiniteObserver = null;
+let clipsAppending = false;
+function disconnectClipsInfinite() {
+  if (clipsInfiniteObserver) clipsInfiniteObserver.disconnect();
+  clipsInfiniteObserver = null;
+}
+function clipCreatedMs(clip) {
+  const ms = Date.parse(clip?.createdAt || clip?.created_at || '');
+  return Number.isFinite(ms) ? ms : 0;
+}
+function formatClipTime(clip) {
+  const ms = clipCreatedMs(clip);
+  if (!ms) return '';
+  const diffMs = Date.now() - ms;
+  if (diffMs < 60 * 1000) return t('clipsTimeJustNow');
+  if (diffMs < 60 * 60 * 1000) return t('clipsTimeMinutesAgo', [String(Math.floor(diffMs / 60000))]);
+  if (diffMs < 24 * 60 * 60 * 1000) return t('clipsTimeHoursAgo', [String(Math.floor(diffMs / 3600000))]);
+  const date = new Date(ms);
+  return `${date.getMonth() + 1}/${date.getDate()}`;
+}
+function appendNextClipsBatch(body, targetCount = CLIPS_BATCH_SIZE) {
+  if (!body || clipsAppending) return;
+  if (clipsRenderedCount >= clipsPendingClips.length) return;
+  clipsAppending = true;
+  disconnectClipsInfinite();
+  try {
+    const end = Math.min(clipsPendingClips.length, clipsRenderedCount + Math.max(CLIPS_BATCH_SIZE, targetCount));
+    const fragment = document.createDocumentFragment();
+    clipsPendingClips.slice(clipsRenderedCount, end).forEach((clip) => {
+      fragment.appendChild(createClipCard(clip));
+    });
+    clipsRenderedCount = end;
+    body.appendChild(fragment);
+  } finally {
+    clipsAppending = false;
+  }
+  if (clipsRenderedCount >= clipsPendingClips.length) return;
+  const sentinel = document.createElement('div');
+  sentinel.className = 'clips-infinite-sentinel';
+  sentinel.setAttribute('aria-hidden', 'true');
+  body.appendChild(sentinel);
+  if ('IntersectionObserver' in window) {
+    clipsInfiniteObserver = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      sentinel.remove();
+      appendNextClipsBatch(body);
+    }, { root: null, rootMargin: '600px 0px', threshold: 0 });
+    clipsInfiniteObserver.observe(sentinel);
+  } else {
+    sentinel.remove();
+    requestAnimationFrame(() => appendNextClipsBatch(body));
+  }
+}
+
+function renderClipsLoading(body) {
+  const text = document.createElement('div');
+  text.className = 'clips-loading-text';
+  text.textContent = t('loading');
+  body.appendChild(text);
+  [100, 100, 100].forEach((w) => {
+    const bar = document.createElement('div');
+    bar.className = 'insights-skeleton-bar';
+    bar.style.width = `${w}%`;
+    bar.style.height = '98px';
+    bar.style.borderRadius = '16px';
+    body.appendChild(bar);
+  });
+}
 function renderClipsWeekly() {
   bindClipPreviewCleanup();
   hideClipHoverPreviews();
   const body = document.getElementById('clipsWeeklyBody');
   if (!body) return;
+  disconnectClipsInfinite();
   body.textContent = '';
   if (!popupInsightsData) {
-    [100, 100, 100].forEach((w) => {
-      const bar = document.createElement('div');
-      bar.className = 'insights-skeleton-bar';
-      bar.style.width = `${w}%`;
-      bar.style.height = '98px';
-      bar.style.borderRadius = '16px';
-      body.appendChild(bar);
-    });
+    renderClipsLoading(body);
     return;
   }
-  const clipsCutoffMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
-  const clips = (Array.isArray(popupInsightsData?.clips) ? popupInsightsData.clips : [])
+  syncClipsWeekNav();
+  syncClipsExcludedInfo();
+  const clipsWeek = popupInsightsData?.clipsWeek || {};
+  const clipsStartMs = Number((clipsSortMode === 'new' ? clipsWeek.latestStart : clipsWeek.weekStart) || 0);
+  const clipsEndMs = Number((clipsSortMode === 'new' ? clipsWeek.latestEnd : clipsWeek.weekEnd) || 0);
+  const clipsSource = clipsSortMode === 'new' ? popupInsightsData?.clipsLatest : popupInsightsData?.clips;
+  const clips = (Array.isArray(clipsSource) ? clipsSource : [])
     .filter((clip) => {
       const createdMs = Date.parse(clip?.createdAt || clip?.created_at || '');
-      return Number.isFinite(createdMs) && createdMs >= clipsCutoffMs;
+      return Number.isFinite(createdMs) && (!clipsStartMs || (createdMs >= clipsStartMs && createdMs <= clipsEndMs));
     });
+  if (!clips.length && (clipsSortMode === 'new' ? clipsWeek.latestLoading : clipsWeek.loading)) {
+    renderClipsLoading(body);
+    return;
+  }
+  const rangeClips = clips;
+  syncClipsStreamerOptions(rangeClips);
   if (!clips.length) {
     const empty = document.createElement('div');
     empty.className = 'insights-empty';
-    empty.textContent = t('proClipsEmpty');
+    empty.textContent = (clipsStreamerFilter || clipsSearchQuery || clipsExcludedCount()) ? t('clipsSearchNoResults') : t('proClipsEmpty');
     body.appendChild(empty);
     return;
   }
-  clips.slice(0, clipsVisibleCount).forEach((clip) => {
+  const visibleClips = sortVisibleClips(rangeClips.filter((clip) =>
+    !clipsExcluded[clipsStreamerKey(clip)] &&
+    (!clipsStreamerFilter || clipsStreamerKey(clip) === clipsStreamerFilter) &&
+    (!clipsSearchQuery || `${clip.title || ''} ${clip.name || ''} ${clip.login || ''}`.toLowerCase().includes(clipsSearchQuery))));
+  if (!visibleClips.length) {
+    const empty = document.createElement('div');
+    empty.className = 'insights-empty';
+    empty.textContent = (clipsStreamerFilter || clipsSearchQuery || clipsExcludedCount()) ? t('clipsSearchNoResults') : t('proClipsEmpty');
+    body.appendChild(empty);
+    return;
+  }
+  const renderKey = [clipsOffsetWeeks, clipsStreamerFilter, clipsSearchQuery, clipsSortMode, clipsLatestRange, Object.keys(clipsExcluded).sort().join(',')].join('|');
+  const preserveCount = renderKey === clipsRenderKey ? clipsRenderedCount : 0;
+  clipsRenderKey = renderKey;
+  clipsPendingClips = visibleClips;
+  clipsRenderedCount = 0;
+  appendNextClipsBatch(body, Math.max(CLIPS_BATCH_SIZE, preserveCount));
+}
+function createClipCard(clip) {
     const row = document.createElement('div');
     row.className = 'vod-item';
     row.title = clip.title || '';
@@ -2488,6 +2999,16 @@ function renderClipsWeekly() {
       img.alt = '';
       img.loading = 'lazy';
       thumb.appendChild(img);
+    }
+    const clipTime = formatClipTime(clip);
+    if (clipTime) {
+      const timeBar = document.createElement('div');
+      timeBar.className = 'clip-time-bar';
+      timeBar.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
+      const timeText = document.createElement('span');
+      timeText.textContent = clipTime;
+      timeBar.appendChild(timeText);
+      thumb.appendChild(timeBar);
     }
     if (Number(clip.duration) > 0) {
       const badge = document.createElement('div');
@@ -2552,26 +3073,14 @@ function renderClipsWeekly() {
     row.addEventListener('click', () => {
       if (clip.url) chrome.tabs.create({ url: clip.url });
     });
-    body.appendChild(row);
-  });
-  if (clips.length > clipsVisibleCount) {
-    const moreBtn = document.createElement('button');
-    moreBtn.type = 'button';
-    moreBtn.className = 'weekly-more-btn';
-    moreBtn.textContent = t('proInsightsShowMore');
-    moreBtn.addEventListener('click', () => {
-      clipsVisibleCount += 20;
-      renderClipsWeekly();
-    });
-    body.appendChild(moreBtn);
-  }
+    return row;
 }
 
 async function exportWeeklyReportImage() {
   const report = popupInsightsData?.report;
   const weekly = popupInsightsData?.weekly;
   if (!report) return;
-  const top = (Array.isArray(weekly?.top) && weekly.top.length ? weekly.top : (Array.isArray(report.top) ? report.top : [])).slice(0, 8);
+  const top = (Array.isArray(weekly?.top) && weekly.top.length ? weekly.top : (Array.isArray(report.top) ? report.top : [])).slice(0, 10);
   const W = 760;
   const H = 300 + Math.max(top.length, 1) * 64 + 80;
   const canvas = document.createElement('canvas');
@@ -2768,7 +3277,7 @@ async function exportTrendImage() {
   const PAD_B = 590;
   const iw = W - PAD_L - PAD_R;
   const ih = PAD_B - PAD_T;
-  const max = Math.max(channel.peak || 0, 1);
+  const max = Math.max(...days.map((d) => d.peak || 0), 1);
   const magnitude = Math.pow(10, Math.floor(Math.log10(max)));
   const steps = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
   const yMax = (steps.find((st) => st * magnitude >= max * 1.08) || 10) * magnitude;
@@ -3031,25 +3540,78 @@ function updateInsightsChannelButton(channel) {
   }
 }
 
-function loadInsights() {
-  chrome.runtime.sendMessage({ type: 'insights:get', rangeDays: insightsRangeDays }, (insRes) => {
-    if (chrome.runtime.lastError || !insRes?.ok) {
-      renderInsightsPlaceholder();
+let loadInsightsInFlight = false;
+let loadInsightsQueued = false;
+let loadInsightsQueuedFromUpdate = false;
+let loadInsightsLastAt = 0;
+let loadInsightsTimer = null;
+let insightsRecordSettingsAt = 0;
+let insightsDataMode = null;
+const insightsCacheByMode = { stats: null, clips: null };
+const insightsCacheKeyByMode = { stats: '', clips: '' };
+let loadInsightsProStatusAt = 0;
+function insightsCacheKey(mode) {
+  return mode === 'clips'
+    ? [clipsOffsetWeeks, clipsSortMode, clipsLatestRange].join('|')
+    : [insightsRangeDays, insightsOffsetWeeks, weeklyOffsetWeeks].join('|');
+}
+function cachedInsightsFor(mode) {
+  return insightsCacheKeyByMode[mode] === insightsCacheKey(mode) ? insightsCacheByMode[mode] : null;
+}
+function renderInsightsFromData(insRes, mode) {
+  popupInsightsData = insRes;
+  insightsDataMode = mode;
+  if (mode === 'clips') {
+    if (scheduleSubTab === 'clips') renderClipsWeekly();
+    return;
+  }
+  if (scheduleSubTab === 'stats') renderWeeklyReport();
+  bindWeeklyExport();
+  const channels = insRes.channels || [];
+  if (!channels.some((c) => c.id === insightsSelectedId)) {
+    const topWatchId = insRes.weekly?.top?.[0]?.id || '';
+    insightsSelectedId = channels.some((c) => c.id === topWatchId) ? topWatchId : (channels[0]?.id || '');
+  }
+  const current = channels.find((c) => c.id === insightsSelectedId) || channels[0] || null;
+  updateInsightsChannelButton(current);
+  if (scheduleSubTab === 'stats') renderInsightsChart(current);
+}
+
+
+function loadInsights(fromUpdate) {
+  if (loadInsightsInFlight) {
+    if (!loadInsightsQueued || !fromUpdate) loadInsightsQueuedFromUpdate = !!fromUpdate;
+    loadInsightsQueued = true;
+    return;
+  }
+  if (fromUpdate && popupInsightsData) {
+    const wait = 1000 - (Date.now() - loadInsightsLastAt);
+    if (wait > 0) {
+      if (!loadInsightsTimer) loadInsightsTimer = setTimeout(() => { loadInsightsTimer = null; loadInsights(true); }, wait);
       return;
     }
-    popupInsightsData = insRes;
-    renderWeeklyReport();
-    renderClipsWeekly();
-    bindWeeklyExport();
-    const channels = insRes.channels || [];
-    if (!channels.some((c) => c.id === insightsSelectedId)) {
-      const topWatchId = insRes.weekly?.top?.[0]?.id || '';
-      insightsSelectedId = channels.some((c) => c.id === topWatchId) ? topWatchId : (channels[0]?.id || '');
+  }
+  loadInsightsLastAt = Date.now();
+  loadInsightsInFlight = true;
+  const wantClipsNow = scheduleSubTab === 'clips';
+  const requestMode = wantClipsNow ? 'clips' : 'stats';
+  const requestKey = insightsCacheKey(requestMode);
+  const hasCached = !!cachedInsightsFor(requestMode);
+  chrome.runtime.sendMessage({ type: 'insights:get', rangeDays: insightsRangeDays, offsetWeeks: insightsOffsetWeeks, weeklyOffsetWeeks, clipsOffsetWeeks, clipsSortMode, clipsLatestRange, wantClips: wantClipsNow, backgroundRefresh: hasCached }, (insRes) => {
+    loadInsightsInFlight = false;
+    if (!chrome.runtime.lastError && insRes?.ok) {
+      insightsCacheByMode[requestMode] = insRes;
+      insightsCacheKeyByMode[requestMode] = requestKey;
     }
-    const current = channels.find((c) => c.id === insightsSelectedId) || channels[0] || null;
-    updateInsightsChannelButton(current);
-    renderInsightsChart(current);
+    if (loadInsightsQueued) { const q = loadInsightsQueuedFromUpdate; loadInsightsQueued = false; loadInsightsQueuedFromUpdate = false; loadInsights(q); return; }
+    if (chrome.runtime.lastError || !insRes?.ok) {
+      if (!cachedInsightsFor(requestMode)) renderInsightsPlaceholder();
+      return;
+    }
+    renderInsightsFromData(insRes, requestMode);
   });
+  if (Date.now() - loadInsightsProStatusAt < 15000) return;
+  loadInsightsProStatusAt = Date.now();
   chrome.runtime.sendMessage({ type: 'pro:status' }, (res) => {
     const overlay = document.getElementById('insightsOverlay');
     const main = document.getElementById('insightsMain');
@@ -3061,39 +3623,27 @@ function loadInsights() {
     if (scheduleBuyLine) scheduleBuyLine.hidden = !insightsCheckoutUrl;
     const clipsBuyLine = document.getElementById('clipsBuyLine');
     if (clipsBuyLine) clipsBuyLine.hidden = !insightsCheckoutUrl;
-    const unlocked = chrome.runtime.lastError || !res ? true : res?.unlocked === true;
+    const definitive = !chrome.runtime.lastError && !!res;
+    const unlocked = definitive ? res.unlocked === true : proUnlockedState;
     main.hidden = false;
-    main.classList.toggle('insights-grayed', !unlocked);
-    const clipsMain = document.getElementById('clipsMain');
-    if (clipsMain) clipsMain.classList.toggle('insights-grayed', !unlocked);
-    const clipsOverlay = document.getElementById('clipsOverlay');
-    if (scheduleSubTab === 'clips') {
-      overlay.hidden = true;
-      if (clipsOverlay) clipsOverlay.hidden = unlocked;
-    } else if (scheduleSubTab === 'stats') {
-      overlay.hidden = unlocked;
-      if (clipsOverlay) clipsOverlay.hidden = true;
-    }
-    if (scheduleSubTab === 'stats' || scheduleSubTab === 'clips') {
-      const scheduleOverlayEl = document.getElementById('scheduleOverlay');
-      if (scheduleOverlayEl) scheduleOverlayEl.hidden = true;
-      const container = document.getElementById('scheduleContainer');
-      if (container) {
-        container.classList.toggle('schedule-noscroll', !unlocked);
-        if (!unlocked) container.scrollTop = 0;
-      }
-    }
-    chrome.runtime.sendMessage({ type: 'settings:get' }, (settingsRes) => {
+    applyPopupLock(unlocked, definitive);
+    if (Date.now() - insightsRecordSettingsAt > 30000) {
+      insightsRecordSettingsAt = Date.now();
+      chrome.runtime.sendMessage({ type: 'settings:get' }, (settingsRes) => {
       const toggle = document.getElementById('insightsRecord');
       if (toggle && !chrome.runtime.lastError) {
         toggle.checked = settingsRes?.settings?.proInsightsRecord !== false;
       }
       applyInsightsRecordVisibility(settingsRes?.settings?.proInsightsRecord !== false);
     });
+    }
     refreshBindGate(scheduleSubTab === 'clips' ? 'clips' : 'insights');
   });
 }
 
+setInterval(() => {
+  if (document.body.dataset.activeTab === 'schedule' && scheduleSubTab === 'clips' && (clipsSortMode === 'new' ? popupInsightsData?.clipsWeek?.latestLoading : popupInsightsData?.clipsWeek?.loading) && !((clipsSortMode === 'new' ? popupInsightsData.clipsLatest : popupInsightsData.clips) || []).length) loadInsights();
+}, 3000);
 function bindInsightsDelete() {
   const btn = document.getElementById('insightsDeleteBtn');
   const modal = document.getElementById('insightsDeleteConfirm');
@@ -3425,7 +3975,7 @@ function saveSettings() {
           inputPreview: settings.translationInputPreviewManualOff !== true,
           inputPreviewManualOff: settings.translationInputPreviewManualOff === true
         }
-      });
+      }).catch(() => {});
       
       chrome.runtime.sendMessage({
         type: 'updateTranslationSettings',
@@ -4858,7 +5408,7 @@ function renderChannelsList() {
                 profile_image_url: fetched[login].profile_image_url || ''
               };
             });
-            chrome.storage.local.set({ tsn_user_desc_cache: nextCache });
+            chrome.storage.local.set({ tsn_user_desc_cache: nextCache }).catch(() => {});
             renderWith(userMap, true);
           });
         }
@@ -5134,32 +5684,25 @@ function showOverviewSubTab(name) {
   if (stats) stats.hidden = name !== 'stats';
   if (clipsPage) clipsPage.hidden = name !== 'clips';
   if (main) main.hidden = name !== 'official' && name !== 'typical';
-  if (overlay) overlay.hidden = true;
-  document.getElementById('clipsMain')?.classList.remove('insights-grayed');
-  document.getElementById('insightsMain')?.classList.remove('insights-grayed');
-  main?.classList.remove('schedule-grayed');
-  container?.classList.remove('schedule-noscroll');
-  if (name !== 'stats') {
-    const insightsOverlayEl = document.getElementById('insightsOverlay');
-    if (insightsOverlayEl) insightsOverlayEl.hidden = true;
-  }
-  if (name !== 'clips') {
-    const clipsOverlayEl = document.getElementById('clipsOverlay');
-    if (clipsOverlayEl) clipsOverlayEl.hidden = true;
-  }
+  applyPopupLock(proUnlockedState, false);
   if (container) container.scrollTop = 0;
   refreshBindGate(name === 'clips' ? 'clips' : name === 'stats' ? 'insights' : 'schedule');
-  if (name === 'clips') {
-    if (!popupInsightsData) renderClipsWeekly();
-    loadInsights();
-  } else if (name === 'stats') {
-    if (!popupInsightsData) {
-      const insightsMain = document.getElementById('insightsMain');
-      if (insightsMain) insightsMain.hidden = false;
-      renderInsightsPlaceholder();
+  if (name === 'clips' || name === 'stats') {
+    const cached = cachedInsightsFor(name);
+    if (cached) renderInsightsFromData(cached, name);
+    else {
+      popupInsightsData = null;
+      insightsDataMode = null;
+      if (name === 'clips') renderClipsWeekly();
+      else {
+        const insightsMain = document.getElementById('insightsMain');
+        if (insightsMain) insightsMain.hidden = false;
+        renderInsightsPlaceholder();
+      }
     }
     loadInsights();
   } else {
+    if (scheduleLastRes) renderScheduleBody();
     loadScheduleTab();
   }
   updateBelowSearchLayout();
@@ -5171,6 +5714,7 @@ document.getElementById('scheduleSubStats')?.addEventListener('click', () => sho
 document.getElementById('scheduleRefresh')?.addEventListener('click', async (e) => {
   const btn = e.currentTarget;
   btn.disabled = true;
+  if (scheduleLastRes) { scheduleLastRes = { ...scheduleLastRes, calculating: true }; renderScheduleBody(); }
   try {
     await new Promise((resolve) => chrome.runtime.sendMessage({ type: 'schedule:refresh' }, () => resolve()));
     await loadScheduleTab();
@@ -5716,7 +6260,7 @@ function enableAutoFollowSetting() {
   const autoFollowEl = document.getElementById('autoFollow');
   if (autoFollowEl) autoFollowEl.checked = true;
   saveSettings();
-  try { chrome.storage.local.set({ autoFollowPromptCompleted: true }); } catch (_) {}
+  try { chrome.storage.local.set({ autoFollowPromptCompleted: true }).catch(() => {}); } catch (_) {}
 }
 
 function promptEnableAutoFollow() {
@@ -5724,7 +6268,7 @@ function promptEnableAutoFollow() {
   const message = t('autoFollowPromptMessage') || 'When enabled, it will automatically sync streamers you follow on your Twitch account';
   const confirmText = t('enableAction') || 'Enable';
   showChoiceDialog(title, message, confirmText, enableAutoFollowSetting, () => {
-    try { chrome.storage.local.set({ autoFollowPromptCompleted: true }); } catch (_) {}
+    try { chrome.storage.local.set({ autoFollowPromptCompleted: true }).catch(() => {}); } catch (_) {}
   });
 }
 document.getElementById('channelInput').addEventListener('keydown', (e) => {
@@ -6088,7 +6632,7 @@ document.addEventListener('DOMContentLoaded', () => {
         chrome.storage.local.get([COLLAPSED_SECTIONS_KEY], (result) => {
           const stored = result?.[COLLAPSED_SECTIONS_KEY] || {};
           stored[section.id] = collapsed;
-          chrome.storage.local.set({ [COLLAPSED_SECTIONS_KEY]: stored });
+          chrome.storage.local.set({ [COLLAPSED_SECTIONS_KEY]: stored }).catch(() => {});
         });
       };
       toggle.addEventListener('click', flip);
@@ -6165,14 +6709,15 @@ chrome.runtime.onMessage.addListener((msg) => {
       if (typeof window.refreshDriveAuthUI === 'function') window.refreshDriveAuthUI();
       return;
     }
+    if (msg?.type === 'clips:refreshDone') { stopClipsRefreshing(); loadInsights(); return; }
     if (msg?.type === 'insights:update') {
       fillProFollowers(document.getElementById('channelsList') || document);
-      if (document.getElementById('scheduleContent')?.classList.contains('active') && (scheduleSubTab === 'stats' || scheduleSubTab === 'clips')) loadInsights();
+      if (document.getElementById('scheduleContent')?.classList.contains('active') && (scheduleSubTab === 'stats' || scheduleSubTab === 'clips')) loadInsights(true);
       if (document.getElementById('scheduleContent')?.classList.contains('active') && (scheduleSubTab === 'official' || scheduleSubTab === 'typical')) loadScheduleTab();
       return;
     }
   if (msg?.type === 'streams:update') {
-    if (document.body.dataset.activeTab === 'schedule' && (scheduleSubTab === 'stats' || scheduleSubTab === 'clips')) loadInsights();
+    if (document.body.dataset.activeTab === 'schedule' && (scheduleSubTab === 'stats' || scheduleSubTab === 'clips')) loadInsights(true);
     if (document.body.dataset.activeTab === 'schedule' && (scheduleSubTab === 'official' || scheduleSubTab === 'typical')) loadScheduleTab();
     chrome.runtime.sendMessage({ type: 'settings:get' }, async (res) => {
       if (chrome.runtime.lastError) {
@@ -6402,6 +6947,7 @@ function i18n() {
       element.title = message;
     }
   });
+  document.documentElement.classList.remove('tsn-i18n-pending');
 }
 
 function loadUserProfile() {
@@ -6536,9 +7082,6 @@ function loadUserProfile() {
   });
 }
 
-const tsnNativeGetMessage = chrome.i18n.getMessage.bind(chrome.i18n);
-let localeOverride = null;
-let currentLanguage = 'auto';
 function uiLocaleTag() {
   const target = currentLanguage === 'auto' ? detectBrowserLocale() : currentLanguage;
   return (target || 'en').replace('_', '-');
@@ -6574,17 +7117,30 @@ async function loadLocaleOverride(lang) {
   const valid = ['zh_TW', 'zh_CN', 'en', 'ja', 'ko'].includes(lang) ? lang : 'auto';
   currentLanguage = valid;
   const target = valid === 'auto' ? detectBrowserLocale() : valid;
+  try { localStorage.setItem('tsn_language', valid); } catch (_) {}
   if (!target) { localeOverride = null; return; }
   try {
-    const res = await fetch(chrome.runtime.getURL(`_locales/${target}/messages.json`));
-    localeOverride = await res.json();
+    const pre = window.__tsnLocalePrefetch;
+    if (pre && pre.target === target) localeOverride = await pre.promise;
+    else {
+      const res = await fetch(chrome.runtime.getURL(`_locales/${target}/messages.json`));
+      localeOverride = await res.json();
+    }
   } catch (_) {
     localeOverride = null;
   }
 }
+function updateLegalLinks() {
+  const uiLang = (chrome.i18n.getUILanguage() || '').toLowerCase();
+  const legalLang = ['zh_TW','zh_CN','en','ja','ko'].includes(currentLanguage) ? currentLanguage : uiLang.startsWith('zh-cn')||uiLang.startsWith('zh-sg')||uiLang.includes('hans') ? 'zh_CN' : uiLang.startsWith('zh') ? 'zh_TW' : uiLang.startsWith('ja') ? 'ja' : uiLang.startsWith('ko') ? 'ko' : 'en';
+  const legalPrefix = { zh_TW:'', zh_CN:'/zh-cn', en:'/en', ja:'/ja', ko:'/ko' }[legalLang] ?? '';
+  const privacyLink = document.getElementById('privacyPolicyLink'); if (privacyLink) privacyLink.href = 'https://twitnot.qzz.io' + legalPrefix + '/privacy-policy';
+  const termsLink = document.getElementById('termsOfServiceLink'); if (termsLink) termsLink.href = 'https://twitnot.qzz.io' + legalPrefix + '/terms';
+}
 async function applyLanguage(lang) {
   await loadLocaleOverride(lang);
   i18n();
+  updateLegalLinks();
   if (typeof refreshCustomFontLanguage === 'function') refreshCustomFontLanguage();
   updateTranslationPrefixPreview();
   if (typeof window.refreshDriveBackupI18n === 'function') window.refreshDriveBackupI18n();
@@ -6603,14 +7159,20 @@ function applyThemeMode(mode) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  let cachedLang = 'auto';
+  try { cachedLang = localStorage.getItem('tsn_language') || 'auto'; } catch (_) {}
+  const applyLocale = () => {
+    i18n();
+    updateLegalLinks();
+    if (typeof refreshCustomFontLanguage === 'function') refreshCustomFontLanguage();
+    updateTranslationPrefixPreview();
+    if (typeof window.refreshDriveBackupI18n === 'function') window.refreshDriveBackupI18n();
+  };
+  loadLocaleOverride(cachedLang).then(applyLocale);
   chrome.storage.local.get(['tsn_settings'], (result) => {
     applyThemeMode(result?.tsn_settings?.themeMode);
-    loadLocaleOverride(result?.tsn_settings?.language).then(() => {
-      i18n();
-      if (typeof refreshCustomFontLanguage === 'function') refreshCustomFontLanguage();
-      updateTranslationPrefixPreview();
-      if (typeof window.refreshDriveBackupI18n === 'function') window.refreshDriveBackupI18n();
-    });
+    const lang = ['zh_TW','zh_CN','en','ja','ko'].includes(result?.tsn_settings?.language) ? result.tsn_settings.language : 'auto';
+    if (lang !== cachedLang) loadLocaleOverride(lang).then(applyLocale);
   });
   document.querySelectorAll('.stream-list, .channels-container, .settings-container, .schedule-container').forEach((el) => {
     el.addEventListener('scroll', updateListFades, { passive: true });
@@ -6801,10 +7363,10 @@ function showVodModal(channelId, channelName) {
   
   const spinner = document.createElement('div');
   spinner.className = 'spinner';
-  
+
   const loadingText = document.createElement('div');
   loadingText.textContent = t('loadingVods') || 'Loading VODs...';
-  
+
   loadingDiv.appendChild(spinner);
   loadingDiv.appendChild(loadingText);
   modalBodyEl.appendChild(loadingDiv);
@@ -7170,3 +7732,5 @@ function formatDate(dateString) {
     return date.toLocaleDateString(uiLocaleTag());
   }
 }
+
+document.getElementById('openOverviewPageBtn')?.addEventListener('click',()=>{chrome.tabs.create({url:chrome.runtime.getURL('overview.html')})});

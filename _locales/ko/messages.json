@@ -1074,7 +1074,7 @@
     "message": "Google 계정에 연결됨"
   },
   "proBindHint": {
-    "message": "먼저 Google에 로그인하면 활성화 시 키가 계정에 연결됩니다. 컴퓨터를 바꿔도 재설정이 필요 없습니다."
+    "message": "먼저 Google에 로그인한 뒤 활성화하세요. 키가 계정에 연결되어 컴퓨터를 바꿔도 재설정이 필요 없습니다."
   },
   "proBindHintReady": {
     "message": "Google 로그인 완료. 활성화하면 키가 계정에 연결됩니다."
@@ -1089,7 +1089,7 @@
     "message": "로그인 없이 키 입력"
   },
   "proBindSkippedNote": {
-    "message": "계정에 연결되지 않음: 키를 잘 보관하세요. 컴퓨터 변경 시 키와 구매 이메일로 재설정해야 합니다."
+    "message": "아직 계정에 연결되지 않았습니다. 키를 잘 보관하세요. 컴퓨터 변경 시 키와 구매 이메일로 재설정해야 합니다."
   },
   "proBindNowBtn": {
     "message": "Google 계정 연결"
@@ -1506,6 +1506,9 @@
   "proScheduleEmpty": {
     "message": "팔로우한 채널 중 공식 일정을 설정한 채널이 없습니다. 설정되면 자동으로 표시됩니다."
   },
+  "proScheduleCalculating": {
+    "message": "계산 중…"
+  },
   "proScheduleRefresh": {
     "message": "새로고침"
   },
@@ -1519,6 +1522,9 @@
     "message": "스트리머 일정"
   },
   "proScheduleTypicalTab": {
+    "message": "보통 시작"
+  },
+  "proScheduleTypicalTabShort": {
     "message": "보통 시작"
   },
   "proScheduleTypicalNote": {
@@ -1826,6 +1832,9 @@
   "proClipsWeeklyTab": {
     "message": "클립 주간"
   },
+  "proClipsTabShort": {
+    "message": "클립 주간"
+  },
   "proClipsEmpty": {
     "message": "이번 주 인기 클립이 아직 없습니다"
   },
@@ -2059,13 +2068,206 @@
       }
     }
   },
-  "optionsSearchSettings": {
-    "message": "설정 검색…"
-  },
   "optionsNavAuth": {
     "message": "인증 및 자동 추적"
   },
   "optionsNavLicense": {
     "message": "Pro 라이선스"
+  },
+  "proTrendThisWeek": {
+    "message": "이번 주"
+  },
+  "proTrendLastWeek": {
+    "message": "지난주"
+  },
+  "proTrendWeeksAgo": {
+    "message": "$COUNT$주 전",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "proTrendPrevWeek": {
+    "message": "이전 주"
+  },
+  "proTrendNextWeek": {
+    "message": "다음 주"
+  },
+  "privacyPolicy": {
+    "message": "개인정보 처리방침",
+    "description": "隱私政策連結"
+  },
+  "termsOfService": {
+    "message": "서비스 약관",
+    "description": "服務條款連結"
+  },
+  "backToTop": {
+    "message": "맨 위로",
+    "description": "Back to top button"
+  },
+  "overviewGroupData": {
+    "message": "데이터"
+  },
+  "overviewGroupSchedule": {
+    "message": "일정"
+  },
+  "overviewClipsViewAll": {
+    "message": "모두 보기"
+  },
+  "clipsSearchPlaceholder": {
+    "message": "클립 검색…"
+  },
+  "clipsSearchNoResults": {
+    "message": "일치하는 클립이 없습니다"
+  },
+  "clipsAllStreamers": {
+    "message": "전체"
+  },
+  "clipsSortHot": {
+    "message": "인기"
+  },
+  "clipsSortNew": {
+    "message": "최신"
+  },
+  "clipsNewBadge": {
+    "message": "새"
+  },
+  "clipsCount": {
+    "message": "$COUNT$개",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsTimeJustNow": {
+    "message": "방금"
+  },
+  "clipsTimeMinutesAgo": {
+    "message": "$COUNT$분 전",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsTimeHoursAgo": {
+    "message": "$COUNT$시간 전",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsRefresh": {
+    "message": "새로고침"
+  },
+  "clipsPrev": {
+    "message": "이전 클립"
+  },
+  "clipsNext": {
+    "message": "다음 클립"
+  },
+  "clipsOpenOnTwitch": {
+    "message": "Twitch에서 열기"
+  },
+  "clipsClose": {
+    "message": "닫기"
+  },
+  "clipsPlaybackFailed": {
+    "message": "여기서 재생할 수 없습니다"
+  },
+  "proLockFeatureStatsTitle": {
+    "message": "통계와 주간 리포트"
+  },
+  "proLockFeatureStatsDesc": {
+    "message": "시청 변화와 주간 순위"
+  },
+  "proLockFeatureClipsTitle": {
+    "message": "클립 주간"
+  },
+  "proLockFeatureClipsDesc": {
+    "message": "이번 주 인기·최신 클립"
+  },
+  "proLockFeatureScheduleTitle": {
+    "message": "스트리머 일정"
+  },
+  "proLockFeatureScheduleDesc": {
+    "message": "앞으로 2주 방송 시간"
+  },
+  "proLockFeatureTypicalTitle": {
+    "message": "보통 시작 시간"
+  },
+  "proLockFeatureTypicalDesc": {
+    "message": "과거 방송으로 추정한 시간대"
+  },
+  "proLockFeatureNotifyTitle": {
+    "message": "고급 알림"
+  },
+  "proLockFeatureNotifyDesc": {
+    "message": "더 세밀한 알림 조건"
+  },
+  "proLockFeatureBackupTitle": {
+    "message": "클라우드 자동 백업"
+  },
+  "proLockFeatureBackupDesc": {
+    "message": "설정을 Drive에 자동 동기화"
+  },
+  "proLockSiteBtn": {
+    "message": "공식 웹사이트에서 자세히 보기"
+  },
+  "clipsOrderLabel": {
+    "message": "정렬"
+  },
+  "clipsOrderViews": {
+    "message": "조회수 많은 순"
+  },
+  "clipsOrderNewest": {
+    "message": "최신순"
+  },
+  "clipsOrderFavorites": {
+    "message": "즐겨찾기 우선"
+  },
+  "clipsOrderShortest": {
+    "message": "짧은 클립순"
+  },
+  "clipsOrderLongest": {
+    "message": "긴 클립순"
+  },
+  "clipsOrderViewsDesc": {
+    "message": "조회수 많은 클립 먼저"
+  },
+  "clipsOrderNewestDesc": {
+    "message": "최신 클립 먼저"
+  },
+  "clipsOrderFavoritesDesc": {
+    "message": "즐겨찾기 스트리머 먼저"
+  },
+  "clipsOrderShortestDesc": {
+    "message": "짧은 클립 먼저"
+  },
+  "clipsOrderLongestDesc": {
+    "message": "긴 클립 먼저"
+  },
+  "clipsExcludedCount": {
+    "message": "$COUNT$명 제외 중",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsExcludeStreamer": {
+    "message": "이 스트리머 제외"
+  },
+  "clipsRestoreStreamer": {
+    "message": "다시 표시"
+  },
+  "clipsRestoreAllExcluded": {
+    "message": "모두 복원"
+  },
+  "proUnfollowedTag": {
+    "message": "팔로우 안 함"
   }
 }

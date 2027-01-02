@@ -1074,7 +1074,7 @@
     "message": "已绑定 Google 账号"
   },
   "proBindHint": {
-    "message": "建议先登录 Google，启用后序号会自动绑定账号，换电脑免重置。"
+    "message": "先登录 Google 再启用，序号会绑定账号，换电脑不用重置。"
   },
   "proBindHintReady": {
     "message": "已登录 Google，启用序号后将自动绑定账号。"
@@ -1089,7 +1089,7 @@
     "message": "不登录，直接输入序号"
   },
   "proBindSkippedNote": {
-    "message": "未绑定账号：请保管好序号，换电脑需用序号＋购买邮箱重置。"
+    "message": "尚未绑定账号，序号请留好。换电脑时，要用序号和购买邮箱重置。"
   },
   "proBindNowBtn": {
     "message": "绑定 Google 账号"
@@ -1506,6 +1506,9 @@
   "proScheduleEmpty": {
     "message": "你关注的频道目前都没有设置官方排程。主播设置排程后，会自动出现在这里。"
   },
+  "proScheduleCalculating": {
+    "message": "计算中..."
+  },
   "proScheduleRefresh": {
     "message": "刷新"
   },
@@ -1519,6 +1522,9 @@
     "message": "主播排程"
   },
   "proScheduleTypicalTab": {
+    "message": "通常开播"
+  },
+  "proScheduleTypicalTabShort": {
     "message": "通常开播"
   },
   "proScheduleTypicalNote": {
@@ -1681,7 +1687,7 @@
     "message": "自动备份未开启"
   },
   "proSyncMeta": {
-    "message": "收藏 $COUNT$ 个频道 · 统计 $WEEKS$ 周",
+    "message": "收藏 $COUNT$ 段频道 · 统计 $WEEKS$ 周",
     "placeholders": {
       "COUNT": {
         "content": "$1"
@@ -1824,6 +1830,9 @@
     "message": "错过的剪辑周报"
   },
   "proClipsWeeklyTab": {
+    "message": "剪辑周报"
+  },
+  "proClipsTabShort": {
     "message": "剪辑周报"
   },
   "proClipsEmpty": {
@@ -2059,13 +2068,206 @@
       }
     }
   },
-  "optionsSearchSettings": {
-    "message": "搜索设置…"
-  },
   "optionsNavAuth": {
     "message": "授权与自动追踪"
   },
   "optionsNavLicense": {
     "message": "Pro 授权"
+  },
+  "proTrendThisWeek": {
+    "message": "本周"
+  },
+  "proTrendLastWeek": {
+    "message": "上周"
+  },
+  "proTrendWeeksAgo": {
+    "message": "$COUNT$ 周前",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "proTrendPrevWeek": {
+    "message": "上一周"
+  },
+  "proTrendNextWeek": {
+    "message": "下一周"
+  },
+  "privacyPolicy": {
+    "message": "隐私政策",
+    "description": "隱私政策連結"
+  },
+  "termsOfService": {
+    "message": "服务条款",
+    "description": "服務條款連結"
+  },
+  "backToTop": {
+    "message": "回顶部",
+    "description": "Back to top button"
+  },
+  "overviewGroupData": {
+    "message": "数据"
+  },
+  "overviewGroupSchedule": {
+    "message": "排程"
+  },
+  "overviewClipsViewAll": {
+    "message": "查看全部"
+  },
+  "clipsSearchPlaceholder": {
+    "message": "搜索剪辑…"
+  },
+  "clipsSearchNoResults": {
+    "message": "没有符合的剪辑"
+  },
+  "clipsAllStreamers": {
+    "message": "全部"
+  },
+  "clipsSortHot": {
+    "message": "热门"
+  },
+  "clipsSortNew": {
+    "message": "最新"
+  },
+  "clipsNewBadge": {
+    "message": "新"
+  },
+  "clipsCount": {
+    "message": "$COUNT$ 段",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsTimeJustNow": {
+    "message": "刚刚"
+  },
+  "clipsTimeMinutesAgo": {
+    "message": "$COUNT$ 分钟前",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsTimeHoursAgo": {
+    "message": "$COUNT$ 小时前",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsRefresh": {
+    "message": "刷新"
+  },
+  "clipsPrev": {
+    "message": "上一段"
+  },
+  "clipsNext": {
+    "message": "下一段"
+  },
+  "clipsOpenOnTwitch": {
+    "message": "在 Twitch 打开"
+  },
+  "clipsClose": {
+    "message": "关闭"
+  },
+  "clipsPlaybackFailed": {
+    "message": "无法直接播放"
+  },
+  "proLockFeatureStatsTitle": {
+    "message": "统计趋势与观看周报"
+  },
+  "proLockFeatureStatsDesc": {
+    "message": "看观看变化与每周排行"
+  },
+  "proLockFeatureClipsTitle": {
+    "message": "剪辑周报"
+  },
+  "proLockFeatureClipsDesc": {
+    "message": "本周热门与最新剪辑"
+  },
+  "proLockFeatureScheduleTitle": {
+    "message": "主播排程"
+  },
+  "proLockFeatureScheduleDesc": {
+    "message": "未来两周开播时间"
+  },
+  "proLockFeatureTypicalTitle": {
+    "message": "通常开播时间"
+  },
+  "proLockFeatureTypicalDesc": {
+    "message": "依记录推估常开时段"
+  },
+  "proLockFeatureNotifyTitle": {
+    "message": "进阶通知"
+  },
+  "proLockFeatureNotifyDesc": {
+    "message": "更细的通知条件"
+  },
+  "proLockFeatureBackupTitle": {
+    "message": "云端自动备份"
+  },
+  "proLockFeatureBackupDesc": {
+    "message": "设置自动同步到 Drive"
+  },
+  "proLockSiteBtn": {
+    "message": "官网详细功能"
+  },
+  "clipsOrderLabel": {
+    "message": "排序"
+  },
+  "clipsOrderViews": {
+    "message": "观看最多"
+  },
+  "clipsOrderNewest": {
+    "message": "时间新到旧"
+  },
+  "clipsOrderFavorites": {
+    "message": "我的最爱优先"
+  },
+  "clipsOrderShortest": {
+    "message": "片长最短"
+  },
+  "clipsOrderLongest": {
+    "message": "片长最长"
+  },
+  "clipsOrderViewsDesc": {
+    "message": "观看数多到少"
+  },
+  "clipsOrderNewestDesc": {
+    "message": "最新剪辑在前"
+  },
+  "clipsOrderFavoritesDesc": {
+    "message": "最爱主播在前"
+  },
+  "clipsOrderShortestDesc": {
+    "message": "短剪辑在前"
+  },
+  "clipsOrderLongestDesc": {
+    "message": "长剪辑在前"
+  },
+  "clipsExcludedCount": {
+    "message": "已排除 $COUNT$ 位",
+    "placeholders": {
+      "COUNT": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipsExcludeStreamer": {
+    "message": "排除这位主播"
+  },
+  "clipsRestoreStreamer": {
+    "message": "恢复显示"
+  },
+  "clipsRestoreAllExcluded": {
+    "message": "全部恢复"
+  },
+  "proUnfollowedTag": {
+    "message": "无关注"
   }
 }
